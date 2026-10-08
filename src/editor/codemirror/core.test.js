@@ -129,6 +129,21 @@ describe('editorInputAttributesExtension', () => {
 })
 
 describe('createEditor', () => {
+  it.each(['sample.ts', 'sample.md'])('highlights functions, types, and booleans in %s', (path) => {
+    const code = 'function greet(name: Greeting) { return true }'
+    const doc = path.endsWith('.md') ? `\`\`\`ts\n${code}\n\`\`\`` : code
+    const view = makeEditor({ doc, path })
+    forceParsing(view, view.state.doc.length, 1000)
+    const spans = [...view.contentDOM.querySelectorAll('span')]
+    for (const [text, tag] of [['greet', t.function(t.variableName)], ['Greeting', t.typeName], ['true', t.bool]]) {
+      const token = spans.find(span => span.textContent === text)
+      const className = editorHighlightStyle.style([tag])
+      expect(className, `${text} has a syntax style`).toBeTruthy()
+      expect(token, `${text} is highlighted`).toBeTruthy()
+      expect(token.className).toContain(className)
+    }
+  })
+
   it('uses a compact tonal and weight hierarchy for Markdown headings', () => {
     expect(editorHighlightStyle.specs.slice(0, 3).map(({ fontWeight, fontSize, color }) => ({
       fontWeight,
@@ -136,8 +151,8 @@ describe('createEditor', () => {
       color,
     }))).toEqual([
       { fontWeight: '700', fontSize: '1.3em', color: 'var(--editor-heading-1)' },
-      { fontWeight: '650', fontSize: '1.15em', color: 'var(--color-ink)' },
-      { fontWeight: '560', fontSize: '1.05em', color: 'var(--color-ink-3)' },
+      { fontWeight: '650', fontSize: '1.15em', color: 'var(--editor-heading-2, var(--color-ink))' },
+      { fontWeight: '560', fontSize: '1.05em', color: 'var(--editor-heading-3, var(--color-ink-3))' },
     ])
   })
 

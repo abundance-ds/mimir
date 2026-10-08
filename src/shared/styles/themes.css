@@ -1,10 +1,11 @@
 /*
  * Mimir — Theme System
  *
- * Nine themes controlled by a `data-theme` attribute on :root (<html>).
+ * Ten themes controlled by a `data-theme` attribute on :root (<html>).
  * The attribute is set by useSettingsStore and persisted in settings.json.
  *
  *   <html data-theme="parchment">   — Light     (default, warm light)
+ *   <html data-theme="light-contrast"> — Light Contrast (high contrast light)
  *   <html data-theme="studio">      — Studio    (cool aluminium frame, warm paper)
  *   <html data-theme="glacier">     — North     (cool blue-gray light)
  *   <html data-theme="slate">       — Dark      (neutral dark)
@@ -54,6 +55,75 @@
   --syntax-number: #8c541f;
   --syntax-tag: #186286;
   --selection:      rgba(192, 93, 60, 0.12);
+}
+
+
+/* Light Contrast — white paper, black ink, cobalt accent, sienna and plum
+   syntax, dark drafting rules. Hues are chosen for high chroma at 7:1 on
+   white (blue, red-orange, magenta); amber and teal turn muddy there. */
+:root[data-theme="light-contrast"] {
+  --color-ink:         #0c1421;
+  --color-ink-2:       #242e40;
+  --color-ink-3:       #323d52;
+  --color-ink-4:       #3a475d;
+  --color-chrome:      #dae0e8;
+  --color-chrome-mid:  #e8edf3;
+  --color-chrome-high: #f3f6fa;
+  --color-surface:     #ffffff;
+  --color-accent:      #2145ca;
+  --color-accent-soft: #c8d9fe;
+  --color-accent-ink:  #ffffff;
+  --color-accent-2:    #1430b6;
+  --color-accent-tint: #e3ebfe;
+  --color-add:         #016e29;
+  --color-rem:         #b00131;
+  --color-rem-ink:     #ffffff;
+  --color-attn:        #8c4f01;
+  --color-info:        #026770;
+  --color-rule:        #353d4d;
+  --color-rule-light:  #96a0ab;
+  --color-line-soft:   rgba(33, 69, 202, 0.06);
+  --color-line-hl:     rgba(33, 69, 202, 0.10);
+
+  --editor-heading: var(--color-accent);
+  --syntax-keyword: var(--color-accent);
+  --syntax-property: #993726;
+  --syntax-string: #993726;
+  --syntax-number: #952d84;
+  --syntax-tag: #952d84;
+  --editor-heading-2: var(--syntax-property);
+  --editor-heading-3: var(--syntax-property);
+  --editor-heading-small: var(--syntax-property);
+  --ink-strong: var(--syntax-keyword);
+  --ink-emphasis: var(--syntax-tag);
+  --code: var(--syntax-string);
+  --quote: var(--syntax-property);
+  --selection: #c8d9fe;
+  --code-block-bg: #ecf1f5;
+  --inline-code-bg: #e4eaf2;
+  --ghost-text-opacity: 0.85;
+
+  --diff-add-line: #e3fae6;
+  --diff-rem-line: #feeced;
+  --diff-add-text: #bff0c7;
+  --diff-rem-text: #fed3d5;
+
+  --terminal-minimum-contrast: 7;
+  --terminal-selection: #c8d9fe;
+  --terminal-selection-inactive: #e4eaf2;
+  --terminal-scrollbar: #353d4d;
+  --terminal-scrollbar-hover: #323d52;
+  --terminal-scrollbar-active: #2145ca;
+  --terminal-yellow: #7c4e01;
+  --terminal-blue: #2145ca;
+  --terminal-magenta: #881f9e;
+  --terminal-cyan: #02636b;
+  --terminal-bright-red: #b00131;
+  --terminal-bright-green: #006625;
+  --terminal-bright-yellow: #755001;
+  --terminal-bright-blue: #3c3dca;
+  --terminal-bright-magenta: #961a91;
+  --terminal-bright-cyan: #026161;
 }
 
 
@@ -194,13 +264,20 @@
   --color-line-soft:   rgba(157, 206, 255, 0.10);
   --color-line-hl:     rgba(140, 232, 208, 0.16);
 
-  --editor-heading: #dbd0ff;
-  --syntax-keyword: #d5c1ff;
-  --syntax-property: #9ed8ff;
-  --syntax-string: #abedb2;
-  --syntax-number: #ffd19a;
-  --syntax-tag: #ffb4c2;
-  --selection: #265448;
+  --editor-heading: var(--color-accent);
+  --syntax-keyword: var(--color-accent);
+  --syntax-property: #f4bf70;
+  --syntax-string: #f4bf70;
+  --syntax-number: #ffc29b;
+  --syntax-tag: #ffc29b;
+  --editor-heading-2: var(--syntax-property);
+  --editor-heading-3: var(--syntax-property);
+  --editor-heading-small: var(--syntax-property);
+  --ink-strong: var(--syntax-keyword);
+  --ink-emphasis: var(--syntax-tag);
+  --code: var(--syntax-string);
+  --quote: var(--syntax-property);
+  --selection: #20483c;
   --code-block-bg: #19222c;
   --inline-code-bg: #293642;
   --ghost-text-opacity: 0.85;
@@ -211,7 +288,7 @@
   --diff-rem-text: #61313e;
 
   --terminal-minimum-contrast: 7;
-  --terminal-selection: #265448;
+  --terminal-selection: #20483c;
   --terminal-selection-inactive: #253a42;
   --terminal-scrollbar: #81909f;
   --terminal-scrollbar-hover: #c9d1da;

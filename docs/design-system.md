@@ -17,12 +17,12 @@ must explain the interface without decorative copy or motion.
 - Use the system UI font for interface and prose, system mono for technical
   values, and Commit Mono for Editor content.
 - Editor bold and italic pair weight or slant with ink tinted by the theme
-  syntax colour (`--ink-strong`, `--ink-emphasis`); the accent stays reserved
-  for links.
+  syntax colours (`--ink-strong`, `--ink-emphasis`). High contrast themes
+  use the button accent for syntax and links; other themes reserve it for links.
 - Each theme defines `--editor-heading` and five `--syntax-*` colours in
   `themes.css`. Derived palettes keep OKLCH lightness within 0.05 and chroma
-  within 0.09 to 0.12 for light themes; canonical dark ports keep their own
-  values. Every one of these colours reaches 5:1 against `surface`
+  within 0.09 to 0.12 for light themes; canonical dark ports and high contrast
+  themes keep their own values. Every colour reaches 5:1 against `surface`
   (`themes.test.js`). Markdown markers use `ink-4`; the heading colour is
   the only hue on heading marks. Judge changes in
   `harness/editor-themes.html`, which mounts the real editor on one sample
@@ -48,12 +48,21 @@ Do not invent ad-hoc gray values. Every theme must preserve these roles and
 readable contrast.
 
 Dark Contrast (`slate-contrast`) uses a near-black content canvas, bright text,
-distinct steel-grey shell layers, and strong existing borders. Secondary text
-reaches 7:1 on the four base surfaces; structural rules reach 3.5:1. Row rules
-remain quieter. Teal selection fills, code blocks, and diff fills have explicit
-colours. The terminal uses a bright ANSI palette and a 7:1 text contrast floor,
-which updates when the theme changes. Fonts, geometry, border widths, and link
-styles keep their existing treatment.
+and steel-grey shell layers. Light Contrast (`light-contrast`) uses white
+paper, near-black ink, pale steel shell layers, and dark drafting rules. In
+both themes, secondary text reaches 7:1 on the four base surfaces; structural
+rules reach 3.5:1. Row rules remain quieter. Selection, code blocks, and diff
+fills have explicit colours. Syntax colours reach 7:1 on the content canvas
+and 4.5:1 on these fills. Main headings, bold, and keywords use
+`--color-accent`. Subheadings, functions, properties, strings, code, and
+quotes use the warm secondary; numbers, types, and italic use the tertiary.
+Dark Contrast pairs teal with amber and peach. Light Contrast pairs cobalt
+with sienna and plum: at 7:1 on white only blue, red-orange, and magenta
+hues keep high chroma, while teal, amber, and orange turn muddy. These
+colours have no neutral text mixing. The terminal has an explicit ANSI
+palette and a 7:1 text contrast floor, which updates when the theme changes.
+Fonts, geometry, border widths, and link styles keep their existing
+treatment.
 
 ## Controls
 

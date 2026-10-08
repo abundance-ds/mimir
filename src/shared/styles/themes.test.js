@@ -43,8 +43,8 @@ const SYNTAX_TOKENS = ['editor-heading', 'syntax-keyword', 'syntax-property', 's
 const syntaxTokensByTheme = Object.fromEntries(
   [...themesSource.matchAll(/:root\[data-theme="([^"]+)"\]\s*\{([^}]*)\}/g)]
     .map(([, name, block]) => [name, Object.fromEntries(
-      [...block.matchAll(/--(editor-heading|syntax-[a-z]+):\s*(#[\da-f]{6})/gi)]
-        .map(([, token, value]) => [token, value]),
+      [...block.matchAll(/--(editor-heading|syntax-[a-z]+):\s*(#[\da-f]{6}|var\(--color-accent\))/gi)]
+        .map(([, token, value]) => [token, value === 'var(--color-accent)' ? themeTokens[name].accent : value]),
     )]),
 )
 
@@ -66,6 +66,7 @@ describe('theme text contrast', () => {
   it('keeps quiet metadata readable against every theme surface', () => {
     expect(Object.keys(themeTokens)).toEqual([
       'parchment',
+      'light-contrast',
       'studio',
       'glacier',
       'slate',
@@ -97,15 +98,18 @@ describe('theme text contrast', () => {
     expect(defaults['ink-4']).toBe(themeTokens.parchment['ink-4'])
   })
 
-  it('gives Dark Contrast strong text, boundaries, and readable highlighted content', () => {
-    const tokens = themeTokens['slate-contrast']
-    const block = themesSource.match(/:root\[data-theme="slate-contrast"\]\s*\{([^}]*)\}/)[1]
+  it.each(['slate-contrast', 'light-contrast'])('gives %s strong text, boundaries, and readable highlighted content', (theme) => {
+    const tokens = themeTokens[theme]
+    const block = [...themesSource.matchAll(/:root\[data-theme="([^"]+)"\]\s*\{([^}]*)\}/g)].find(([, name]) => name === theme)[2]
     const extra = Object.fromEntries(
-      [...block.matchAll(/--([\w-]+):\s*(#[\da-f]{6})/gi)]
-        .map(([, name, value]) => [name, value]),
+      [...block.matchAll(/--([\w-]+):\s*(#[\da-f]{6}|var\(--color-accent\))/gi)]
+        .map(([, name, value]) => [name, value === 'var(--color-accent)' ? tokens.accent : value]),
     )
 
     expect(contrastRatio(tokens.ink, tokens.surface)).toBeGreaterThanOrEqual(17)
+    for (const token of SYNTAX_TOKENS) {
+      expect(contrastRatio(extra[token], tokens.surface), `${token} on surface`).toBeGreaterThanOrEqual(7)
+    }
     for (const background of ['chrome', 'chrome-mid', 'chrome-high', 'surface']) {
       expect(contrastRatio(tokens['ink-4'], tokens[background]), `quiet text on ${background}`).toBeGreaterThanOrEqual(7)
       expect(contrastRatio(tokens.rule, tokens[background]), `boundary on ${background}`).toBeGreaterThanOrEqual(3.5)

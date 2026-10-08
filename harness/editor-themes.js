@@ -6,7 +6,7 @@ const theme = params.get('theme')
 // Mirrors DARK_THEMES in src/stores/settings.js
 const DARK_THEMES = ['slate', 'slate-contrast', 'monokai', 'dracula', 'zenith', 'synthwave']
 
-const ALL_THEMES = ['parchment', 'studio', 'glacier', 'slate', 'slate-contrast', 'monokai', 'dracula', 'zenith', 'synthwave']
+const ALL_THEMES = ['parchment', 'light-contrast', 'studio', 'glacier', 'slate', 'slate-contrast', 'monokai', 'dracula', 'zenith', 'synthwave']
 
 const SAMPLE_DOC = `# Heading 1
 

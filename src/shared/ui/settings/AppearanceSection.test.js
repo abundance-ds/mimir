@@ -43,16 +43,17 @@ describe('AppearanceSection', () => {
     const labels = wrapper.findAll('.swatch-label').map((el) => el.text())
 
     expect(labels).toEqual([
-      'Light', 'North', 'Studio', 'Dark', 'Dark Contrast', 'Monokai', 'Dracula', 'Zenith', 'Synthwave',
+      'Light', 'Light Contrast', 'North', 'Studio', 'Dark', 'Dark Contrast', 'Monokai', 'Dracula', 'Zenith', 'Synthwave',
     ])
     expect(wrapper.findAll('.theme-swatch.active')).toHaveLength(1)
     expect(swatchFor(wrapper, 'Light').classes()).toContain('active') // default parchment
   })
 
   it.each([
-    ['Dark', 'slate'],
-    ['Dark Contrast', 'slate-contrast'],
-  ])('selects %s, persists it via the store, and applies it to the document', async (label, theme) => {
+    ['Light Contrast', 'light-contrast', false],
+    ['Dark', 'slate', true],
+    ['Dark Contrast', 'slate-contrast', true],
+  ])('selects %s, persists it via the store, and applies it to the document', async (label, theme, isDark) => {
     const { wrapper, store } = await render()
     expect(document.documentElement.getAttribute('data-theme')).toBe('parchment')
 
@@ -60,7 +61,7 @@ describe('AppearanceSection', () => {
     await flushPromises()
 
     expect(store.editorTheme).toBe(theme)
-    expect(store.isDarkTheme).toBe(true)
+    expect(store.isDarkTheme).toBe(isDark)
     expect(swatchFor(wrapper, label).classes()).toContain('active')
     expect(swatchFor(wrapper, 'Light').classes()).not.toContain('active')
     expect(wrapper.findAll('.theme-swatch.active')).toHaveLength(1)

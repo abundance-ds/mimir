@@ -41,12 +41,12 @@ defineProps({ selected: Boolean, label: { type: String, default: '' } })
   opacity: 0;
 }
 
-:root[data-theme="slate-contrast"] .pane-tab:not(.selected) {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .pane-tab:not(.selected) {
   outline: 1px solid var(--color-rule);
   outline-offset: -1px;
 }
 
-:root[data-theme="slate-contrast"] .pane-tab:not(.selected)::after {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .pane-tab:not(.selected)::after {
   opacity: 0;
 }
 
