@@ -4,14 +4,6 @@ import { paneControls } from '../paneControls.js'
 export function usePaneControls(pane) {
   const workbench = useWorkbenchStore()
   const controls = computed(() => paneControls(workbench.paneLayout, toValue(pane)))
-  async function restore(target) {
-    workbench.setPaneState(target, 'expanded')
-    await nextTick()
-    const selector = target === 'sidebar' ? '[data-sidebar-collapse], [data-sidebar-workspace]'
-      : target === 'activity' ? '[data-pane-header="activity"] button:not(:disabled)'
-      : '[data-pane="editor"] [data-editor-tabs-region] button:not(:disabled), [data-pane="editor"] button:not(:disabled)'
-    document.querySelector(selector)?.focus()
-  }
   async function collapse() {
     const target = toValue(pane)
     workbench.setPaneState(target, 'rail')
@@ -25,5 +17,5 @@ export function usePaneControls(pane) {
     await nextTick()
     button?.focus()
   }
-  return { controls, restore, collapse, expand }
+  return { controls, collapse, expand }
 }

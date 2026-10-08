@@ -12,9 +12,9 @@ controls; this page owns where those tokens go.
 tab parts; neither defines a local tab skin. In Dark Contrast, inactive tabs
 have an inset one-pixel outline in the rule colour.
 
-`PaneRestoreControls` and `PaneSizeControls` render layout actions.
-`paneControls.js` owns the six-state placement policy, including Main's quiet
-rail. Changes to common appearance belong in the shared parts, never in a
+`RailRestore` and `PaneSizeControls` render layout actions.
+`paneControls.js` owns header expansion state across the six layouts.
+Changes to common appearance belong in the shared parts, never in a
 local Main or Editor override.
 
 `PaneChrome.test.js` rejects local tab skins and checks bar ownership.
@@ -153,8 +153,8 @@ Banners stack next to a bar. They are not counted as a row.
 
 ## 5. Expanded and rail states
 
-`paneControls.js` is the normative six-state placement policy (Sidebar, Main,
-Editor; each expanded or rail; Main and Editor never both rail).
+There are six valid layouts (Sidebar, Main, Editor; each expanded or rail;
+Main and Editor never both rail).
 [workbench-design.md](workbench-design.md#pane-grammar) owns sizes and
 collapse rules.
 
@@ -162,11 +162,15 @@ collapse rules.
   position; the toggle keeps focus. Collapse is a separate action and opens the
   opposite pane if necessary. A restore action moves focus into the restored
   pane.
+- Each collapsed content pane owns its restore arrow in its 44 by 40 px
+  rail header: right for Main, left for Editor. The full rail is one restore
+  button. The Editor header has no separate Main restore button.
 
 Visual constraints:
 
 - macOS window buttons start at x=14 and extend past the 52 px Sidebar rail.
-  The quiet Main rail top cell leaves this area free.
+  Main's restore arrow stays in its rail header when Sidebar and Main are collapsed.
+  Partial overlap is accepted; the rest of the rail remains clickable.
 - Header action buttons are 28 by 28 px, 15 px icons at stroke width 1.8,
   centred in the 39 px interior above the bottom rule.
 - Tabs are 28 px, bottom-aligned to the rule. New Tab sits outside the

@@ -31,10 +31,8 @@ describe('pane control ownership', () => {
       },
     })
     try {
-      expect(wrapper.findAll('[data-editor-action="restore-activity"]')).toHaveLength(activity === 'rail' ? 1 : 0)
-      if (activity === 'rail') {
-        expect(wrapper.get('[data-editor-restore-cluster]').findAll('button').map(button => button.attributes('data-editor-action'))).toEqual(['restore-activity'])
-      }
+      expect(wrapper.find('[data-editor-action="restore-activity"]').exists()).toBe(false)
+      expect(wrapper.find('[data-editor-restore-cluster]').exists()).toBe(false)
       const sidebarRestores = wrapper.findAll('[data-sidebar-restore], [data-pane-action="restore-sidebar"], [data-editor-action="restore-sidebar"]')
       expect(sidebarRestores).toHaveLength(sidebar === 'rail' ? 1 : 0)
       if (sidebar === 'rail') {
@@ -45,11 +43,12 @@ describe('pane control ownership', () => {
         const rail = wrapper.find(`[data-pane-restore="${pane}"]`)
         expect(rail.exists()).toBe(store.paneLayout[pane].state === 'rail')
         if (rail.exists()) {
-          expect(rail.findAll('[data-rail-header] svg')).toHaveLength(pane === 'editor' ? 1 : 0)
+          expect(rail.findAll('[data-rail-header] svg')).toHaveLength(1)
+          expect(rail.get('[data-rail-header] svg').classes()).toContain(pane === 'activity' ? 'tabler-icon-arrow-bar-right' : 'tabler-icon-arrow-bar-left')
           const other = pane === 'activity' ? 'editor' : 'activity'
           const selector = other === 'editor' ? '[data-editor-action="expand"]' : '[data-pane-action="expand"]'
           expect(wrapper.get(selector).attributes('title')).toBe('Restore split')
-          await rail.trigger('click')
+          await rail.get('[data-rail-header]').trigger('click')
           await nextTick()
           expect(store.paneLayout[pane].state).toBe('expanded')
           expect(document.activeElement.closest(`[data-pane="${pane}"]`)).not.toBeNull()
@@ -64,7 +63,7 @@ describe('pane control ownership', () => {
         expect(document.activeElement).toBe(wrapper.get('[data-sidebar-collapse]').element)
         store.setPaneState('sidebar', 'rail')
         await nextTick()
-        await wrapper.get('[data-editor-action="restore-activity"]').trigger('click')
+        await wrapper.get('[data-pane-restore="activity"]').trigger('click')
         await nextTick()
         expect(document.activeElement.closest('[data-pane="activity"]')).not.toBeNull()
       }

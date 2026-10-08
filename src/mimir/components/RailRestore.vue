@@ -12,8 +12,8 @@
       class="w-full justify-center"
       aria-hidden="true"
     >
-      <IconArrowBarRight v-if="!controls.quietRail && pane === 'activity'" :size="15" :stroke-width="1.8" />
-      <IconArrowBarLeft v-else-if="!controls.quietRail" :size="15" :stroke-width="1.8" />
+      <IconArrowBarRight v-if="pane === 'activity'" :size="15" :stroke-width="1.8" />
+      <IconArrowBarLeft v-else :size="15" :stroke-width="1.8" />
     </PaneBand>
 
     <span class="flex min-h-0 flex-1 items-center justify-center py-3">
@@ -38,10 +38,9 @@
 <script setup>
 import PaneBand from '../../shared/ui/chrome/PaneBand.vue'
 
-import { usePaneControls } from '../composables/usePaneControls.js'
 import { IconArrowBarLeft, IconArrowBarRight } from '@tabler/icons-vue'
 
-const props = defineProps({
+defineProps({
   pane: {
     type: String,
     required: true,
@@ -51,6 +50,5 @@ const props = defineProps({
   meta: { type: String, default: '' },
 })
 
-const { controls } = usePaneControls(() => props.pane)
 defineEmits(['restore'])
 </script>

@@ -28,9 +28,8 @@ must never replace or disturb the mounted Editor document and review state.
   never restores an older layout or opens an empty Editor. Manual expand
   controls reopen panels. Current states persist at every window width.
 - Sidebar expand occupies the Tools heading slot in the Sidebar rail.
-  Main restore remains in the Editor header. Main has a quiet rail; Editor
-  has a rail arrow. [chrome-ui.md](chrome-ui.md) owns the six-state control
-  map and the Expand / Restore split toggle.
+  [chrome-ui.md](chrome-ui.md) owns content-pane restore placement, the
+  six-state control map and the Expand / Restore split toggle.
 - Activities and apps lift primary actions into the main header through
   `usePaneChrome`. Main tabs do not add a second status or actions row.
   Bar heights and layers are fixed in [design-system.md](design-system.md),

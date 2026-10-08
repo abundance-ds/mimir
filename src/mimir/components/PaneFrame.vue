@@ -12,8 +12,6 @@
         :class="workbench.paneLayout.sidebar.state === 'rail' ? 'pl-6' : 'pl-2'"
         data-tauri-drag-region="deep"
       >
-        <PaneRestoreControls :pane="pane" />
-
         <slot name="leading" />
         <slot name="tabs">
           <div data-pane-title class="flex min-w-0 flex-1 items-center gap-2" data-tauri-drag-region>
@@ -51,7 +49,6 @@ import { computed } from 'vue'
 import { useWorkbenchStore } from '../../stores/workbench.js'
 import { providePaneChrome } from '../composables/usePaneChrome.js'
 
-import PaneRestoreControls from './PaneRestoreControls.vue'
 import PaneSizeControls from './PaneSizeControls.vue'
 
 const props = defineProps({

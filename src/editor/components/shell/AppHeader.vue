@@ -18,8 +18,6 @@
         <!-- Gap between traffic lights and tabs -->
         <div v-if="!hideSidebar" data-tauri-drag-region class="w-7 shrink-0 self-stretch"></div>
 
-        <PaneRestoreControls v-if="embedded" pane="editor" />
-
         <!-- File tabs -->
         <TabStrip
             data-editor-tabs-region
@@ -288,7 +286,6 @@ import PaneBand from '../../../shared/ui/chrome/PaneBand.vue'
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { platformKind } from "../../../shared/platform.js";
 import { basename, dirname } from "../../../shared/utils/path.js";
-import PaneRestoreControls from "../../../mimir/components/PaneRestoreControls.vue";
 import PaneSizeControls from "../../../mimir/components/PaneSizeControls.vue";
 import TabStrip from "../workspace/TabStrip.vue";
 import {

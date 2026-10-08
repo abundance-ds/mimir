@@ -46,7 +46,7 @@ describe('WorkbenchShell', () => {
       const rail = wrapper.get(`[data-pane-restore="${pane}"]`)
       expect(rail.get('[data-rail-header]').classes()).toContain('pane-header')
       expect(rail.get('[data-rail-footer]').classes()).toContain('pane-footer')
-      expect(rail.find('[data-rail-header] svg').exists()).toBe(pane === 'editor')
+      expect(rail.find('[data-rail-header] svg').exists()).toBe(true)
     }
   })
 

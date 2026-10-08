@@ -66,9 +66,12 @@ try {
     const metrics = await page.evaluate(() => {
       const visible = element => element.getBoundingClientRect().width > 0 && getComputedStyle(element).visibility !== 'hidden'
       return {
-        group: [...document.querySelectorAll('[data-editor-restore-cluster] button')].map(element => ({
-          action: element.dataset.editorAction, x: element.getBoundingClientRect().x,
-        })),
+        editorRestores: document.querySelectorAll('[data-editor-restore-cluster], [data-editor-action="restore-activity"]').length,
+        railHeaders: [...document.querySelectorAll('[data-pane-restore] [data-rail-header]')].map(element => {
+          const header = element.getBoundingClientRect()
+          const icon = element.querySelector('svg').getBoundingClientRect()
+          return { width: header.width, height: header.height, centred: Math.abs(icon.x + icon.width / 2 - header.x - header.width / 2) < 0.5, centreY: icon.y + icon.height / 2 }
+        }),
         mainArrows: document.querySelectorAll('[data-pane-restore="activity"] [data-rail-header] svg').length,
         editorArrows: document.querySelectorAll('[data-pane-restore="editor"] [data-rail-header] svg').length,
         headers: [...document.querySelectorAll('.pane-header')].filter(visible).map(element => element.getBoundingClientRect().height),
@@ -79,12 +82,16 @@ try {
         }),
       }
     })
-    assert.deepEqual(metrics.group.map(button => button.action), rail === 'activity'
-      ? ['restore-activity'] : [])
-    if (metrics.group.length === 2) assert(metrics.group[0].x < metrics.group[1].x)
+    assert.equal(metrics.editorRestores, 0)
+    for (const header of metrics.railHeaders) {
+      assert(header.width >= 43 && header.width <= 44)
+      assert.equal(header.height, 40)
+      assert(header.centred)
+      assert.equal(header.centreY, 19.5)
+    }
     assert.equal(await page.$$eval('[data-pane-action="restore-sidebar"], [data-editor-action="restore-sidebar"]', buttons => buttons.length), 0)
     assert.equal(await page.$$eval('[data-sidebar-restore]', buttons => buttons.length), sidebar === 'rail' ? 1 : 0)
-    assert.equal(metrics.mainArrows, 0)
+    assert.equal(metrics.mainArrows, rail === 'activity' ? 1 : 0)
     assert.equal(metrics.editorArrows, rail === 'editor' ? 1 : 0)
     assert(metrics.headers.every(height => height === 40))
     assert(metrics.footers.every(height => height === 26))
@@ -93,7 +100,7 @@ try {
       assert(button.left >= 0 && button.right <= width)
     }
     if (rail === 'activity') {
-      await page.click('[data-editor-action="restore-activity"]')
+      await page.click('[data-pane-restore="activity"] [data-rail-header]')
       assert.equal(await page.$eval('[data-pane="activity"]', e => e.dataset.paneState), 'expanded')
       assert.equal(await page.evaluate(() => document.activeElement.closest('[data-pane]')?.dataset.pane), 'activity')
     } else if (rail === 'editor') {
@@ -118,13 +125,23 @@ try {
       assert.equal(await page.$eval('[data-pane="activity"]', e => e.dataset.paneState), 'expanded')
       assert.equal(await page.$eval('[data-pane="editor"]', e => e.dataset.paneState), 'expanded')
       assert.equal(await page.$eval(selector, element => element.title), pane === 'activity' ? 'Expand Activity' : 'Expand Editor')
+      // A collapsed pane keeps a full-rail button for native keyboard activation.
+      for (const key of ['Enter', 'Space']) {
+        const collapse = pane === 'activity' ? '[data-pane-action="collapse"]' : '[data-editor-action="collapse"]'
+        await page.click(collapse)
+        assert.equal(await page.$eval(`[data-pane-restore="${pane}"]`, element => element === document.activeElement), true)
+        await page.keyboard.press(key)
+        assert.equal(await page.$eval(`[data-pane="${pane}"]`, element => element.dataset.paneState), 'expanded')
+        assert.equal(await page.evaluate(() => document.activeElement.closest('[data-pane]')?.dataset.pane), pane)
+      }
     }
     if (sidebar === 'rail') {
       await page.click('[data-pane-action="collapse"]')
       await page.click('[data-sidebar-restore]')
       assert.equal(await page.$eval('[data-pane="sidebar"]', e => e.dataset.paneState), 'expanded')
       assert.equal(await page.$eval('[data-pane="activity"]', e => e.dataset.paneState), 'rail')
-      assert.deepEqual(await page.$$eval('[data-editor-restore-cluster] button', buttons => buttons.map(e => e.dataset.editorAction)), ['restore-activity'])
+      assert.equal(await page.$$eval('[data-editor-restore-cluster]', elements => elements.length), 0)
+      assert.equal(await page.$$eval('[data-pane-restore="activity"] [data-rail-header] svg', elements => elements.length), 1)
     }
     cases++
   }
