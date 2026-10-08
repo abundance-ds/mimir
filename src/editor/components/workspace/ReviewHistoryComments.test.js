@@ -3,6 +3,7 @@ import { expect, it } from 'vitest'
 import ScratchpadHistory from './ScratchpadHistory.vue'
 import GitDiffView from './GitDiffView.vue'
 import { useGitReviewStore } from '../../../stores/gitReview.js'
+import { useSettingsStore } from '../../../stores/settings.js'
 
 const original = '<comment id="a" author="user" text="Question">Claim</comment> old'
 const modified = original.replace(' old', ' new')
@@ -23,6 +24,15 @@ it('shows clean Git deletion widgets and read-only discussions', async () => {
   git.review = { original, modified, snapshot: 'snapshot' }
   const wrapper = mount(GitDiffView)
   await flushPromises()
+  const editor = wrapper.get('.cm-editor').element
+  expect(wrapper.find('.cm-lineNumbers').exists()).toBe(false)
+  for (const show of [true, false]) {
+    useSettingsStore().editorLineNumbers = show
+    await flushPromises()
+    expect(wrapper.find('.cm-lineNumbers').exists()).toBe(show)
+    expect(wrapper.get('.cm-editor').element).toBe(editor)
+    expect(wrapper.get('.cm-content').attributes('contenteditable')).toBe('false')
+  }
   expect(wrapper.find('.cm-scroller').text()).not.toContain('<comment')
   await wrapper.find('.review-discussion-bar button').trigger('click')
   expect(wrapper.text()).toContain('Question')

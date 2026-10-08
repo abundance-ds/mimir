@@ -66,6 +66,7 @@ function buildView() {
     session: session.value,
     collapse: true,
     locked: true,
+    showLineNumbers: settings.editorLineNumbers,
     onComment: id => discussions.value?.open(id),
   })
 }
@@ -83,6 +84,7 @@ function retry() {
 }
 
 watch(() => git.review?.snapshot, () => nextTick(buildView))
+watch(() => settings.editorLineNumbers, show => editorView?.setLineNumbers(show))
 watch(() => session.value?.commentUI.showResolved, () => editorView?.refreshComments())
 watch(() => git.active, active => {
   if (active) nextTick(buildView)

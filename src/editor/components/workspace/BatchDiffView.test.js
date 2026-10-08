@@ -7,6 +7,7 @@ import { acceptChunk, rejectChunk, getChunks } from '@codemirror/merge'
 import { invoke } from '@tauri-apps/api/core'
 import { useDiffStore } from '../../../stores/diff.js'
 import { useFileStore } from '../../../stores/files.js'
+import { useSettingsStore } from '../../../stores/settings.js'
 import { useDiffReview } from '../../composables/useDiffReview.js'
 import BatchDiffView from './BatchDiffView.vue'
 
@@ -91,6 +92,14 @@ describe('BatchDiffView resolution', () => {
       { path: '/work/b.md', original: 'b', modified: 'B' },
     ] })
     const wrapper = mount(BatchDiffView)
+    const editors = wrapper.findAll('.cm-editor').map(node => EditorView.findFromDOM(node.element))
+    expect(wrapper.find('.cm-lineNumbers').exists()).toBe(false)
+    for (const show of [true, false]) {
+      useSettingsStore().editorLineNumbers = show
+      await nextTick()
+      expect(wrapper.findAll('.cm-lineNumbers')).toHaveLength(show ? 2 : 0)
+      wrapper.findAll('.cm-editor').forEach((node, i) => expect(EditorView.findFromDOM(node.element)).toBe(editors[i]))
+    }
     diff.decideRemainingChanges('accept')
     await nextTick()
     expect(diff.canFinish).toBe(true)

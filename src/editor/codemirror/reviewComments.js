@@ -42,6 +42,11 @@ export function reviewCommentMarkers(initial, onOpen, onAdd, onSelection) {
     }
   }
   return [field,
+    // Size the gutter from the whole discussion set, not just rendered markers.
+    // Offscreen discussions must not make the text shift while scrolling.
+    EditorView.editorAttributes.compute([field], state => ({
+      class: state.field(field).length ? 'cm-review-has-comments' : '',
+    })),
     EditorView.decorations.compute([field], state => Decoration.set(state.field(field)
       .filter(comment => !comment.detached && comment.from < comment.to && comment.to <= state.doc.length)
       .map(comment => Decoration.mark({ class: 'cm-comment-range', attributes: { 'data-review-comment': comment.id } }).range(comment.from, comment.to)), true)),

@@ -155,6 +155,10 @@ This native check remains open in [issues.md](issues.md).
 - Pending-change buttons: 12 px icons, accessible names, keyboard activation.
   Split uses a 30 px center strip. Unified floats a compact pair with local text
   clearance. Green/red stay subtle until hover; keyboard focus stays visible.
+- All CodeMirror review views follow `editorLineNumbers`. Reconfigure the open
+  views in place so a display preference cannot reset decisions or selection.
+  Number gutters use CodeMirror's document-wide digit spacer, not a fixed width
+  or the visible line count. Split alone uses compact text insets.
 - Bulk actions (Accept all / Reject all) affect only remaining changes. Earlier
   decisions stay intact.
 - The final decision automatically applies and reports the result. There is

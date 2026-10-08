@@ -30,6 +30,11 @@ task scope.
   review records remain open. See
   [Discussions in a review](comments.md#discussions-in-a-review).
 
+- Review gutters: browser and native macOS layout checks remain open for line
+  number toggles, wrapped Split alignment and reading position, long files,
+  and offscreen comment markers. The sandbox blocks the local preview server.
+  Behavior belongs to [Editor review](editor-system.md#proposal-and-git-review).
+
 - Spelling: native macOS verification of Mimir-drawn underlines, the custom menu,
   and absence of native popups remains open. The development sandbox denies
   access to the Apple spelling service (`NSCocoaErrorDomain` 4099, sandbox

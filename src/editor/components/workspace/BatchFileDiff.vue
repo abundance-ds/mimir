@@ -17,12 +17,14 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useDiffStore } from '../../../stores/diff.js'
+import { useSettingsStore } from '../../../stores/settings.js'
 import { createReviewView } from '../../codemirror/reviewView.js'
 import ReviewActions from './ReviewActions.vue'
 import ReviewComments from './ReviewComments.vue'
 
 const props = defineProps({ file: { type: Object, required: true }, displayName: { type: String, default: '' } })
 const diff = useDiffStore()
+const settings = useSettingsStore()
 const diffHost = ref(null)
 const discussions = ref(null)
 const selection = ref(null)
@@ -36,6 +38,7 @@ function buildEditor() {
   const session = props.file.review
   projection = createReviewView({
     parent: diffHost.value, session, collapse: true,
+    showLineNumbers: settings.editorLineNumbers,
     locked: locked.value,
     onChange: (base, result, action) => diff.recordReviewChange(session, base, result, action),
     onComment: id => discussions.value?.open(id),
@@ -44,6 +47,7 @@ function buildEditor() {
   })
 }
 watch(() => [props.file.review, props.file.review.revision, props.file.applied, props.file.lifecycleResolved, diff.finishing], buildEditor, { flush: 'post' })
+watch(() => settings.editorLineNumbers, show => projection?.setLineNumbers(show))
 watch(() => [props.file.review.result, props.file.review.base, props.file.review.commentRevision, props.file.review.commentUI?.showResolved], () => projection?.refreshComments(), { flush: 'post' })
 onMounted(buildEditor)
 onBeforeUnmount(() => projection?.destroy())

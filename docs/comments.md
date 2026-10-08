@@ -40,6 +40,9 @@ required; see [Editor verification](editor-system.md#verification).
 - Unified, Split, Original, and Result show prose without stored comment tags.
   Both split panes share one discussion list. Git and Scratchpad history use
   read-only discussions.
+- Review marker space depends on the full set of displayed discussions, not
+  just markers in the viewport. Empty sets take no space; offscreen discussions
+  retain it to prevent text shifts on scroll. Markers work with line numbers off.
 - Proposed discussion additions, removals, moves, and edits have their own
   Accept and Reject. They count as pending changes even when the prose is
   identical. A text decision does not decide a comment change; Accept all and

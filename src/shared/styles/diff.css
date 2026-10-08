@@ -1,70 +1,63 @@
 /* Diff view — CodeMirror 6 merge view decorations
    Uses design-system tokens (--color-add, --color-rem) via color-mix
-   with explicit Dark Contrast fills for both merge layouts. */
+   with explicit high contrast fills for both merge layouts. */
 
 /* CodeMirror also supplies merge colours. Keep the high contrast palette
    above those defaults in unified and side-by-side review. */
-:root[data-theme="slate-contrast"] .cm-editor.cm-merge-a .cm-changedLine,
-:root[data-theme="slate-contrast"] .cm-editor .cm-deletedChunk {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor.cm-merge-a .cm-changedLine,
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor .cm-deletedChunk {
   background: var(--diff-rem-line);
 }
 
-:root[data-theme="slate-contrast"] .cm-editor.cm-merge-b .cm-changedLine,
-:root[data-theme="slate-contrast"] .cm-editor .cm-inlineChangedLine {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor.cm-merge-b .cm-changedLine,
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor .cm-inlineChangedLine {
   background: var(--diff-add-line);
 }
 
-:root[data-theme="slate-contrast"] .cm-editor.cm-merge-a .cm-changedText,
-:root[data-theme="slate-contrast"] .cm-editor .cm-deletedText {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor.cm-merge-a .cm-changedText,
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor .cm-deletedText {
   background: var(--diff-rem-text);
   text-decoration-color: var(--color-rem);
 }
 
-:root[data-theme="slate-contrast"] .cm-editor.cm-merge-b .cm-changedText {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor.cm-merge-b .cm-changedText {
   background: var(--diff-add-text);
 }
 
-:root[data-theme="slate-contrast"] .cm-editor .cm-deletedLine {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor .cm-deletedLine {
   background: transparent;
 }
 
-:root[data-theme="slate-contrast"] .cm-editor.cm-merge-a .cm-changedLineGutter,
-:root[data-theme="slate-contrast"] .cm-editor .cm-deletedLineGutter {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor.cm-merge-a .cm-changedLineGutter,
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor .cm-deletedLineGutter {
   background: var(--color-rem);
 }
 
-:root[data-theme="slate-contrast"] .cm-editor.cm-merge-b .cm-changedLineGutter,
-:root[data-theme="slate-contrast"] .cm-editor .cm-inlineChangedLineGutter {
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor.cm-merge-b .cm-changedLineGutter,
+:root:is([data-theme="slate-contrast"], [data-theme="light-contrast"]) .cm-editor .cm-inlineChangedLineGutter {
   background: var(--color-add);
 }
 
 
 /* ── Gutter / line numbers ──────────────────────────────────────────── */
 
-.diff-view .cm-gutters {
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-rule-light);
+.cm-editor.cm-review-editor .cm-gutters {
+  background: var(--editor-paper, var(--color-surface));
+  border: none;
 }
 
-.diff-view .cm-lineNumbers .cm-gutterElement {
+.cm-editor.cm-review-editor .cm-lineNumbers .cm-gutterElement {
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--color-ink-3);
-  padding: 0 8px 0 4px;
-  min-width: 28px;
+  padding: 0 2px 0 4px;
+  min-width: 0;
+  text-align: right;
 }
 
-.side-by-side-merge .cm-gutters {
-  background: var(--color-surface);
-  border-right: 1px solid var(--color-rule-light);
-}
-
-.side-by-side-merge .cm-lineNumbers .cm-gutterElement {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  color: var(--color-ink-3);
-  padding: 0 8px 0 4px;
-  min-width: 28px;
+/* Give Split text balanced space beside the compact number gutters. */
+.cm-editor.cm-review-editor:is(.cm-merge-a, .cm-merge-b) .cm-scroller .cm-content {
+  padding-inline: 12px;
 }
 
 
@@ -93,6 +86,7 @@
 .cm-mergeView .cm-changeGutter {
   width: 2px;
   min-width: 2px;
+  padding: 0;
   border: none;
 }
 .cm-mergeView .cm-changeGutter .cm-gutterElement {
@@ -270,5 +264,6 @@
 .cm-review-comment-marker { width: 24px; height: 24px; color: var(--color-ink-2); cursor: pointer; }
 .cm-review-comment-marker:hover { background: var(--color-chrome-mid); }
 .cm-review-comment-marker:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
-.cm-review-comment-gutter { min-width: 24px; }
+.cm-review-comment-gutter { min-width: 0; }
+.cm-review-has-comments .cm-review-comment-gutter { min-width: 24px; }
 .cm-comment-quotation { border-left: 2px solid var(--color-rule); padding: 4px 8px; margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }

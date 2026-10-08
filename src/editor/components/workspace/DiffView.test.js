@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
 import { acceptChunk, rejectChunk } from '@codemirror/merge'
 import { useDiffStore } from '../../../stores/diff.js'
+import { useSettingsStore } from '../../../stores/settings.js'
 import DiffView from './DiffView.vue'
 
 describe('DiffView', () => {
@@ -17,11 +18,41 @@ describe('DiffView', () => {
     return { diff, wrapper }
   }
 
+  it.each(['unified', 'split', 'original', 'result'])('updates line numbers in %s without replacing the view or selection', async mode => {
+    const settings = useSettingsStore()
+    settings.editorLineNumbers = true
+    const { diff, wrapper } = mountActive()
+    if (mode === 'split') diff.setLayout('split')
+    if (mode === 'original' || mode === 'result') diff.setViewMode(mode)
+    await flushPromises()
+    const editors = wrapper.findAll('.cm-editor').map(node => EditorView.findFromDOM(node.element))
+    const session = diff.currentReview
+    const pending = diff.pendingChanges
+    for (const editor of editors) editor.dispatch({ selection: { anchor: 1, head: 4 } })
+    expect(wrapper.findAll('.cm-lineNumbers')).toHaveLength(editors.length)
+    for (const show of [false, true]) {
+      settings.editorLineNumbers = show
+      await flushPromises()
+      expect(wrapper.findAll('.cm-lineNumbers')).toHaveLength(show ? editors.length : 0)
+      wrapper.findAll('.cm-editor').forEach((node, i) => {
+        const editor = EditorView.findFromDOM(node.element)
+        expect(editor).toBe(editors[i])
+        expect(editor.state.selection.main).toMatchObject({ anchor: 1, head: 4 })
+      })
+      expect(diff.currentReview).toBe(session)
+      expect(diff.pendingChanges).toBe(pending)
+      expect(session.past).toHaveLength(0)
+      if (mode === 'unified' || mode === 'split') expect(wrapper.findAll('.cm-changeGutter')).toHaveLength(editors.length)
+    }
+    wrapper.unmount()
+  })
+
   it.each(['unified', 'split'])('shows clean %s prose with discussions, drafts, and safe reply Undo', async layout => {
     const tagged = '<comment id="a" author="user" text="Check this">Claim here</comment>'
     const { diff, wrapper } = mountActive({ original: tagged + ' old', modified: tagged + ' new' })
     diff.setLayout(layout)
     await flushPromises()
+    expect(wrapper.find('.cm-lineNumbers').exists()).toBe(false)
     for (const content of wrapper.findAll('.cm-scroller')) expect(content.text()).not.toContain('<comment')
     await vi.waitFor(() => expect(wrapper.find('.cm-review-comment-marker').exists()).toBe(true))
     await wrapper.find('.cm-review-comment-marker').trigger('click')
@@ -209,6 +240,12 @@ describe('DiffView', () => {
     await click('reject')
     expect(diff.pendingChanges).toBe(1)
     const expected = `new A\n${middle}\nold B\n${middle}\nnew C`
+    const editors = wrapper.findAll('.cm-editor').map(node => EditorView.findFromDOM(node.element))
+    useSettingsStore().editorLineNumbers = true
+    await flushPromises()
+    wrapper.findAll('.cm-editor').forEach((node, i) => expect(EditorView.findFromDOM(node.element)).toBe(editors[i]))
+    expect(diff.currentReview.past).toHaveLength(2)
+    expect(diff.pendingChanges).toBe(1)
     for (const next of ['split', 'unified', 'result', 'original', 'split']) {
       if (next === 'split' || next === 'unified') { diff.setLayout(next); diff.setViewMode('diff') }
       else diff.setViewMode(next)

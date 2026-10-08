@@ -9,6 +9,7 @@ import { editorTheme, editorHighlightStyle, wrapCompartment } from './core.js'
 import { stripCommentTags } from '../../services/comments/parser.js'
 
 const mergeViewCompartment = new Compartment()
+export const diffLineNumbersCompartment = new Compartment()
 const diffConfig = { scanLimit: 5000 }
 
 function changeButton(action, run) {
@@ -65,9 +66,9 @@ export function resolvedDiffContent(doc, modified, original = '') {
 
 const sharedDiffExtensions = [
   editorTheme,
+  EditorView.editorAttributes.of({ class: 'cm-review-editor' }),
   syntaxHighlighting(editorHighlightStyle),
   markdown({ base: markdownLanguage, extensions: [Strikethrough] }),
-  lineNumbers(),
   wrapCompartment.of(EditorView.lineWrapping),
   history(),
   keymap.of(historyKeymap),
@@ -114,6 +115,7 @@ export function createUnifiedDiffView({
   collapse = false,
   editable = true,
   mergeControls = true,
+  showLineNumbers = false,
   onAllResolved,
   onChunkCountChange,
   onChange,
@@ -126,6 +128,7 @@ export function createUnifiedDiffView({
     doc: modifiedContent,
     extensions: [
       ...sharedDiffExtensions,
+      diffLineNumbersCompartment.of(showLineNumbers ? lineNumbers() : []),
       ...extensions,
       EditorView.updateListener.of(update => {
         if (update.docChanged) onChange?.(resolvedDiffContent(update.state.doc, modifiedContent, originalContent))
@@ -182,6 +185,7 @@ export function createSplitDiffView({
   collapse = false,
   editable = true,
   mergeControls = true,
+  showLineNumbers = false,
   onAllResolved,
   onChunkCountChange,
   onChange,
@@ -225,6 +229,7 @@ export function createSplitDiffView({
       doc: originalContent,
       extensions: [
         ...sharedDiffExtensions,
+        diffLineNumbersCompartment.of(showLineNumbers ? lineNumbers() : []),
         ...originalExtensions,
         EditorView.editable.of(false),
         EditorView.updateListener.of(update => report(update, 'a')),
@@ -234,6 +239,7 @@ export function createSplitDiffView({
       doc: modifiedContent,
       extensions: [
         ...sharedDiffExtensions,
+        diffLineNumbersCompartment.of(showLineNumbers ? lineNumbers() : []),
         ...modifiedExtensions,
         EditorView.updateListener.of(update => {
           if (update.docChanged) onChange?.(resolvedDiffContent(update.state.doc, modifiedContent, originalContent))
@@ -280,11 +286,12 @@ export function getSplitChunks(mv) {
   return mv.chunks || []
 }
 
-export function createReadOnlyView({ parent, content, extensions = [] }) {
+export function createReadOnlyView({ parent, content, extensions = [], showLineNumbers = false }) {
   const state = EditorState.create({
     doc: stripCommentTags(content),
     extensions: [
       ...sharedDiffExtensions,
+      diffLineNumbersCompartment.of(showLineNumbers ? lineNumbers() : []),
       ...extensions,
       EditorView.editable.of(false),
       EditorView.theme({

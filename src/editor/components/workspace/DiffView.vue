@@ -57,6 +57,7 @@ function buildView() {
     locked: locked.value,
     content: diff.decision?.content,
     collapse: diff.reviewMeta?.type === 'inline-ai',
+    showLineNumbers: settings.editorLineNumbers,
     onChange: (base, result, action) => diff.recordReviewChange(session, base, result, action),
     onComment: id => discussions.value?.open(id),
     onAddComment: selected => discussions.value?.start(selected),
@@ -97,6 +98,7 @@ const viewInputs = () => [diff.active, diff.currentReview, diff.currentReview?.r
 // Capture before Vue changes the host's layout class and its scroll geometry.
 watch(viewInputs, () => projection?.savePosition(), { flush: 'pre' })
 watch(viewInputs, buildView, { flush: 'post' })
+watch(() => settings.editorLineNumbers, show => projection?.setLineNumbers(show))
 watch(() => [diff.currentReview?.result, diff.currentReview?.base, diff.currentReview?.commentRevision, diff.currentReview?.commentUI?.showResolved], () => projection?.refreshComments(), { flush: 'post' })
 onMounted(buildView)
 onBeforeUnmount(() => destroyCurrent())

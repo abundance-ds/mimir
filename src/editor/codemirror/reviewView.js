@@ -1,12 +1,12 @@
-import { EditorView } from '@codemirror/view'
+import { EditorView, lineNumbers } from '@codemirror/view'
 import { ChangeSet } from '@codemirror/state'
 import { diff } from '@codemirror/merge'
-import { createUnifiedDiffView, createSplitDiffView, createReadOnlyView, getUnifiedChunks, getSplitChunks } from './merge.js'
+import { createUnifiedDiffView, createSplitDiffView, createReadOnlyView, getUnifiedChunks, getSplitChunks, diffLineNumbersCompartment } from './merge.js'
 import { reviewComments } from '../reviewComments.js'
 import { reviewCommentMarkers, updateReviewComments } from './reviewComments.js'
 
 // A disposable projection. The caller owns the review and its history.
-export function createReviewView({ parent, session, layout = 'unified', mode = 'diff', locked = false, collapse = false, onChange, content, onComment, onSelection, onAddComment }) {
+export function createReviewView({ parent, session, layout = 'unified', mode = 'diff', locked = false, collapse = false, showLineNumbers = false, onChange, content, onComment, onSelection, onAddComment }) {
   const split = mode === 'diff' && layout === 'split'
   const readonly = mode !== 'diff'
   let selectedEditor = null
@@ -23,7 +23,7 @@ export function createReviewView({ parent, session, layout = 'unified', mode = '
   }
   const original = session.references?.original ?? session.original
   const view = readonly
-    ? createReadOnlyView({ parent, content: mode === 'original' ? original : content ?? session.result,
+    ? createReadOnlyView({ parent, showLineNumbers, content: mode === 'original' ? original : content ?? session.result,
         extensions: markers(mode === 'original' ? original : content ?? session.result) })
     : (split ? createSplitDiffView : createUnifiedDiffView)({
         parent,
@@ -32,6 +32,7 @@ export function createReviewView({ parent, session, layout = 'unified', mode = '
         editable: !locked,
         mergeControls: !locked,
         collapse,
+        showLineNumbers,
         onReviewChange: onChange,
         extensions: markers(session.result),
         originalExtensions: markers(session.base),
@@ -74,6 +75,20 @@ export function createReviewView({ parent, session, layout = 'unified', mode = '
   return {
     view,
     savePosition,
+    setLineNumbers(show) {
+      // Split scrolls a shared parent. CodeMirror only anchors that parent
+      // automatically while a pane has focus; Settings has focus here.
+      let anchor = null
+      if (split && scroll.scrollTop > 0) {
+        const top = Math.max(0, scroll.getBoundingClientRect().top - selectedEditor.documentTop)
+        const block = selectedEditor.lineBlockAtHeight(top)
+        anchor = EditorView.scrollIntoView(block.from, { y: 'start', yMargin: block.top - top })
+      }
+      for (const editor of split ? [view.a, view.b] : [view]) {
+        editor.dispatch({ effects: diffLineNumbersCompartment.reconfigure(show ? lineNumbers() : []) })
+      }
+      if (anchor) selectedEditor.dispatch({ effects: anchor })
+    },
     getSelection() { return selection(selectedEditor) },
     getState() {
       const editor = selectedEditor
