@@ -386,7 +386,7 @@ mod tests {
         assert!(MIMIR_MEETINGS_SKILL.contains("name: mimir-meetings"));
         assert!(MIMIR_MEETINGS_SKILL.contains("meetings_get"));
         assert!(MIMIR_MEETINGS_SKILL.contains("last_minutes"));
-        assert!(MIMIR_MEETINGS_SKILL.contains("delete requires explicit user request"));
+        assert!(MIMIR_MEETINGS_SKILL.contains("explicit user request"));
         assert!(MIMIR_OVERVIEW_SKILL.contains("name: mimir\n"));
         assert!(MIMIR_OVERVIEW_SKILL.contains("`mimir-graph`"));
         assert!(MIMIR_OVERVIEW_SKILL.contains("`mimir-meetings`"));

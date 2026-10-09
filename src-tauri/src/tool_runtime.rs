@@ -290,7 +290,7 @@ pub(crate) const AGENT_TOOLS: [AgentToolSpec; 51] = [
     AgentToolSpec {
         canonical_name: "meetings.list",
         public_name: "meetings_list",
-        description: "List Scribe meetings.",
+        description: "List meetings.",
         group: "meetings",
         effect: "read",
         direct: false,
@@ -299,7 +299,7 @@ pub(crate) const AGENT_TOOLS: [AgentToolSpec; 51] = [
     AgentToolSpec {
         canonical_name: "meetings.get",
         public_name: "meetings_get",
-        description: "Read a meeting and bounded transcript slice.",
+        description: "Read notes, summary, transcript.",
         group: "meetings",
         effect: "read",
         direct: false,
@@ -308,7 +308,7 @@ pub(crate) const AGENT_TOOLS: [AgentToolSpec; 51] = [
     AgentToolSpec {
         canonical_name: "meetings.search",
         public_name: "meetings_search",
-        description: "Search reviewed meeting titles, summaries, tags, and transcripts.",
+        description: "Search stopped meetings.",
         group: "meetings",
         effect: "read",
         direct: false,
@@ -317,7 +317,7 @@ pub(crate) const AGENT_TOOLS: [AgentToolSpec; 51] = [
     AgentToolSpec {
         canonical_name: "meetings.update",
         public_name: "meetings_update",
-        description: "Update a meeting's reviewed title, summary, or tags.",
+        description: "Edit title, notes, summary, tags.",
         group: "meetings",
         effect: "write",
         direct: false,
@@ -326,7 +326,7 @@ pub(crate) const AGENT_TOOLS: [AgentToolSpec; 51] = [
     AgentToolSpec {
         canonical_name: "meetings.delete",
         public_name: "meetings_delete",
-        description: "Permanently delete stopped-meeting audio or record.",
+        description: "Permanently delete audio or meeting.",
         group: "meetings",
         effect: "destructive",
         direct: false,

@@ -145,10 +145,22 @@ to the `THEM` list; multiple names identify the group, not each voice.
 ## Agent and data boundaries
 
 Public tools are `meetings_list`, `meetings_get`, `meetings_search`,
-`meetings_update`, and `meetings_delete`. Live meetings are read-only. Agents
+`meetings_update`, and `meetings_delete`. List/get include prepared meetings;
+search covers stopped meetings. Live meetings are read-only. Agents
 cannot start, mute, stop, grant permission, manage credentials or models,
 export, or mutate Graph. Permanent deletion requires the exact id, current
 reviewed title, and explicit audio or meeting scope.
+
+Notes are Markdown in `~/.mimir/meetings/.content/<id>.json`. The UI and
+agents replace notes with a checked hash (`notesRevision` /
+`expected_notes_revision`; renderer `expectedNotesRevision`). State and hash
+checks share the native save lock. Omission preserves notes; an empty string
+clears them. Filed notes are read-only. UI conflicts retain the draft and show
+the saved notes for an explicit choice; pending edits retain their base hash.
+Prepared tool reads contain only id, title, lifecycle, notes, and notesRevision;
+note updates return id and notesRevision. No transcript or note text is echoed
+in that receipt. **Ask agent** saves pending edits and passes the prepared
+meeting id; it does not require a transcript.
 
 `~/.mimir/meetings/` contains the SQLite authority and owned audio, reviewed
 content, follow-up files, and materialized meeting document. Explicit exports
