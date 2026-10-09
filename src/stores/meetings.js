@@ -67,6 +67,7 @@ export const useMeetingsStore = defineStore('meetings', () => {
   const loadError = ref('')
   const error = ref('')
   const pending = ref({})
+  const notesConflicts = ref({})
   let unlisten = null
   let unlistenAudioTest = null
   let initializing = null
@@ -293,6 +294,7 @@ export const useMeetingsStore = defineStore('meetings', () => {
           if (deletedMeetingIds.has(id)) return null
           throw cause
         }
+        if (deletedMeetingIds.has(id)) return null
         applySnapshot(snapshot)
         if (Object.hasOwn(patch, 'summary') && transcriptWindows.value[id]) {
           setTranscriptWindow(id, {
@@ -301,7 +303,7 @@ export const useMeetingsStore = defineStore('meetings', () => {
             summaryLoaded: true,
           })
         }
-        return meetings.value.find(meeting => meeting.id === id) || null
+        return snapshot.meetings.find(meeting => meeting.id === id) || null
       })
     ))
     meetingMutationTails.set(id, operation)
@@ -315,10 +317,31 @@ export const useMeetingsStore = defineStore('meetings', () => {
   function stageMeetingPatch(id, patch = {}) {
     const meetingId = String(id || '').trim()
     if (!meetingId || deletedMeetingIds.has(meetingId)) return
+    const previous = meetingDrafts.get(meetingId) || {}
+    const baseRevision = previous.expectedNotesRevision ?? patch.expectedNotesRevision ?? meetingRecord(meetingId)?.notesRevision
     meetingDrafts.set(meetingId, {
-      ...(meetingDrafts.get(meetingId) || {}),
+      ...previous,
       ...patch,
+      ...(Object.hasOwn(patch, 'notes') && baseRevision != null ? { expectedNotesRevision: baseRevision } : {}),
     })
+  }
+
+  function meetingDraft(id) {
+    return meetingDrafts.get(id) || {}
+  }
+
+  function resolveNotesConflict(id, keepDraft) {
+    const saved = notesConflicts.value[id]
+    const draft = meetingDrafts.get(id)
+    if (!saved || !draft) return
+    meetingDrafts.set(id, {
+      ...draft,
+      notes: keepDraft ? draft.notes : saved.notes,
+      expectedNotesRevision: saved.notesRevision,
+    })
+    const next = { ...notesConflicts.value }
+    delete next[id]
+    notesConflicts.value = next
   }
 
   function stageMeetingNotes(id, notes) {
@@ -332,9 +355,24 @@ export const useMeetingsStore = defineStore('meetings', () => {
     const operation = previous.catch(() => {}).then(async () => {
       let result = null
       while (meetingDrafts.has(meetingId)) {
+        if (notesConflicts.value[meetingId]) throw new Error('Notes changed. Choose which notes to keep.')
         const patch = meetingDrafts.get(meetingId)
-        result = await saveMeeting(meetingId, patch)
+        try {
+          result = await saveMeeting(meetingId, patch)
+        } catch (cause) {
+          if (String(cause).includes('notes_conflict:')) {
+            const saved = await loadMeeting(meetingId)
+            if (!deletedMeetingIds.has(meetingId)) {
+              notesConflicts.value = { ...notesConflicts.value, [meetingId]: saved }
+            }
+          }
+          throw cause
+        }
         if (meetingDrafts.get(meetingId) === patch) meetingDrafts.delete(meetingId)
+        else if (meetingDrafts.has(meetingId) && Object.hasOwn(patch, 'notes') && result?.notesRevision) {
+          const next = meetingDrafts.get(meetingId)
+          meetingDrafts.set(meetingId, { ...next, expectedNotesRevision: result.notesRevision })
+        }
       }
       return result
     })
@@ -398,6 +436,9 @@ export const useMeetingsStore = defineStore('meetings', () => {
       if (mode === 'all') {
         deletedMeetingIds.add(id)
         meetingDrafts.delete(id)
+        const conflicts = { ...notesConflicts.value }
+        delete conflicts[id]
+        notesConflicts.value = conflicts
         meetings.value = meetings.value.filter(meeting => meeting.id !== id)
         searchResults.value = searchResults.value.filter(hit => hit.meeting?.id !== id)
         if (selectedId.value === id) selectedId.value = meetings.value[0]?.id || ''
@@ -877,6 +918,9 @@ export const useMeetingsStore = defineStore('meetings', () => {
     loadError,
     error,
     pending,
+    notesConflicts,
+    meetingDraft,
+    resolveNotesConflict,
     selectedMeeting,
     activeMeeting,
     recording,

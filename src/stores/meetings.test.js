@@ -270,6 +270,51 @@ describe('meetings store', () => {
     expect(updateMeeting).toHaveBeenNthCalledWith(2, 'live', { notes: 'Do not lose this.' })
   })
 
+  it('keeps the original note revision across external refreshes and resolves a conflict explicitly', async () => {
+    const original = { id: 'm1', lifecycle: 'arming', notes: 'Original', notesRevision: 'v1' }
+    const saved = { ...original, notes: 'Agent notes', notesRevision: 'v2' }
+    const store = useMeetingsStore()
+    store.applySnapshot({ ...emptySnapshot, meetings: [original] })
+    store.stageMeetingNotes('m1', 'My notes')
+    store.applySnapshot({ ...emptySnapshot, revision: 2, meetings: [saved] })
+    store.stageMeetingNotes('m1', 'My newer notes')
+    vi.mocked(updateMeeting).mockRejectedValueOnce(new Error('notes_conflict: Notes changed.'))
+    vi.mocked(loadMeeting).mockResolvedValue(saved)
+    await expect(store.flushMeetingDraft('m1')).rejects.toThrow('notes_conflict:')
+    expect(updateMeeting).toHaveBeenCalledWith('m1', { notes: 'My newer notes', expectedNotesRevision: 'v1' })
+    expect(store.notesConflicts.m1.notes).toBe('Agent notes')
+    expect(store.meetingDraft('m1').notes).toBe('My newer notes')
+    await expect(store.flushMeetingDraft('m1')).rejects.toThrow('Choose')
+    expect(updateMeeting).toHaveBeenCalledTimes(1)
+    store.resolveNotesConflict('m1', true)
+    vi.mocked(updateMeeting).mockResolvedValue({
+      ...emptySnapshot, revision: 3, meetings: [{ ...saved, notes: 'My newer notes', notesRevision: 'v3' }],
+    })
+    await store.flushMeetingDraft('m1')
+    expect(updateMeeting).toHaveBeenLastCalledWith('m1', { notes: 'My newer notes', expectedNotesRevision: 'v2' })
+    expect(store.notesConflicts.m1).toBeUndefined()
+    expect(store.meetingDraft('m1')).toEqual({})
+  })
+
+  it('advances a pending draft only after its own earlier save succeeds', async () => {
+    const original = { id: 'm1', lifecycle: 'arming', notes: '', notesRevision: 'v1' }
+    const store = useMeetingsStore()
+    store.applySnapshot({ ...emptySnapshot, meetings: [original] })
+    let finishSave
+    vi.mocked(updateMeeting).mockImplementationOnce(() => new Promise(resolve => { finishSave = resolve }))
+    vi.mocked(updateMeeting).mockResolvedValueOnce({
+      ...emptySnapshot, revision: 3, meetings: [{ ...original, notes: 'Second', notesRevision: 'v3' }],
+    })
+    store.stageMeetingNotes('m1', 'First')
+    const flushing = store.flushMeetingDraft('m1')
+    await vi.waitFor(() => expect(finishSave).toBeTypeOf('function'))
+    store.stageMeetingNotes('m1', 'Second')
+    finishSave({ ...emptySnapshot, revision: 2, meetings: [{ ...original, notes: 'First', notesRevision: 'v2' }] })
+    await flushing
+    expect(updateMeeting).toHaveBeenNthCalledWith(2, 'm1', { notes: 'Second', expectedNotesRevision: 'v2' })
+    expect(store.meetingDraft('m1')).toEqual({})
+  })
+
   it('keeps a bounded per-source audio-check result outside meeting history', async () => {
     const store = useMeetingsStore()
     await store.checkAudio()
@@ -808,7 +853,7 @@ describe('meetings store', () => {
 
   it('keeps a deleted recording hidden from late saves, snapshots, and search', async () => {
     const meeting = { id: 'm1', title: 'Planning', lifecycle: 'finalizing', durationMs: 1000,
-      segments: [], jobs: [], gaps: [], channels: [] }
+      notesRevision: 'v1', segments: [], jobs: [], gaps: [], channels: [] }
     const store = useMeetingsStore()
     store.applySnapshot({ ...emptySnapshot, revision: 2, meetings: [meeting] })
     let finishSave
@@ -820,9 +865,10 @@ describe('meetings store', () => {
     vi.mocked(deleteMeeting).mockImplementation(() => new Promise(resolve => { finishDelete = resolve }))
     const deleting = store.remove('m1')
     expect(store.meetings).toEqual([])
-    finishSave({ ...emptySnapshot, revision: 3, meetings: [meeting] })
+    finishSave({ ...emptySnapshot, revision: 3, meetings: [{ ...meeting, notesRevision: 'v2' }] })
     await saving
     expect(store.meetings).toEqual([])
+    expect(store.meetingDraft('m1')).toEqual({})
     store.applySnapshot({ ...emptySnapshot, revision: 4, meetings: [meeting] })
     expect(store.meetings).toEqual([])
     finishDelete({ ...emptySnapshot, revision: 5 })

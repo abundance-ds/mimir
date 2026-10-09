@@ -252,6 +252,16 @@ describe('meetings service', () => {
     expect(invoke).toHaveBeenNthCalledWith(2, 'meetings_get', { meetingId: 'prepared' })
   })
 
+  it('round-trips the note revision and preserves an explicit clear', async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({ id: 'prepared', notes: 'Agenda', notesRevision: 'revision-1' })
+    await expect(loadMeeting('prepared')).resolves.toMatchObject({ notes: 'Agenda', notesRevision: 'revision-1' })
+    vi.mocked(invoke).mockResolvedValueOnce({ revision: 2, meetings: [] })
+    await updateMeeting('prepared', { notes: '', expectedNotesRevision: 'revision-1' })
+    expect(invoke).toHaveBeenLastCalledWith('meetings_update', {
+      meetingId: 'prepared', patch: { notes: '', expectedNotesRevision: 'revision-1' },
+    })
+  })
+
   it('files one summary with only the selected Graph relationships', async () => {
     vi.mocked(invoke).mockResolvedValue({ id: 'meeting-1', kind: 'meeting' })
 

@@ -969,6 +969,79 @@ describe('ScribeApp', () => {
     expect(prepareMeetingFollowUpContext).toHaveBeenCalledWith('m1')
   })
 
+  it('saves preparation notes before launching an agent without transcript context', async () => {
+    const prepared = meeting({ lifecycle: 'arming', notes: '', notesRevision: 'v1', segmentCount: 0 })
+    useLaunchersStore().presets = [{ id: 'codex', title: 'Codex', kind: 'agent', binary: '/usr/bin/codex', args: [] }]
+    vi.mocked(loadMeetingSnapshot).mockResolvedValue(snapshot({ meetings: [prepared] }))
+    vi.mocked(updateMeeting).mockImplementation(async (_id, patch) => snapshot({
+      revision: 2, meetings: [{ ...prepared, ...patch, notesRevision: 'v2' }],
+    }))
+    const wrapper = mount(ScribeApp, { props: { active: true } })
+    await vi.waitFor(() => expect(wrapper.find('[data-scribe-meeting-row]').exists()).toBe(true))
+    await wrapper.get('[data-scribe-meeting-row]').trigger('click')
+    wrapper.findComponent(ScribeMarkdownEditor).vm.setValue('Ask about delivery.')
+    await wrapper.get('[data-scribe-detail-overflow]').trigger('click')
+    await wrapper.get('[data-scribe-ask-agent]').trigger('click')
+    activeFollowUpDialog(wrapper, 'agent').vm.$emit('submit')
+    await vi.waitFor(() => expect(launchPreset).toHaveBeenCalled())
+    expect(updateMeeting).toHaveBeenCalledWith('m1', { notes: 'Ask about delivery.', expectedNotesRevision: 'v1' })
+    expect(updateMeeting.mock.invocationCallOrder[0]).toBeLessThan(launchPreset.mock.invocationCallOrder[0])
+    expect(prepareMeetingFollowUpContext).not.toHaveBeenCalled()
+    expect(launchPreset).toHaveBeenCalledWith(expect.objectContaining({ id: 'codex' }), '/work', expect.objectContaining({
+      title: 'Prepare · Planning',
+      env: { MIMIR_MEETING_ID: 'm1' },
+      args: [expect.stringMatching(/Prepare an agenda[\s\S]+Meeting: "m1"[\s\S]+meetings_update/)],
+    }))
+    wrapper.unmount()
+  })
+
+  it.each([true, false])('retains conflicting notes until the user chooses keepDraft=%s', async keepDraft => {
+    const prepared = meeting({ lifecycle: 'arming', notes: 'Original', notesRevision: 'v1' })
+    const saved = { ...prepared, notes: 'Agent agenda', notesRevision: 'v2' }
+    vi.mocked(loadMeetingSnapshot).mockResolvedValue(snapshot({ meetings: [prepared] }))
+    vi.mocked(loadMeeting).mockResolvedValue(saved)
+    vi.mocked(updateMeeting).mockRejectedValueOnce(new Error('notes_conflict: Notes changed.'))
+      .mockImplementationOnce(async (_id, patch) => snapshot({ revision: 3, meetings: [{ ...saved, ...patch, notesRevision: 'v3' }] }))
+    const wrapper = mount(ScribeApp, { props: { active: true } })
+    await vi.waitFor(() => expect(wrapper.find('[data-scribe-meeting-row]').exists()).toBe(true))
+    await wrapper.get('[data-scribe-meeting-row]').trigger('click')
+    const editor = wrapper.findComponent(ScribeMarkdownEditor)
+    editor.vm.setValue('My agenda')
+    editor.vm.$emit('save')
+    await vi.waitFor(() => expect(wrapper.find('[data-scribe-notes-conflict]').exists()).toBe(true))
+    expect(wrapper.get('[data-scribe-notes-conflict]').text()).toContain('Agent agenda')
+    expect(editor.props('modelValue')).toBe('My agenda')
+    await wrapper.get(keepDraft ? '[data-scribe-keep-notes]' : '[data-scribe-load-notes]').trigger('click')
+    await vi.waitFor(() => expect(updateMeeting).toHaveBeenCalledTimes(2))
+    expect(updateMeeting).toHaveBeenLastCalledWith('m1', {
+      notes: keepDraft ? 'My agenda' : 'Agent agenda', expectedNotesRevision: 'v2',
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-scribe-notes-conflict]').exists()).toBe(false)
+    expect(editor.props('modelValue')).toBe(keepDraft ? 'My agenda' : 'Agent agenda')
+    wrapper.unmount()
+  })
+
+  it('reveals a save conflict instead of launching the preparation agent', async () => {
+    const prepared = meeting({ lifecycle: 'arming', notes: 'Original', notesRevision: 'v1' })
+    useLaunchersStore().presets = [{ id: 'codex', title: 'Codex', kind: 'agent', binary: '/usr/bin/codex', args: [] }]
+    vi.mocked(loadMeetingSnapshot).mockResolvedValue(snapshot({ meetings: [prepared] }))
+    vi.mocked(loadMeeting).mockResolvedValue({ ...prepared, notes: 'Agent agenda', notesRevision: 'v2' })
+    vi.mocked(updateMeeting).mockRejectedValue(new Error('notes_conflict: Notes changed.'))
+    const wrapper = mount(ScribeApp, { props: { active: true } })
+    await vi.waitFor(() => expect(wrapper.find('[data-scribe-meeting-row]').exists()).toBe(true))
+    await wrapper.get('[data-scribe-meeting-row]').trigger('click')
+    wrapper.findComponent(ScribeMarkdownEditor).vm.setValue('My agenda')
+    await wrapper.get('[data-scribe-detail-overflow]').trigger('click')
+    await wrapper.get('[data-scribe-ask-agent]').trigger('click')
+    activeFollowUpDialog(wrapper, 'agent').vm.$emit('submit')
+    await vi.waitFor(() => expect(wrapper.find('[data-scribe-notes-conflict]').exists()).toBe(true))
+    expect(activeFollowUpDialog(wrapper, 'agent')).toBeUndefined()
+    expect(launchPreset).not.toHaveBeenCalled()
+    expect(prepareMeetingFollowUpContext).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('runs a per-meeting preset draft without mutating global settings or showing KG UI', async () => {
     const reviewed = meeting({
       summary: 'Decision captured.',

@@ -31,6 +31,9 @@ let graphNode = {
 }
 if (params.has('filed')) meeting.graphNodeId = graphNode.id
 if (params.has('draft')) meeting.summary = '# Updated release plan\n\nShip the release on Monday after one more review.\n\n- Ana will check the new transcript.'
+if (params.has('prepare')) Object.assign(meeting, { lifecycle:'arming', summary:null, segmentCount:0, transcriptFinal:false })
+meeting.notesRevision = await summaryHash(meeting.notes)
+let notesConflictSent = false
 const snapshot = () => ({
  revision:1,meetings:[structuredClone(meeting)],activeMeetingId:null,activeMeeting:null,candidates:[],
  permissions:{microphone:'granted',systemAudio:'granted'},models:structuredClone(models),
@@ -48,7 +51,18 @@ window.__TAURI_INTERNALS__ = {
    case 'meetings_delete_model': models.find(model => model.id === args.modelId).status='available';return snapshot()
    case 'meetings_get': return structuredClone(meeting)
    case 'meetings_transcript_page': return {meetingId:'m1',revision:1,totalSegments:1,hasMore:false,nextBefore:null,summary:meeting.summary,segments:[{id:'s1',text:'We agreed on the next release.',startMs:0,endMs:2000,channel:'microphone',final:true,revision:1}]}
-   case 'meetings_update': Object.assign(meeting,args.patch);return snapshot()
+   case 'meetings_update':
+    if ('notes' in args.patch) {
+     if (params.has('notes-conflict') && !notesConflictSent) {
+      notesConflictSent = true
+      meeting.notes = '## Agenda\n\n- Confirm the release date.\n- Assign review owners.'
+      meeting.notesRevision = await summaryHash(meeting.notes)
+     }
+     if (args.patch.expectedNotesRevision !== meeting.notesRevision) throw new Error('notes_conflict: Notes changed. Read again before saving.')
+    }
+    Object.assign(meeting,args.patch)
+    meeting.notesRevision = await summaryHash(meeting.notes)
+    return snapshot()
    case 'meetings_file_to_graph': meeting.graphNodeId=graphNode.id;return structuredClone(graphNode)
    case 'graph_get': return structuredClone(graphNode)
    case 'graph_update': graphNode={...graphNode,...('body' in args.patch?{body:args.patch.body}:{}),properties:{...graphNode.properties,...args.patch.setProperties},provenance:{...graphNode.provenance,sourceRevision:'rev2'}};return structuredClone(graphNode)
