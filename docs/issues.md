@@ -5,6 +5,10 @@ task scope.
 
 ## Open
 
+- Editor preview test: `livePreview.test.js` → `keeps the accent on the nested
+  marker span` fails in isolation and in the full suite. The heading's computed
+  color is empty instead of `rgb(220, 220, 220)`; browser behavior needs checking.
+
 - Release 0.4.1: CI, published-file digests, source manifest, update feed,
   macOS signature, and notarization checks passed. Installed-app launch,
   relaunch, file save, terminal, permissions, Scribe, and managed Git checks
