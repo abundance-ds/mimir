@@ -84,6 +84,8 @@ pub struct MeetingView {
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
+    pub notes_revision: String,
+    #[serde(default)]
     pub summary_truncated: bool,
     pub summary_state: String,
     #[serde(default, skip_serializing_if = "is_false")]

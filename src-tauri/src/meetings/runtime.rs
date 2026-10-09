@@ -18,6 +18,7 @@ use super::{
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
@@ -44,6 +45,10 @@ use api::{
 };
 pub use ports::*;
 pub use views::*;
+
+pub(crate) fn notes_revision(notes: &str) -> String {
+    format!("{:x}", Sha256::digest(notes.as_bytes()))
+}
 
 #[derive(Debug, Clone)]
 struct ActiveCapture {

@@ -6,9 +6,57 @@ impl MeetingRuntime {
         meeting_id: &str,
         patch: MeetingUpdatePatch,
     ) -> Result<MeetingSnapshot, MeetingRuntimeError> {
+        self.update_meeting_checked(meeting_id, patch, false)
+    }
+
+    pub(crate) fn update_meeting_from_agent(
+        &self,
+        meeting_id: &str,
+        patch: MeetingUpdatePatch,
+    ) -> Result<MeetingSnapshot, MeetingRuntimeError> {
+        self.update_meeting_checked(meeting_id, patch, true)
+    }
+
+    fn update_meeting_checked(
+        &self,
+        meeting_id: &str,
+        patch: MeetingUpdatePatch,
+        agent: bool,
+    ) -> Result<MeetingSnapshot, MeetingRuntimeError> {
         let _operation = self.operation()?;
-        self.inner.store.get_meeting(meeting_id)?;
+        let record = self.inner.store.get_meeting(meeting_id)?;
         validate_update_patch(&patch)?;
+        if agent
+            && !matches!(
+                record.status,
+                MeetingStatus::Detected
+                    | MeetingStatus::Completed
+                    | MeetingStatus::Interrupted
+                    | MeetingStatus::Failed
+            )
+        {
+            return Err(MeetingRuntimeError::AgentReadOnly);
+        }
+        if patch.notes.is_some() {
+            let content = self
+                .inner
+                .platform
+                .content(meeting_id)
+                .map_err(|message| port_error("meeting notes", message))?;
+            if content.graph_node_id.is_some() {
+                return Err(MeetingRuntimeError::Validation(
+                    "Filed notes are read-only.".into(),
+                ));
+            }
+            let expected = patch.expected_notes_revision.as_deref().ok_or_else(|| {
+                MeetingRuntimeError::Validation(
+                    "Read notes before editing; expected_notes_revision is required.".into(),
+                )
+            })?;
+            if expected != notes_revision(&content.notes) {
+                return Err(MeetingRuntimeError::NotesConflict);
+            }
+        }
         self.inner
             .platform
             .update_content(meeting_id, &patch)
@@ -16,7 +64,27 @@ impl MeetingRuntime {
         if patch.summary.is_some() {
             self.inner.store.mark_summary_reviewed(meeting_id)?;
         }
-        self.publish_unlocked("meeting-updated", Some(meeting_id.into()), None)
+        let mut snapshot =
+            self.publish_unlocked("meeting-updated", Some(meeting_id.into()), None)?;
+        // A selected older meeting can be outside the bounded library page.
+        if !snapshot
+            .meetings
+            .iter()
+            .any(|meeting| meeting.id == meeting_id)
+        {
+            let content = self
+                .inner
+                .platform
+                .content(meeting_id)
+                .map_err(|message| port_error("meeting content", message))?;
+            snapshot.meetings.push(self.meeting_view(
+                &record,
+                &content,
+                self.active()?.as_ref(),
+                &snapshot.config.kg_prompt,
+            )?);
+        }
+        Ok(snapshot)
     }
 
     pub(crate) fn apply_generated_summary(

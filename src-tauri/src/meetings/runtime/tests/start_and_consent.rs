@@ -18,6 +18,7 @@ fn prepared_meeting_keeps_one_identity_and_notes_when_recording_starts() {
             &meeting_id,
             MeetingUpdatePatch {
                 notes: Some("Ask about delivery.\nOpening words.".into()),
+                expected_notes_revision: Some(meeting.notes_revision.clone()),
                 ..MeetingUpdatePatch::default()
             },
         )
@@ -52,6 +53,16 @@ fn prepared_meeting_keeps_one_identity_and_notes_when_recording_starts() {
         fixture.capture.starts.lock().unwrap()[0].meeting_id,
         meeting_id
     );
+    assert!(matches!(fixture.runtime.update_meeting_from_agent(&meeting_id, MeetingUpdatePatch {
+        notes: Some("Recording started after the read".into()),
+        expected_notes_revision: Some(started.meetings[0].notes_revision.clone()),
+        ..Default::default()
+    }), Err(MeetingRuntimeError::AgentReadOnly)));
+    assert!(matches!(fixture.runtime.update_meeting(&meeting_id, MeetingUpdatePatch {
+        notes: Some("Stale UI draft".into()),
+        expected_notes_revision: Some(meeting.notes_revision.clone()),
+        ..Default::default()
+    }), Err(MeetingRuntimeError::NotesConflict)));
 }
 
 #[test]

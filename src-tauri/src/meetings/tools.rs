@@ -114,19 +114,23 @@ fn execute(runtime: &MeetingRuntime, action: &str, input: Value) -> Result<Value
         }
         "meetings.update" => {
             let meeting_id = required_string(&input, "meeting_id")?;
-            let meeting = runtime.meeting(meeting_id).map_err(runtime_error)?;
-            require_editable(&meeting)?;
             let patch = MeetingUpdatePatch {
                 title: optional_string(&input, "title")?,
                 summary: optional_string(&input, "summary")?,
+                notes: optional_string(&input, "notes")?,
+                expected_notes_revision: optional_string(&input, "expected_notes_revision")?,
                 tags: optional_tags(&input, "tags")?,
                 ..MeetingUpdatePatch::default()
             };
+            let notes_revision = patch.notes.as_deref().map(super::runtime::notes_revision);
             runtime
-                .update_meeting(meeting_id, patch)
-                .map_err(runtime_error)
-                .and_then(|_| runtime.meeting(meeting_id).map_err(runtime_error))
-                .and_then(|meeting| get_projection(runtime, &meeting, meeting_id, 0, Some(0)))
+                .update_meeting_from_agent(meeting_id, patch)
+                .map_err(runtime_error)?;
+            if let Some(revision) = notes_revision {
+                return Ok(json!({ "id": meeting_id, "notesRevision": revision }));
+            }
+            let meeting = runtime.meeting(meeting_id).map_err(runtime_error)?;
+            get_projection(runtime, &meeting, meeting_id, 0, Some(0))
         }
         "meetings.delete" => {
             let meeting_id = required_string(&input, "meeting_id")?;
@@ -210,6 +214,15 @@ fn get_projection(
     limit: Option<u64>,
 ) -> Result<Value, ToolError> {
     let limit = bounded_limit(limit, DEFAULT_TRANSCRIPT_LIMIT, MAX_TRANSCRIPT_LIMIT)?;
+    if meeting.lifecycle == "arming" {
+        return Ok(json!({
+            "id": meeting.id,
+            "title": meeting.title,
+            "lifecycle": meeting.lifecycle,
+            "notes": meeting.notes,
+            "notesRevision": meeting.notes_revision,
+        }));
+    }
     let page = if limit == 0 {
         None
     } else {
@@ -260,6 +273,9 @@ fn get_projection_since(
     since_ms: u64,
     input: &Value,
 ) -> Result<Value, ToolError> {
+    if meeting.lifecycle == "arming" {
+        return get_projection(runtime, meeting, meeting_id, 0, Some(0));
+    }
     let limit = bounded_limit(
         input.get("transcript_limit").and_then(Value::as_u64),
         DEFAULT_TRANSCRIPT_LIMIT,
@@ -415,7 +431,7 @@ fn require_editable(meeting: &MeetingView) -> Result<(), ToolError> {
 fn is_visible(meeting: &MeetingView) -> bool {
     matches!(
         meeting.lifecycle.as_str(),
-        "capturing" | "stopping" | "finalizing" | "ready" | "interrupted" | "failed"
+        "arming" | "capturing" | "stopping" | "finalizing" | "ready" | "interrupted" | "failed"
     )
 }
 
@@ -535,8 +551,13 @@ fn bounded_excerpt(value: &str, maximum_chars: usize) -> String {
     excerpt
 }
 
-fn runtime_error(error: impl std::fmt::Display) -> ToolError {
-    ToolError::new(ToolErrorCode::Handler, error.to_string())
+fn runtime_error(error: super::runtime::MeetingRuntimeError) -> ToolError {
+    let code = if matches!(error, super::runtime::MeetingRuntimeError::AgentReadOnly) {
+        ToolErrorCode::Unavailable
+    } else {
+        ToolErrorCode::Handler
+    };
+    ToolError::new(code, error.to_string())
 }
 
 fn serialization_error(error: impl std::fmt::Display) -> ToolError {
@@ -552,7 +573,7 @@ fn definitions() -> Vec<(&'static str, &'static str, &'static str, Value)> {
         (
             "meetings.list",
             "meetings_list",
-            "Includes any ongoing recording.",
+            "List meetings.",
             object_schema(
                 json!({
                     "limit": { "type": "integer", "maximum": MAX_LIST_LIMIT, "default": DEFAULT_LIST_LIMIT },
@@ -572,7 +593,7 @@ fn definitions() -> Vec<(&'static str, &'static str, &'static str, Value)> {
         (
             "meetings.get",
             "meetings_get",
-            "Works during recording. Use last_minutes for recent transcript only.",
+            "Read notes, summary, transcript.",
             object_schema(
                 json!({
                     "meeting_id": { "type": "string" },
@@ -586,7 +607,7 @@ fn definitions() -> Vec<(&'static str, &'static str, &'static str, Value)> {
         (
             "meetings.search",
             "meetings_search",
-            "Stopped meetings only.",
+            "Search stopped meetings.",
             object_schema(
                 json!({
                     "query": { "type": "string", "minLength": 3 },
@@ -598,12 +619,14 @@ fn definitions() -> Vec<(&'static str, &'static str, &'static str, Value)> {
         (
             "meetings.update",
             "meetings_update",
-            "Stopped meetings only.",
+            "Edit title, notes, summary, tags.",
             object_schema(
                 json!({
                     "meeting_id": { "type": "string" },
                     "title": { "type": "string" },
                     "summary": { "type": "string" },
+                    "notes": { "type": "string", "description": "Replace Markdown; empty clears. Requires expected_notes_revision." },
+                    "expected_notes_revision": { "type": "string", "description": "notesRevision from meetings_get." },
                     "tags": { "type": "array", "items": { "type": "string" } }
                 }),
                 &["meeting_id"],
@@ -612,7 +635,7 @@ fn definitions() -> Vec<(&'static str, &'static str, &'static str, Value)> {
         (
             "meetings.delete",
             "meetings_delete",
-            "Only for explicit user request. Stopped meetings only.",
+            "Permanently delete audio or meeting.",
             object_schema(
                 json!({
                     "meeting_id": { "type": "string" },
@@ -739,6 +762,9 @@ mod tests {
             if let Some(summary) = &patch.summary {
                 content.summary = Some(summary.clone());
             }
+            if let Some(notes) = &patch.notes {
+                content.notes = notes.clone();
+            }
             if let Some(tags) = &patch.tags {
                 content.tags = tags.clone();
             }
@@ -819,6 +845,123 @@ mod tests {
                 && !definition.0.contains("stop")
                 && !definition.0.contains("record")
         }));
+    }
+
+    #[test]
+    fn prepared_notes_are_compact_checked_and_persist_across_runtime_restart() {
+        let store = Arc::new(MeetingStore::open_in_memory().unwrap());
+        let platform = Arc::new(TestPlatform::default());
+        let make_runtime = || {
+            MeetingRuntime::new(
+                store.clone(),
+                Arc::new(TestCapture),
+                Arc::new(TestTranscription),
+                platform.clone(),
+                Arc::new(TestClock::default()),
+                Arc::new(TestEvents),
+            )
+            .unwrap()
+        };
+        let runtime = make_runtime();
+        let prepared = runtime
+            .prepare(super::super::runtime::PrepareMeetingRequest {
+                title: Some("Planning".into()),
+                ..Default::default()
+            })
+            .unwrap();
+        let id = &prepared.meetings[0].id;
+        let get = || execute(&runtime, "meetings.get", json!({"meeting_id": id})).unwrap();
+        let initial = get();
+        assert_eq!(initial.as_object().unwrap().len(), 5);
+        assert_eq!(initial["notes"], "");
+        assert_eq!(
+            execute(&runtime, "meetings.list", json!({})).unwrap()["meetings"][0]["id"],
+            *id
+        );
+        let update = |notes: &str, revision: &Value| {
+            execute(
+                &runtime,
+                "meetings.update",
+                json!({
+                    "meeting_id": id, "notes": notes, "expected_notes_revision": revision,
+                }),
+            )
+        };
+        assert!(execute(
+            &runtime,
+            "meetings.update",
+            json!({"meeting_id": id, "notes": "Unchecked"})
+        )
+        .is_err());
+        let receipt = update("## Agenda\n- Delivery", &initial["notesRevision"]).unwrap();
+        assert_eq!(receipt.as_object().unwrap().len(), 2);
+        assert_eq!(get()["notes"], "## Agenda\n- Delivery");
+        assert!(update("Stale", &initial["notesRevision"])
+            .unwrap_err()
+            .message
+            .contains("notes_conflict:"));
+        execute(
+            &runtime,
+            "meetings.update",
+            json!({"meeting_id": id, "title": "Renamed"}),
+        )
+        .unwrap();
+        assert_eq!(get()["notesRevision"], receipt["notesRevision"]);
+        let restarted = make_runtime();
+        assert_eq!(
+            execute(&restarted, "meetings.get", json!({"meeting_id": id})).unwrap()
+                ["notesRevision"],
+            receipt["notesRevision"]
+        );
+        update("", &receipt["notesRevision"]).unwrap();
+        assert_eq!(get()["notes"], "");
+        platform
+            .contents
+            .lock()
+            .unwrap()
+            .get_mut(id)
+            .unwrap()
+            .graph_node_id = Some("filed".into());
+        assert!(update("Filed", &get()["notesRevision"]).is_err());
+    }
+
+    #[test]
+    fn competing_note_saves_cannot_replace_each_other() {
+        let platform = Arc::new(TestPlatform::default());
+        let runtime = MeetingRuntime::new(
+            Arc::new(MeetingStore::open_in_memory().unwrap()),
+            Arc::new(TestCapture),
+            Arc::new(TestTranscription),
+            platform,
+            Arc::new(TestClock::default()),
+            Arc::new(TestEvents),
+        )
+        .unwrap();
+        let prepared = runtime.prepare(Default::default()).unwrap();
+        let meeting = &prepared.meetings[0];
+        let barrier = std::sync::Barrier::new(2);
+        let save = |notes: &str| {
+            barrier.wait();
+            execute(
+                &runtime,
+                "meetings.update",
+                json!({
+                    "meeting_id": meeting.id, "notes": notes, "expected_notes_revision": meeting.notes_revision,
+                }),
+            )
+        };
+        std::thread::scope(|scope| {
+            let first = scope.spawn(|| save("First"));
+            let second = scope.spawn(|| save("Second"));
+            let results = [first.join().unwrap(), second.join().unwrap()];
+            assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+            assert!(results
+                .iter()
+                .find_map(|result| result.as_ref().err())
+                .unwrap()
+                .message
+                .contains("notes_conflict:"));
+        });
     }
 
     #[test]
@@ -917,7 +1060,6 @@ mod tests {
     fn list_projection_is_bounded_and_distinguishes_native_meetings() {
         let value = list_projection(&snapshot(), Some(100)).unwrap();
         assert_eq!(value["returned"], 0);
-        assert!(definitions()[0].2.contains("ongoing"));
         assert_eq!(
             list_projection(&snapshot(), Some(101)).unwrap_err().code,
             ToolErrorCode::InvalidInput

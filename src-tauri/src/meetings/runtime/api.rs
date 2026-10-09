@@ -8,6 +8,10 @@ pub(super) const DEFAULT_JOB_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum MeetingRuntimeError {
+    #[error("notes_conflict: Notes changed. Read again before saving.")]
+    NotesConflict,
+    #[error("Live meetings are read-only.")]
+    AgentReadOnly,
     #[error(transparent)]
     Store(#[from] MeetingStoreError),
     #[error("recording requires an explicit consent confirmation")]
@@ -91,6 +95,8 @@ pub struct MeetingUpdatePatch {
     pub summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_notes_revision: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

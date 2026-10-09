@@ -557,6 +557,7 @@ impl MeetingRuntime {
             segments: Vec::new(),
             summary,
             notes: content.notes.clone(),
+            notes_revision: notes_revision(&content.notes),
             summary_truncated,
             summary_state,
             summary_needs_update: record
