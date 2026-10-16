@@ -101,6 +101,12 @@ and `activityRuntime.js`; native preparation is in the Activity supervisor.
   resize events, and reveal only after catch-up.
 - Checkpoints and a bounded event tail live in
   `~/.mimir/activities/activities.sqlite3`.
+- xterm's serializer omits mouse encoding. `terminalMouseState.js` observes
+  parsed SGR cell/pixel mode changes and appends the active encoding to each
+  checkpoint. Reset this state when resetting the terminal for a new run.
+- Forward both xterm input channels: `onData` is UTF-8; `onBinary` contains
+  raw bytes. Legacy mouse reports, including those from older checkpoints,
+  use the binary channel. Both channels share the ordered PTY input queue.
 - Checkpoint writes use run, revision, durable-sequence, and renderer-lease
   checks; a stale WebView cannot trim newer output.
 - Never checkpoint a failed terminal model; clear its queued events before

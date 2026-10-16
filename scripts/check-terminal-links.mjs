@@ -32,14 +32,20 @@ try {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__terminal_links`)
   await page.evaluate(async () => {
     const { Terminal } = await import('/node_modules/@xterm/xterm/lib/xterm.mjs')
+    const { SerializeAddon } = await import('/node_modules/@xterm/addon-serialize/lib/addon-serialize.mjs')
     const { createTerminalLinkProvider, resolveTerminalLinkTarget } = await import('/src/mimir/activities/terminalLinks.js')
     const { createTerminalLinkInteraction } = await import('/src/mimir/activities/terminalLinkInteraction.js')
+    const { createTerminalMouseState } = await import('/src/mimir/activities/terminalMouseState.js')
+    const { terminalBinaryBytes } = await import('/src/mimir/activities/terminalActivity.js')
     const opened = [], input = []
     let terminal
     const open = uri => opened.push(resolveTerminalLinkTarget(uri, '/work'))
     const interaction = createTerminalLinkInteraction(() => terminal, open)
     terminal = new Terminal({ cols: 60, rows: 12, allowProposedApi: true, linkHandler: interaction.linkHandler })
     terminal.open(document.querySelector('#terminal'))
+    const serializer = new SerializeAddon()
+    terminal.loadAddon(serializer)
+    const mouseState = createTerminalMouseState(terminal)
     interaction.attach()
     terminal.registerLinkProvider(createTerminalLinkProvider(terminal, {
       baseDirectory: '/work', decorateLink: interaction.decorateLink,
@@ -51,6 +57,7 @@ try {
     const write = data => new Promise(resolve => terminal.write(data, resolve))
     const reset = async (text, mouse = true) => {
       terminal.reset()
+      mouseState.reset()
       await write((mouse ? '\x1b[?1049h\x1b[?1000h\x1b[?1006h' : '') + text)
       opened.length = input.length = 0
       await settle()
@@ -59,7 +66,7 @@ try {
       const rect = terminal.element.querySelector('.xterm-screen').getBoundingClientRect()
       return { x: rect.left + (column - 0.5) * rect.width / terminal.cols, y: rect.top + (row - 0.5) * rect.height / terminal.rows }
     }
-    window.fixture = { terminal, interaction, opened, input, reset, write, point, settle }
+    window.fixture = { terminal, serializer, mouseState, terminalBinaryBytes, interaction, opened, input, reset, write, point, settle }
   })
   const reset = async (text, mouse = true) => {
     // Move off the old link before resetting the entire terminal model.
@@ -171,7 +178,12 @@ try {
     await reset('', false)
     await page.evaluate(() => fixture.terminal.resize(60, 12))
     await page.exposeFunction('piInput', data => onInput(data))
-    await page.evaluate(() => { fixture.piInput = fixture.terminal.onData(data => { void window.piInput(data) }) })
+    await page.evaluate(() => {
+      fixture.piInput = fixture.terminal.onData(data => { void window.piInput(data) })
+      fixture.piBinary = fixture.terminal.onBinary(data => {
+        void window.piInput(String.fromCharCode(...fixture.terminalBinaryBytes(data)))
+      })
+    })
     try {
       pi.start()
       await pump()
@@ -183,6 +195,36 @@ try {
       await pump()
       assert.ok(pi.viewportTop > 0)
       assert.equal(pi.isFollowingOutput, true)
+      for (const restore of ['fresh', 'checkpoint', 'old checkpoint']) {
+        if (restore !== 'fresh') {
+          await page.evaluate(async restore => {
+            const checkpoint = fixture.serializer.serialize() + (restore === 'checkpoint' ? fixture.mouseState.serialize() : '')
+            fixture.terminal.reset()
+            fixture.mouseState.reset()
+            await fixture.write(checkpoint)
+            await fixture.settle()
+          }, restore)
+        }
+        const bottom = pi.viewportTop
+        await move(20, 6)
+        await page.mouse.wheel({ deltaY: -120 })
+        await pump()
+        assert.ok(pi.viewportTop < bottom, `Pi must scroll up (${restore})`)
+        const scrolled = pi.viewportTop
+        // Trackpads deliver many small pixel deltas instead of wheel notches.
+        for (let i = 0; i < 30; i++) await page.mouse.wheel({ deltaY: -4 })
+        await pump()
+        assert.ok(pi.viewportTop < scrolled, `Pi must accept small trackpad deltas (${restore})`)
+        const above = pi.viewportTop
+        await page.mouse.wheel({ deltaY: 120 })
+        await pump()
+        assert.ok(pi.viewportTop > above, `Pi must scroll down (${restore})`)
+        await page.evaluate(() => fixture.terminal.input('\x1b[1;5F', true))
+        await pump()
+      }
+      // Pi enables SGR at startup. Restore it after the legacy-checkpoint case
+      // to keep the following link/drag checks on Pi's usual mouse protocol.
+      await page.evaluate(() => fixture.write('\x1b[?1006h'))
       for (const cols of [60, 32, 80]) {
         transport.columns = cols
         await page.evaluate(cols => fixture.terminal.resize(cols, 12), cols)
@@ -204,9 +246,9 @@ try {
       assert.deepEqual(piOpened, [])
       assert.equal((await state()).opened.length, 3)
       assert.equal(pi.hasActiveSelection(), true)
-      console.log('Passed installed Pi full-screen renderer checks for navigation, output following, local links after resize, and drag selection.')
+      console.log('Passed installed Pi full-screen renderer checks for navigation, trackpad scrolling before/after checkpoint restore, output following, local links after resize, and drag selection.')
     } finally {
-      await page.evaluate(() => fixture.piInput.dispose())
+      await page.evaluate(() => { fixture.piInput.dispose(); fixture.piBinary.dispose() })
       pi.stop()
     }
   }

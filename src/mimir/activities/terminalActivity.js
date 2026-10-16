@@ -24,6 +24,11 @@ export function terminalBytes(value) {
   return Uint8Array.from(value || [])
 }
 
+export function terminalBinaryBytes(value) {
+  // onBinary strings contain one byte per character, not UTF-8 text.
+  return Uint8Array.from(value, character => character.charCodeAt(0))
+}
+
 export function isEndedStatus(status) {
   return ENDED.has(status)
 }

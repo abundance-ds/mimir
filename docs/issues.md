@@ -21,7 +21,8 @@ task scope.
   preserve the original bytes.
 
 - Terminal links and Pi navigation: native macOS verification remains open for
-  file-link clicks, Command+Up/Down, resize, and drag selection. Browser checks
+  file-link clicks, Command+Up/Down, trackpad scrolling after screen restore,
+  resize, and drag selection. Browser checks
   use the real xterm and installed Pi full-screen renderer; they do not establish
   WKWebView behavior. Contracts are in [activities.md](activities.md#terminal-links).
 

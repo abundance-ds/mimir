@@ -127,11 +127,13 @@ import {
   readTerminalContrast,
   readTerminalTheme,
   terminalBytes,
+  terminalBinaryBytes,
 } from './terminalActivity.js'
 import { createTerminalLinkProvider, resolveTerminalLinkTarget } from './terminalLinks.js'
 import { createTerminalLinkInteraction } from './terminalLinkInteraction.js'
 import { createTerminalPromptTitleTracker } from './terminalPromptTitle.js'
 import { createTerminalResizeAnchor } from './terminalResizeAnchor.js'
+import { createTerminalMouseState } from './terminalMouseState.js'
 import { openExternalUrl } from '../../services/externalLinks.js'
 import { SYSTEM_MONO_FONT_STACK } from '../../shared/fonts.js'
 import { parentPath } from '../../shared/utils/path.js'
@@ -208,6 +210,8 @@ let terminalLinkDisposable = null
 const linkInteraction = createTerminalLinkInteraction(() => terminal, openTerminalUrl)
 let terminalHomeDirectory = ''
 let dataDisposable = null
+let binaryDisposable = null
+let mouseState = null
 let resizeObserver = null
 let themeObserver = null
 let unlistenEvents = null
@@ -275,6 +279,7 @@ async function initialize() {
     })
     fitAddon = new FitAddon()
     serializeAddon = new SerializeAddon()
+    mouseState = createTerminalMouseState(terminal)
     terminalLinkDisposable = terminal.registerLinkProvider(createTerminalLinkProvider(terminal, {
       baseDirectory: () => props.activity.launch?.cwd || props.activity.workspacePath || '',
       homeDirectory: () => terminalHomeDirectory,
@@ -315,6 +320,7 @@ async function initialize() {
       terminalBytes(value),
       { type: 'feed', value },
     ))
+    binaryDisposable = terminal.onBinary(value => enqueueInput(terminalBinaryBytes(value)))
     if (props.active) activateSurface()
     loading.value = false
     emit('ready', { activityId: activityId.value, snapshot: null })
@@ -581,7 +587,7 @@ async function persistCheckpoint(force = false) {
     formatVersion: CHECKPOINT_FORMAT_VERSION,
     engineVersion: XTERM_VERSION,
     unicodeVersion: UNICODE_VERSION,
-    data: serializeAddon.serialize({ scrollback: 10_000 }),
+    data: serializeAddon.serialize({ scrollback: 10_000 }) + mouseState.serialize(),
     searchText: terminalSearchText(),
   }
   const pending = checkpointTerminalActivity(request)
@@ -914,6 +920,7 @@ async function resetForTerminalRun() {
   titleProposalInFlight = null
   lastSize = { cols: 0, rows: 0 }
   terminal?.reset()
+  mouseState?.reset()
 }
 
 watch(
@@ -983,6 +990,8 @@ onBeforeUnmount(() => {
   unlistenEvents = null
   dataDisposable?.dispose()
   dataDisposable = null
+  binaryDisposable?.dispose()
+  binaryDisposable = null
   terminalLinkDisposable?.dispose()
   linkInteraction.dispose()
   terminalLinkDisposable = null
@@ -996,6 +1005,8 @@ onBeforeUnmount(() => {
         finalLeaseGeneration,
       ).catch(() => {})
     }
+    mouseState?.dispose()
+    mouseState = null
     terminal?.dispose()
     terminal = null
     serializeAddon = null

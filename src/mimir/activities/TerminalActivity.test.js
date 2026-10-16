@@ -62,6 +62,15 @@ vi.mock('@xterm/xterm', () => ({
         this.dataCallback = callback
         return this.dataDisposable
       })
+      this.binaryDisposable = { dispose: vi.fn() }
+      this.onBinary = vi.fn(callback => {
+        this.binaryCallback = callback
+        return this.binaryDisposable
+      })
+      this.parser = {
+        registerCsiHandler: vi.fn(() => ({ dispose: vi.fn() })),
+        registerEscHandler: vi.fn(() => ({ dispose: vi.fn() })),
+      }
       this.unicode = { activeVersion: '6' }
       this.buffer = {
         onBufferChange: vi.fn(() => ({ dispose: vi.fn() })),
@@ -734,6 +743,7 @@ describe('TerminalActivity', () => {
     const terminal = xterm.terminals[0]
 
     terminal.dataCallback('blocked')
+    terminal.binaryCallback('\x1b[M`!!')
     await flushPromises()
     expect(api.write).not.toHaveBeenCalled()
     expect(wrapper.vm.focusEntry()).toBe(false)
@@ -747,6 +757,24 @@ describe('TerminalActivity', () => {
     expect(wrapper.emitted('activity-input')).toEqual([[
       { activityId: 'agent:one' },
     ]])
+  })
+
+  it('forwards binary mouse reports as exact bytes in the same input queue', async () => {
+    const wrapper = await initialize()
+    const terminal = xterm.terminals[0]
+    terminal.dataCallback('é')
+    terminal.binaryCallback('\x1b[M`\u00c8\u00ff')
+    terminal.dataCallback('a')
+    await flushPromises()
+
+    expect(api.write.mock.calls.map(([, bytes]) => Array.from(bytes))).toEqual([
+      [195, 169], [27, 91, 77, 96, 200, 255], [97],
+    ])
+    expect(wrapper.emitted('activity-input')).toBeUndefined()
+    await wrapper.setProps({ activity: { ...agent, status: 'done', session: { ...agent.session, exit: { reason: 'completed' } } } })
+    terminal.binaryCallback('\x1b[M`!!')
+    await flushPromises()
+    expect(api.write).toHaveBeenCalledTimes(3)
   })
 
   it('reports a pasted carriage return as a submitted user interaction', async () => {
@@ -1393,6 +1421,7 @@ describe('TerminalActivity', () => {
 
     expect(api.unlisten).toHaveBeenCalledTimes(1)
     expect(terminal.dataDisposable.dispose).toHaveBeenCalledTimes(1)
+    expect(terminal.binaryDisposable.dispose).toHaveBeenCalledTimes(1)
     expect(xterm.linkProviders[0].disposable.dispose).toHaveBeenCalledTimes(1)
     expect(observer.disconnect).toHaveBeenCalledTimes(1)
     expect(addon.contextLossDisposable.dispose).toHaveBeenCalledTimes(1)

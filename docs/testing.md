@@ -35,7 +35,8 @@ UPDATE_IPC_FIXTURES=1 cargo test --manifest-path src-tauri/Cargo.toml ipc_fixtur
 Terminal link and mouse changes also use `node scripts/check-terminal-links.mjs`
 with Chrome and Puppeteer Core (`CHROME_PATH` and `PUPPETEER_MODULE` can select
 installations). Set `PI_TUI_MODULE` to an installed `pi-tui/dist/index.js` to
-include Pi's full-screen renderer, mouse selection, and navigation. This runs
+include Pi's full-screen renderer, mouse selection, navigation, and small
+trackpad deltas before and after checkpoint restore. This runs
 the real renderer in a browser harness, not the native macOS application.
 
 - Tests cannot prove macOS permissions, signed identity, real audio, GitHub
