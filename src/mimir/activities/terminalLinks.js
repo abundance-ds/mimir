@@ -20,9 +20,33 @@ const SPECIAL_FILE_NAMES = new Set([
 const STRICT_WEB_URL_RE = /(https?|HTTPS?):[/]{2}[^\s"'!*(){}|\\\^<>`]*[^\s"':,.!?{}|\\\^~\[\]`()<>]/g
 const TOKEN_RE = /[^\s"'`<>]+/g
 const MARKDOWN_TARGET_RE = /\]\(([^)\s]+)\)/g
+const FILE_CONTINUATION_LINES = 8
 
-export function findTerminalFileReferences(text) {
-  return findTerminalReferences(text, parseFileReference)
+// OSC 8 supplies the complete target even when the CLI draws its label on
+// separate rows. Do not tokenize it: local names can contain spaces.
+export function resolveTerminalLinkTarget(value, baseDirectory, homeDirectory = '') {
+  const text = String(value || '').trim()
+  if (!text || /[\x00-\x1f\x7f]/.test(text)) return null
+  const id = graphLinkId(text)
+  if (id) return { kind: 'graph', id }
+  if (/^https?:\/\//i.test(text)) return { kind: 'url', url: text }
+  if (/^[a-z][a-z\d+.-]*:/i.test(text) && !/^file:\/\//i.test(text) && !/^[A-Za-z]:[\\/]/.test(text)) return null
+  const reference = parseFileReference(text, 0, true)
+  if (!reference) return null
+  if (!/^file:\/\//i.test(reference.path)) {
+    try {
+      reference.path = decodeURIComponent(reference.path.split(/[?#]/)[0])
+    } catch { return null }
+  }
+  const path = resolveTerminalFileReference(reference, baseDirectory, homeDirectory)
+  return path && !/[\x00-\x1f\x7f]/.test(path) ? { ...reference, path } : null
+}
+
+export function findTerminalFileReferences(text, isKnownFile = () => false) {
+  return findTerminalReferences(text, (target, start) => {
+    const reference = parseFileReference(target, start, true)
+    return reference && (looksLikeFilePath(reference.path) || isKnownFile(reference)) ? reference : null
+  })
 }
 
 export function findTerminalGraphReferences(text) {
@@ -66,7 +90,7 @@ export function resolveTerminalFileReference(reference, baseDirectory, homeDirec
   if (/^file:\/\//i.test(path)) {
     try {
       const url = new URL(path)
-      if (url.protocol !== 'file:') return ''
+      if (url.protocol !== 'file:' || url.hostname) return ''
       path = decodeURIComponent(url.pathname)
     } catch {
       return ''
@@ -90,6 +114,8 @@ export function createTerminalLinkProvider(terminal, {
   onOpenFile = () => {},
   onOpenUrl = () => {},
   hasGraphNode = () => false,
+  hasFile = () => false,
+  decorateLink = link => link,
 } = {}) {
   return {
     provideLinks(bufferLineNumber, callback) {
@@ -99,9 +125,13 @@ export function createTerminalLinkProvider(terminal, {
         return
       }
 
-      const groups = wrappedGroupsNear(terminal, lineIndex, 2)
+      const groups = wrappedGroupsNear(terminal, lineIndex, FILE_CONTINUATION_LINES - 1)
       const candidates = continuationCandidates(groups)
       const links = []
+      const isKnownFile = reference => {
+        const path = resolveTerminalFileReference(reference, currentValue(baseDirectory), currentValue(homeDirectory))
+        return path && hasFile(path)
+      }
 
       // Full continuation candidates have priority over a shorter reference
       // that happens to be valid on one physical line.
@@ -117,13 +147,22 @@ export function createTerminalLinkProvider(terminal, {
         }
       }
 
+      const fileCandidates = fileContinuationCandidates(groups, isKnownFile)
+      for (const candidate of fileCandidates) {
+        const reference = candidate.reference
+        addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
+          const path = resolveTerminalFileReference(reference, currentValue(baseDirectory), currentValue(homeDirectory))
+          if (path) onOpenFile({ ...reference, path })
+        })
+      }
+
       for (const candidate of candidates) {
         for (const reference of findTerminalWebReferences(candidate.text)) {
           addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
             onOpenUrl(reference.url)
           })
         }
-        for (const reference of findTerminalFileReferences(candidate.text)) {
+        for (const reference of findTerminalFileReferences(candidate.text, isKnownFile)) {
           addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
             const path = resolveTerminalFileReference(
               reference,
@@ -137,7 +176,7 @@ export function createTerminalLinkProvider(terminal, {
 
       for (const group of groups) {
         const candidate = candidateFromGroup(group)
-        for (const reference of findTerminalFileReferences(candidate.text)) {
+        for (const reference of findTerminalFileReferences(candidate.text, isKnownFile)) {
           addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
             const path = resolveTerminalFileReference(
               reference,
@@ -149,12 +188,12 @@ export function createTerminalLinkProvider(terminal, {
         }
       }
 
-      callback(links.length ? links : undefined)
+      callback(links.length ? links.map(decorateLink) : undefined)
     },
   }
 }
 
-function parseFileReference(text, start) {
+function parseFileReference(text, start, explicit = false) {
   let raw = String(text || '')
   if (!raw || /^https?:\/\//i.test(raw) || raw.includes('://') && !/^file:\/\//i.test(raw)) {
     return null
@@ -172,7 +211,7 @@ function parseFileReference(text, start) {
     path = path.slice(0, -location[0].length)
   }
 
-  if (!looksLikeFilePath(path)) return null
+  if (!path || (!explicit && !looksLikeFilePath(path))) return null
   return {
     kind: 'file',
     text: raw,
@@ -278,7 +317,16 @@ function wrappedGroupAt(buffer, lineIndex) {
   while (buffer.getLine(end + 1)?.isWrapped) end++
   const text = []
   for (let index = start; index <= end; index++) {
-    text.push(buffer.getLine(index).translateToString(true))
+    const line = buffer.getLine(index)
+    let part = line.translateToString(index === end)
+    if (index < end) {
+      // Preserve real spaces at a wrap boundary. Only discard the empty pad
+      // cell xterm inserts when a wide character cannot fit in the last cell.
+      const last = line.getCell(line.length - 1, buffer.getNullCell())
+      const next = buffer.getLine(index + 1).getCell(0, buffer.getNullCell())
+      if (last?.getChars() === '' && next?.getWidth() === 2) part = part.slice(0, -1)
+    }
+    text.push(part)
   }
   return { start, end, text: text.join('') }
 }
@@ -340,6 +388,43 @@ function continuationCandidates(groups) {
     }
 
     if (pieces.length > 1) candidates.push({ text, pieces })
+  }
+  return candidates
+}
+
+// A hard newline has no wrap flag. Recover only a unique existing file,
+// bounded by rows/characters and consistent indentation. No disk I/O on hover.
+function fileContinuationCandidates(groups, hasFile) {
+  const candidates = []
+  for (let start = 0; start < groups.length - 1; start++) {
+    const first = groups[start]
+    const match = /[^\s"'`<>|│]+$/.exec(first.text.trimEnd())
+    if (!match) continue
+    const targetOffset = match[0].lastIndexOf('](') + 2
+    const token = targetOffset > 1 ? match[0].slice(targetOffset) : match[0]
+    const offset = match.index + (targetOffset > 1 ? targetOffset : 0)
+    const initial = trimToken(token, offset, '')
+    let text = initial.text
+    const reference = parseFileReference(text, 0, true)
+    if (!reference || hasFile(reference)) continue
+    const pieces = [pieceForGroup(first, 0, initial.start, text.length)]
+    const matches = []
+    let expectedIndent = null
+    for (let index = start + 1; index < groups.length && index < start + FILE_CONTINUATION_LINES; index++) {
+      const group = groups[index]
+      const part = /^(\s+)([^\s"'`<>|│]+)(.*)$/.exec(group.text)
+      if (!part || (expectedIndent !== null && part[1].length !== expectedIndent)) break
+      expectedIndent = part[1].length
+      const continuation = part[2]
+      if (!continuation) break
+      pieces.push(pieceForGroup(group, text.length, expectedIndent, continuation.length))
+      text += continuation
+      if (text.length > 4096) break
+      const joined = parseFileReference(trimToken(text, 0).text, 0, true)
+      if (joined && hasFile(joined)) matches.push({ text, pieces: [...pieces], reference: joined })
+      if (part[3].trim() || /[)\]},;!`>]$/.test(continuation)) break
+    }
+    if (matches.length === 1) candidates.push(matches[0])
   }
   return candidates
 }

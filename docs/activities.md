@@ -31,12 +31,36 @@ need a new launch or resume to receive the override.
 
 ## Terminal links
 
+Terminal hyperlinks (OSC 8) retain the complete target when a CLI draws the
+label on separate rows. Local paths and local `file:` URLs open through the
+Editor; relative targets use the Activity launch directory. HTTP(S) targets
+use the external opener. Other URL schemes and remote file hosts are rejected.
+`terminalLinkInteraction.js` owns recognized link clicks before mouse reporting
+can send them to a full-screen CLI. A drag replays the delayed press and keeps
+the terminal/CLI selection behavior; redraws invalidate pending clicks.
+
+Plain file references survive terminal wraps. Recovery for breaks inside path
+components uses the loaded file index to accept one complete path across up to eight consistently
+indented rows. It does no disk I/O on hover and preserves a complete existing
+path before apparent continuation text. Unknown or ambiguous paths are not
+reconstructed. Slash-boundary recovery for file paths and web addresses accepts
+up to three indented rows without an index match. Arbitrary hard-row splits in
+web addresses need an explicit hyperlink target.
+
 `mimir://graph/<id>` links in terminal output open Graph Details. Links work
 across line wraps and up to two indented continuation lines (consistent
 indentation required). Recovery needs one matching ID in the loaded Graph; it
 uses an in-memory index and does not read files or request data on hover.
 Unloaded records, ambiguous matches, and table-border continuations are not
 recovered.
+
+## Terminal navigation keys
+
+Command+Up/Down scroll xterm history. In a Pi Activity with the alternate
+buffer active, they send Control+Home/End instead: Pi owns the full-screen
+transcript and uses those bindings to reach its start/end. The end action also
+follows new output. This uses Pi's default bindings; custom Pi remapping must
+retain those keys. Restoring or ended processes receive no navigation input.
 
 ## Workspace projection
 

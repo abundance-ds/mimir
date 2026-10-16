@@ -118,6 +118,7 @@ import {
   writeActivity,
 } from '../../services/activities.js'
 import { useBusinessGraphStore } from '../../stores/businessGraph.js'
+import { useWorkspaceFilesStore } from '../../stores/workspaceFiles.js'
 import { getDataDir } from '../../services/dataDir.js'
 import {
   eventActivityId,
@@ -127,8 +128,8 @@ import {
   readTerminalTheme,
   terminalBytes,
 } from './terminalActivity.js'
-import { graphLinkId } from '../../editor/codemirror/graphLinkSyntax.js'
-import { createTerminalLinkProvider } from './terminalLinks.js'
+import { createTerminalLinkProvider, resolveTerminalLinkTarget } from './terminalLinks.js'
+import { createTerminalLinkInteraction } from './terminalLinkInteraction.js'
 import { createTerminalPromptTitleTracker } from './terminalPromptTitle.js'
 import { createTerminalResizeAnchor } from './terminalResizeAnchor.js'
 import { openExternalUrl } from '../../services/externalLinks.js'
@@ -136,6 +137,8 @@ import { SYSTEM_MONO_FONT_STACK } from '../../shared/fonts.js'
 import { parentPath } from '../../shared/utils/path.js'
 
 const graph = useBusinessGraphStore()
+const workspaceFiles = useWorkspaceFilesStore()
+const indexedPaths = computed(() => new Set(workspaceFiles.files.map(file => file.path)))
 
 const props = defineProps({
   activity: { type: Object, required: true },
@@ -202,6 +205,7 @@ let serializeAddon = null
 let webglAddon = null
 let webglContextLossDisposable = null
 let terminalLinkDisposable = null
+const linkInteraction = createTerminalLinkInteraction(() => terminal, openTerminalUrl)
 let terminalHomeDirectory = ''
 let dataDisposable = null
 let resizeObserver = null
@@ -265,9 +269,7 @@ async function initialize() {
       customGlyphs: true,
       drawBoldTextInBrightColors: false,
       minimumContrastRatio: readTerminalContrast(),
-      linkHandler: {
-        activate: (_event, uri) => openTerminalUrl(uri),
-      },
+      linkHandler: linkInteraction.linkHandler,
       // The Unicode 11 addon registers itself through xterm's proposed API.
       allowProposedApi: true,
     })
@@ -279,14 +281,17 @@ async function initialize() {
       onOpenFile: reference => emit('open-file', reference),
       onOpenUrl: openTerminalUrl,
       hasGraphNode: id => graph.loadedNodeIds.has(id),
+      hasFile: path => indexedPaths.value.has(path),
+      decorateLink: linkInteraction.decorateLink,
     }))
     terminal.loadAddon(fitAddon)
-    terminal.loadAddon(new WebLinksAddon((_event, uri) => openTerminalUrl(uri)))
+    terminal.loadAddon(new WebLinksAddon(linkInteraction.webLinksHandler.activate, linkInteraction.webLinksHandler))
     terminal.loadAddon(new Unicode11Addon())
     terminal.loadAddon(serializeAddon)
     terminal.unicode.activeVersion = UNICODE_VERSION
     terminal.attachCustomKeyEventHandler(handleCustomKey)
     terminal.open(surface.value)
+    linkInteraction.attach()
     resizeAnchor = createTerminalResizeAnchor(terminal)
 
     // Listen before reading the durable restore state. Events that arrive
@@ -681,7 +686,10 @@ function handleCustomKey(event) {
       event.preventDefault?.()
       event.stopPropagation?.()
       if (event.type === 'keydown') {
-        if (event.key === 'ArrowUp') terminal.scrollToTop()
+        if (scroll && props.activity.host?.resumeStrategy === 'pi' && terminal.buffer.active.type === 'alternate') {
+          // Pi owns the full-screen transcript; xterm has no scrollback here.
+          enqueueInput(terminalBytes(event.key === 'ArrowDown' ? '\x1b[1;5F' : '\x1b[1;5H'))
+        } else if (event.key === 'ArrowUp') terminal.scrollToTop()
         else if (event.key === 'ArrowDown') terminal.scrollToBottom()
         else enqueueInput(terminalBytes(input), { type: 'feed', value: input })
       }
@@ -976,6 +984,7 @@ onBeforeUnmount(() => {
   dataDisposable?.dispose()
   dataDisposable = null
   terminalLinkDisposable?.dispose()
+  linkInteraction.dispose()
   terminalLinkDisposable = null
   webglContextLossDisposable?.dispose()
   webglContextLossDisposable = null
@@ -1013,12 +1022,21 @@ function errorMessage(cause, fallback) {
 }
 
 function openTerminalUrl(uri) {
-  const id = graphLinkId(uri)
-  if (id) {
-    emit('open-graph-node', id)
+  const target = resolveTerminalLinkTarget(uri,
+    props.activity.launch?.cwd || props.activity.workspacePath || '', terminalHomeDirectory)
+  if (!target) {
+    emit('diagnostic', 'Could not open the link: unsupported or invalid target.')
     return
   }
-  void openExternalUrl(uri).catch((cause) => {
+  if (target.kind === 'graph') {
+    emit('open-graph-node', target.id)
+    return
+  }
+  if (target.kind === 'file') {
+    emit('open-file', target)
+    return
+  }
+  void openExternalUrl(target.url).catch((cause) => {
     emit('diagnostic', `Could not open the link: ${errorMessage(cause, 'Unknown failure')}`)
   })
 }

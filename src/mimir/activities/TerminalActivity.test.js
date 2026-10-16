@@ -382,6 +382,20 @@ describe('TerminalActivity', () => {
     expect(externalLinks.open).toHaveBeenNthCalledWith(2, 'https://example.com/osc8')
   })
 
+  it('opens OSC 8 file targets in the editor, including labels with spaces', async () => {
+    const wrapper = await initialize()
+    const handler = xterm.terminals[0].options.linkHandler
+    expect(handler.allowNonHttpProtocols).toBe(true)
+    handler.activate(new MouseEvent('click'), 'file:///workspace/My%20Notes.md#L12C3')
+    handler.activate(new MouseEvent('click'), 'docs/report.html')
+    expect(wrapper.emitted('open-file').map(([file]) => ({ path: file.path, line: file.line })))
+      .toEqual([{ path: '/workspace/My Notes.md', line: 12 }, { path: '/workspace/docs/report.html', line: null }])
+    expect(externalLinks.open).not.toHaveBeenCalled()
+    handler.activate(new MouseEvent('click'), 'javascript:alert(1)')
+    expect(wrapper.emitted('diagnostic').at(-1)[0]).toContain('unsupported or invalid')
+    expect(wrapper.emitted('open-file')).toHaveLength(2)
+  })
+
   it('updates and restores terminal contrast and palette without reattaching the session', async () => {
     const root = document.documentElement
     const before = root.getAttribute('style')
@@ -938,6 +952,32 @@ describe('TerminalActivity', () => {
     expect(terminal.scrollToTop).toHaveBeenCalledOnce()
     wrapper.unmount()
     await flushPromises()
+  })
+
+  it('sends Pi full-screen navigation once and keeps normal scrollback navigation', async () => {
+    const wrapper = await initialize(render({ activity: { ...agent, host: { type: 'pty', resumeStrategy: 'pi' } } }))
+    const terminal = xterm.terminals[0]
+    terminal.buffer.active.type = 'alternate'
+    for (const key of ['ArrowDown', 'ArrowUp']) {
+      for (const type of ['keydown', 'keyup']) {
+        expect(terminal.customKeyHandler(new KeyboardEvent(type, { key, metaKey: true }))).toBe(false)
+      }
+    }
+    await flushPromises()
+    expect(api.write.mock.calls.map(([, bytes]) => new TextDecoder().decode(bytes)))
+      .toEqual(['\x1b[1;5F', '\x1b[1;5H'])
+    expect(terminal.scrollToBottom).not.toHaveBeenCalled()
+    expect(terminal.scrollToTop).not.toHaveBeenCalled()
+    expect(wrapper.emitted('activity-input')).toBeUndefined()
+    terminal.buffer.active.type = 'normal'
+    terminal.customKeyHandler(new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true }))
+    expect(terminal.scrollToBottom).toHaveBeenCalledOnce()
+    await wrapper.setProps({ restoring: true })
+    terminal.buffer.active.type = 'alternate'
+    terminal.customKeyHandler(new KeyboardEvent('keydown', { key: 'ArrowDown', metaKey: true }))
+    await flushPromises()
+    expect(api.write).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
   })
 
   it('keeps deleted input out of the first-prompt title', async () => {

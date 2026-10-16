@@ -5,9 +5,110 @@ import {
   findTerminalFileReferences,
   findTerminalGraphReferences,
   resolveTerminalFileReference,
+  resolveTerminalLinkTarget,
 } from './terminalLinks.js'
 
 describe('terminalLinks', () => {
+  it.each([
+    ['file:///work/My%20Notes.md', '/work/My Notes.md', null],
+    ['/work/My Notes.md:12:3', '/work/My Notes.md', 12],
+    ['docs/report.html#L9', '/work/docs/report.html', 9],
+    ['~/notes.md', '/Users/me/notes.md', null],
+    ['My Notes.md', '/work/My Notes.md', null],
+    ['docs/My%20Notes.md#intro', '/work/docs/My Notes.md', null],
+  ])('resolves the full hyperlink target %s', (target, path, line) => {
+    expect(resolveTerminalLinkTarget(target, '/work', '/Users/me'))
+      .toMatchObject({ kind: 'file', path, line })
+  })
+
+  it.each(['javascript:alert(1)', 'data:text/html,hello', 'mailto:a@b.com',
+    'file://remote/work/notes.md', 'file:///work/%ZZ.md', 'file:///work/%00.md', '#intro', '#L9', ':12', '', 'notes\n.md'])('rejects %s', target => {
+    expect(resolveTerminalLinkTarget(target, '/work')).toBeNull()
+  })
+
+  it('recognizes indexed files of other types without linking ordinary words', async () => {
+    const onOpenFile = vi.fn()
+    const provider = createTerminalLinkProvider(mockTerminal([{ text: 'Open reports/chart.png and LICENSE today' }]), {
+      baseDirectory: '/work', onOpenFile,
+      hasFile: path => ['/work/reports/chart.png', '/work/LICENSE'].includes(path),
+    })
+    const links = await provide(provider, 1)
+    expect(links.map(link => link.text)).toEqual(['reports/chart.png', 'LICENSE'])
+    links.forEach(link => link.activate())
+    expect(onOpenFile.mock.calls.map(([file]) => file.path)).toEqual(['/work/reports/chart.png', '/work/LICENSE'])
+  })
+
+  it.each([
+    ['reports/quarterly-', '  report.html'],
+    ['reports/quarterly-report.', '  html'],
+    ['rep', '  orts/quarterly-report.html'],
+    ['reports/qua', '  rterly-', '  report.', '  html'],
+  ])('recovers an indexed file split inside words: %j', async (...lines) => {
+    const terminal = new Terminal({ cols: 80, rows: 24 })
+    try {
+      await writeTerminal(terminal, lines.join('\r\n'))
+      const onOpenFile = vi.fn()
+      const provider = createTerminalLinkProvider(terminal, {
+        baseDirectory: '/work', onOpenFile,
+        hasFile: path => path === '/work/reports/quarterly-report.html',
+      })
+      for (let row = 1; row <= lines.length; row++) {
+        const links = await provide(provider, row)
+        expect(links).toHaveLength(1)
+        links[0].activate()
+      }
+      expect(onOpenFile).toHaveBeenCalledTimes(lines.length)
+      expect(onOpenFile).toHaveBeenLastCalledWith(expect.objectContaining({ path: '/work/reports/quarterly-report.html' }))
+    } finally { terminal.dispose() }
+  })
+
+  it.each([
+    ['missing file', ['notes-', '  draft.md'], []],
+    ['no indent', ['notes-', 'draft.md'], ['/work/notes-draft.md']],
+    ['changed indent', ['notes-', '  draft', '    .md'], ['/work/notes-draft.md']],
+    ['table border', ['notes-', '  │ draft.md'], ['/work/notes-draft.md']],
+    ['ambiguous endings', ['notes-', '  draft.md', '  .txt'], ['/work/notes-draft.md', '/work/notes-draft.md.txt']],
+    ['complete file', ['notes.md', '  .txt'], ['/work/notes.md', '/work/notes.md.txt']],
+  ])('does not reconstruct a file for %s', async (_name, lines, known) => {
+    const provider = createTerminalLinkProvider(mockTerminal(lines.map(text => ({ text }))), {
+      baseDirectory: '/work', hasFile: path => known.includes(path),
+    })
+    for (let row = 1; row <= lines.length; row++) {
+      for (const link of await provide(provider, row) || []) {
+        expect(link.range.start.y).toBe(link.range.end.y)
+        expect(lines[row - 1]).toContain(link.text)
+      }
+    }
+  })
+
+  it('keeps an HTML link complete after repeated width changes', async () => {
+    const terminal = new Terminal({ cols: 80, rows: 24 })
+    try {
+      await writeTerminal(terminal, 'See reports/quarterly-report.html\r\nnext')
+      const provider = createTerminalLinkProvider(terminal)
+      for (const cols of [24, 16, 40, 12, 80]) {
+        terminal.resize(cols, 24)
+        const links = await provide(provider, 1)
+        expect(links[0].text).toBe('reports/quarterly-report.html')
+        for (let row = links[0].range.start.y; row <= links[0].range.end.y; row++) {
+          expect((await provide(provider, row))[0].text).toBe(links[0].text)
+        }
+      }
+    } finally { terminal.dispose() }
+  })
+
+  it('preserves spaces before a file at a soft-wrap boundary', async () => {
+    const terminal = new Terminal({ cols: 8, rows: 24 })
+    try {
+      await writeTerminal(terminal, 'Read    docs/README.md')
+      const provider = createTerminalLinkProvider(terminal)
+      expect(await provide(provider, 1)).toBeUndefined()
+      expect((await provide(provider, 2))[0]).toMatchObject({
+        text: 'docs/README.md', range: { start: { x: 1, y: 2 }, end: { x: 6, y: 3 } },
+      })
+    } finally { terminal.dispose() }
+  })
+
   it.each([
     'mimir://graph/issue-1787176211-88fe',
     'See `mimir://graph/issue-1787176211-88fe`.',
