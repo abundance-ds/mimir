@@ -39,7 +39,10 @@ pub(super) fn google_object_schema(
 }
 
 pub(super) fn connection_annotations(canonical: &str) -> ToolAnnotations {
-    let write = matches!(canonical, "gmail.send" | "calendar.create" | "slack.send");
+    let write = matches!(
+        canonical,
+        "gmail.download" | "drive.download" | "calendar.create" | "slack.send"
+    );
     ToolAnnotations {
         read_only_hint: Some(!write),
         destructive_hint: Some(false),
@@ -52,30 +55,12 @@ pub(super) fn gmail_summary(message: &Value) -> Value {
     json!({
         "id": message.get("id"),
         "threadId": message.get("threadId"),
+        "labelIds": message.get("labelIds"),
         "from": headers.get("from"),
         "subject": headers.get("subject"),
         "date": headers.get("date"),
         "snippet": message.get("snippet"),
         "internalDate": message.get("internalDate")
-    })
-}
-
-pub(super) fn read_gmail_message(message: &Value) -> Value {
-    let headers = gmail_headers(message.get("payload"));
-    let body = gmail_body(message.get("payload")).unwrap_or_default();
-    json!({
-        "id": message.get("id"),
-        "threadId": message.get("threadId"),
-        "labelIds": message.get("labelIds"),
-        "snippet": message.get("snippet"),
-        "internalDate": message.get("internalDate"),
-        "from": headers.get("from"),
-        "to": headers.get("to"),
-        "cc": headers.get("cc"),
-        "subject": headers.get("subject"),
-        "date": headers.get("date"),
-        "messageId": headers.get("message-id"),
-        "body": body
     })
 }
 
@@ -92,34 +77,6 @@ pub(super) fn gmail_headers(payload: Option<&Value>) -> std::collections::HashMa
             ))
         })
         .collect()
-}
-
-pub(super) fn gmail_body(payload: Option<&Value>) -> Option<String> {
-    let payload = payload?;
-    if let Some(parts) = payload.get("parts").and_then(Value::as_array) {
-        for preferred in ["text/plain", "text/html"] {
-            for part in parts {
-                if part.get("mimeType").and_then(Value::as_str) == Some(preferred) {
-                    if let Some(value) = gmail_body(Some(part)) {
-                        return Some(value);
-                    }
-                }
-            }
-        }
-        for part in parts {
-            if let Some(value) = gmail_body(Some(part)) {
-                return Some(value);
-            }
-        }
-    }
-    let data = payload.pointer("/body/data")?.as_str()?;
-    let decoded = URL_SAFE_NO_PAD.decode(data.trim_end_matches('=')).ok()?;
-    let text = String::from_utf8_lossy(&decoded).to_string();
-    if payload.get("mimeType").and_then(Value::as_str) == Some("text/html") {
-        Some(strip_html(&text))
-    } else {
-        Some(text)
-    }
 }
 
 pub(super) fn strip_html(input: &str) -> String {
@@ -404,18 +361,6 @@ pub(super) fn clean_text_block(value: &str) -> String {
 
 pub(super) fn escape_drive_query(value: &str) -> String {
     value.replace('\\', "\\\\").replace('\'', "\\'")
-}
-
-pub(super) fn safe_header(value: &str) -> String {
-    value.replace(['\r', '\n'], " ").trim().to_string()
-}
-
-pub(super) fn reply_subject(value: &str) -> String {
-    if value.to_lowercase().starts_with("re:") {
-        value.to_string()
-    } else {
-        format!("Re: {value}")
-    }
 }
 
 pub(super) fn string(input: &Value, key: &str) -> Option<String> {

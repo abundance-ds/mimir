@@ -57,28 +57,18 @@ pub(super) fn register_google_tools(
                 &[],
             ),
         )?;
-    }
-    if has_any(&[
-        "https://www.googleapis.com/auth/gmail.send",
-        "https://mail.google.com/",
-    ]) {
         register(
             registry,
             runtime,
-            "gmail.send",
-            "gmail_send",
-            "Send or reply to Gmail.",
+            "gmail.download",
+            "gmail_download",
+            "Download a Gmail attachment to a local file (50 MiB maximum).",
             schema(
                 json!({
-                    "to": { "type": "string", "minLength": 1 },
-                    "subject": { "type": "string" },
-                    "body": { "type": "string", "minLength": 1 },
-                    "cc": { "type": "string" },
-                    "bcc": { "type": "string" },
-                    "thread_id": { "type": "string" },
-                    "reply_to_message_id": { "type": "string" }
+                    "message_id": { "type": "string", "minLength": 1 },
+                    "part_id": { "type": "string", "description": "Attachment partId from gmail_read. An empty string identifies the root part." }
                 }),
-                &["to", "body"],
+                &["message_id", "part_id"],
             ),
         )?;
     }
@@ -214,6 +204,24 @@ pub(super) fn register_google_tools(
                 json!({
                     "file_id": { "type": "string", "minLength": 1 },
                     "max_chars": { "type": "integer", "minimum": 1000, "maximum": 100000, "default": 30000 }
+                }),
+                &["file_id"],
+            ),
+        )?;
+        register(
+            registry,
+            runtime,
+            "drive.download",
+            "drive_download",
+            "Download a Drive file or export a Google document (100 MiB maximum). Returns a local path.",
+            schema(
+                json!({
+                    "file_id": { "type": "string", "minLength": 1 },
+                    "export_format": {
+                        "type": "string",
+                        "enum": ["pdf", "docx", "xlsx", "pptx", "txt", "csv"],
+                        "description": "Google documents only. Defaults: Docs to docx, Sheets to xlsx, Slides to pptx, Drawings to pdf. CSV exports the first sheet. Google limits exports to 10 MB."
+                    }
                 }),
                 &["file_id"],
             ),

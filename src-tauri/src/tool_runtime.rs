@@ -40,7 +40,7 @@ pub(crate) struct AgentToolSpec {
     pub connection: Option<&'static str>,
 }
 
-pub(crate) const AGENT_TOOLS: [AgentToolSpec; 51] = [
+pub(crate) const AGENT_TOOLS: [AgentToolSpec; 52] = [
     AgentToolSpec {
         canonical_name: "connections.list",
         public_name: "connections_list",
@@ -351,11 +351,11 @@ pub(crate) const AGENT_TOOLS: [AgentToolSpec; 51] = [
         connection: Some("gmail"),
     },
     AgentToolSpec {
-        canonical_name: "gmail.send",
-        public_name: "gmail_send",
-        description: "Send or reply to Gmail.",
+        canonical_name: "gmail.download",
+        public_name: "gmail_download",
+        description: "Download a Gmail attachment to a local file.",
         group: "connections",
-        effect: "external-write",
+        effect: "write",
         direct: false,
         connection: Some("gmail"),
     },
@@ -410,6 +410,15 @@ pub(crate) const AGENT_TOOLS: [AgentToolSpec; 51] = [
         description: "Read metadata or normalized Docs, Sheets, Slides, and text.",
         group: "connections",
         effect: "external",
+        direct: false,
+        connection: Some("drive"),
+    },
+    AgentToolSpec {
+        canonical_name: "drive.download",
+        public_name: "drive_download",
+        description: "Download or export a Drive file.",
+        group: "connections",
+        effect: "write",
         direct: false,
         connection: Some("drive"),
     },
@@ -1666,7 +1675,7 @@ mod tests {
 
     #[test]
     fn agent_catalog_is_small_unique_and_progressively_disclosed() {
-        assert_eq!(AGENT_TOOLS.len(), 51);
+        assert_eq!(AGENT_TOOLS.len(), 52);
 
         let canonical_names: HashSet<_> =
             AGENT_TOOLS.iter().map(|spec| spec.canonical_name).collect();

@@ -1,17 +1,28 @@
 use super::*;
 
 impl ConnectionRuntime {
-    pub(super) async fn execute(&self, tool: &str, input: Value) -> Result<Value, String> {
-        let result = match tool {
+    pub(super) async fn execute(&self, tool: &str, mut input: Value) -> Result<Value, String> {
+        // Bind the default once. Every request and the receipt use the same account.
+        let google = matches!(
+            tool.split_once('.').map(|(provider, _)| provider),
+            Some("gmail" | "calendar" | "drive")
+        );
+        if google {
+            let store = google_store()?;
+            let account = resolve_google_account(&store, string(&input, "account").as_deref())?;
+            input["account"] = json!(account.email);
+        }
+        let mut result = match tool {
             "gmail.search" => self.gmail_search(&input).await,
             "gmail.read" => self.gmail_read(&input).await,
-            "gmail.send" => self.gmail_send(&input).await,
+            "gmail.download" => self.gmail_download(&input).await,
             "calendar.list" => self.calendar_list(&input).await,
             "calendar.create" => self.calendar_create(&input).await,
             "calendar.calendars" => self.calendar_calendars(&input).await,
             "calendar.freebusy" => self.calendar_freebusy(&input).await,
             "drive.search" => self.drive_search(&input).await,
             "drive.read" => self.drive_read(&input).await,
+            "drive.download" => self.drive_download(&input).await,
             "slack.search" => self.slack_search(&input).await,
             "slack.read" => self.slack_read(&input).await,
             "slack.send" => self.slack_send(&input).await,
@@ -19,16 +30,17 @@ impl ConnectionRuntime {
             "granola.get" => self.granola_get(&input).await,
             _ => Err(format!("Unknown connection tool: {tool}")),
         }?;
-        if matches!(
-            tool.split_once('.').map(|(provider, _)| provider),
-            Some("gmail" | "calendar" | "drive")
-        ) {
-            return add_google_account_to_result(&input, result);
+        if google {
+            if let Some(object) = result.as_object_mut() {
+                object.insert("account".into(), input["account"].clone());
+            } else {
+                result = json!({"account": input["account"], "result": result});
+            }
         }
         Ok(result)
     }
 
-    async fn google_request(
+    pub(super) async fn google_request(
         &self,
         input: &Value,
         method: Method,
@@ -37,6 +49,12 @@ impl ConnectionRuntime {
         body: Option<Value>,
     ) -> Result<reqwest::Response, String> {
         let token = self.google_access_token(input).await?;
+        #[cfg(test)]
+        let test_url = verification::ENV
+            .try_with(|env| format!("{}{}", env.api_root, url::Url::parse(url).unwrap().path()))
+            .unwrap_or_else(|_| url.to_owned());
+        #[cfg(test)]
+        let url = test_url.as_str();
         let mut request = self.http.request(method, url).bearer_auth(token);
         if !query.is_empty() {
             request = request.query(query);
@@ -56,7 +74,7 @@ impl ConnectionRuntime {
         ))
     }
 
-    async fn google_json(
+    pub(super) async fn google_json(
         &self,
         input: &Value,
         method: Method,
@@ -192,113 +210,6 @@ impl ConnectionRuntime {
             "nextPageToken": list.get("nextPageToken"),
             "resultSizeEstimate": list.get("resultSizeEstimate")
         }))
-    }
-
-    async fn gmail_read(&self, input: &Value) -> Result<Value, String> {
-        if let Some(id) = string(input, "message_id") {
-            let message = self
-                .google_json(
-                    input,
-                    Method::GET,
-                    &format!(
-                        "https://gmail.googleapis.com/gmail/v1/users/me/messages/{}",
-                        url_encode(&id)
-                    ),
-                    &[("format", "full".into())],
-                    None,
-                )
-                .await?;
-            return Ok(json!({ "message": read_gmail_message(&message) }));
-        }
-        let id = string(input, "thread_id")
-            .ok_or_else(|| "message_id or thread_id is required.".to_string())?;
-        let thread = self
-            .google_json(
-                input,
-                Method::GET,
-                &format!(
-                    "https://gmail.googleapis.com/gmail/v1/users/me/threads/{}",
-                    url_encode(&id)
-                ),
-                &[("format", "full".into())],
-                None,
-            )
-            .await?;
-        let messages = thread
-            .get("messages")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(read_gmail_message)
-            .collect::<Vec<_>>();
-        Ok(
-            json!({ "threadId": thread.get("id").unwrap_or(&Value::String(id)), "messages": messages }),
-        )
-    }
-
-    async fn gmail_send(&self, input: &Value) -> Result<Value, String> {
-        let to = required_string(input, "to")?;
-        let body = required_string(input, "body")?;
-        let mut subject = string(input, "subject");
-        let mut thread_id = string(input, "thread_id");
-        let mut in_reply_to = None;
-        let mut references = None;
-        if let Some(reply_id) = string(input, "reply_to_message_id") {
-            let original = self
-                .google_json(
-                    input,
-                    Method::GET,
-                    &format!(
-                        "https://gmail.googleapis.com/gmail/v1/users/me/messages/{}",
-                        url_encode(&reply_id)
-                    ),
-                    &[("format", "metadata".into())],
-                    None,
-                )
-                .await?;
-            let headers = gmail_headers(original.get("payload"));
-            in_reply_to = headers.get("message-id").cloned();
-            references = [headers.get("references").cloned(), in_reply_to.clone()]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .into();
-            thread_id = thread_id.or_else(|| {
-                original
-                    .get("threadId")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-            });
-            subject = subject.or_else(|| headers.get("subject").map(|value| reply_subject(value)));
-        }
-        let subject = subject.ok_or_else(|| "subject is required.".to_string())?;
-        let mut lines = vec![format!("To: {}", safe_header(&to))];
-        if let Some(value) = string(input, "cc") {
-            lines.push(format!("Cc: {}", safe_header(&value)));
-        }
-        if let Some(value) = string(input, "bcc") {
-            lines.push(format!("Bcc: {}", safe_header(&value)));
-        }
-        lines.push(format!("Subject: {}", safe_header(&subject)));
-        if let Some(value) = in_reply_to {
-            lines.push(format!("In-Reply-To: {}", safe_header(&value)));
-        }
-        if let Some(value) = references.filter(|value: &String| !value.is_empty()) {
-            lines.push(format!("References: {}", safe_header(&value)));
-        }
-        lines.push("Content-Type: text/plain; charset=\"UTF-8\"".into());
-        lines.push(String::new());
-        lines.push(body);
-        let raw = URL_SAFE_NO_PAD.encode(lines.join("\r\n"));
-        self.google_json(
-            input,
-            Method::POST,
-            "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-            &[],
-            Some(json!({ "raw": raw, "threadId": thread_id })),
-        )
-        .await
     }
 
     async fn calendar_list(&self, input: &Value) -> Result<Value, String> {

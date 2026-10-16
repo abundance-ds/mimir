@@ -39,11 +39,8 @@ fn expired_google_connection_only_needs_sign_in_without_refresh_token() {
 }
 
 #[test]
-fn utility_encoders_keep_queries_and_headers_safe() {
+fn drive_query_escapes_quotes_and_backslashes() {
     assert_eq!(escape_drive_query("Rob's \\ draft"), "Rob\\'s \\\\ draft");
-    assert_eq!(safe_header("hello\r\nBcc: x"), "hello  Bcc: x");
-    assert_eq!(reply_subject("Status"), "Re: Status");
-    assert_eq!(reply_subject("RE: Status"), "RE: Status");
 }
 
 #[test]
@@ -82,6 +79,9 @@ fn google_registration_includes_calendar_discovery_and_freebusy() {
     assert!(names.contains("calendar.calendars"));
     assert!(names.contains("calendar.freebusy"));
     assert!(names.contains("drive.read"));
+    assert!(names.contains("drive.download"));
+    assert!(names.contains("gmail.download"));
+    assert!(!names.contains("gmail.send"));
     let gmail = registry.descriptor("gmail.search").unwrap();
     assert_eq!(
         gmail.input_schema["properties"]["account"]["enum"],
@@ -91,6 +91,29 @@ fn google_registration_includes_calendar_discovery_and_freebusy() {
         gmail.input_schema["properties"]["account"]["default"],
         "work@example.com"
     );
+}
+
+#[test]
+fn gmail_sending_stays_unavailable_with_legacy_grants() {
+    assert!(!GOOGLE_SCOPES.contains("gmail.send"));
+    let registry = ToolRegistry::default();
+    let runtime = ConnectionRuntime {
+        http: Client::new(),
+        slack_account: DEFAULT_ACCOUNT.into(),
+    };
+    let mut store = google_store_for_test(&["work@example.com"]);
+    store.accounts[0]
+        .bundle
+        .scope
+        .push_str(" https://mail.google.com/ https://www.googleapis.com/auth/gmail.send");
+    register_google_tools(&registry, &runtime, &store).unwrap();
+    assert!(registry.descriptor("gmail.send").is_none());
+    assert!(crate::tool_runtime::agent_tool_by_public_name("gmail_send").is_none());
+    for name in ["gmail.download", "drive.download"] {
+        let descriptor = registry.descriptor(name).unwrap();
+        assert_eq!(descriptor.annotations.read_only_hint, Some(false));
+        assert_eq!(descriptor.annotations.destructive_hint, Some(false));
+    }
 }
 
 #[test]

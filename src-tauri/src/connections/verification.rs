@@ -11,6 +11,64 @@ pub(super) struct Environment {
     pub(super) secrets: RefCell<BTreeMap<String, String>>,
 }
 
+pub(super) fn google_environment(api_root: String) -> Environment {
+    let store = json!({
+        "default_account": "work@example.com",
+        "accounts": [
+            {"id":"work@example.com", "email":"work@example.com", "bundle": {
+                "access_token":"work-token", "scope": GOOGLE_SCOPES
+            }},
+            {"id":"personal@example.com", "email":"personal@example.com", "bundle": {
+                "access_token":"personal-token", "scope": GOOGLE_SCOPES
+            }}
+        ]
+    });
+    Environment {
+        api_root,
+        secrets: RefCell::new(BTreeMap::from([(
+            GOOGLE_ACCOUNTS_KEY.into(),
+            store.to_string(),
+        )])),
+    }
+}
+
+pub(super) async fn google_responses(
+    responses: Vec<(u16, Vec<u8>)>,
+) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let root = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(async move {
+        let mut requests = Vec::new();
+        for (status, body) in responses {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            loop {
+                let mut buffer = [0; 1024];
+                let count = socket.read(&mut buffer).await.unwrap();
+                assert!(count > 0);
+                request.extend_from_slice(&buffer[..count]);
+                if request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    format!(
+                        "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            socket.write_all(&body).await.unwrap();
+            requests.push(String::from_utf8(request).unwrap());
+        }
+        requests
+    });
+    (root, task)
+}
+
 async fn response_server(status: u16, body: &str) -> (String, tokio::task::JoinHandle<String>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let root = format!("http://{}", listener.local_addr().unwrap());

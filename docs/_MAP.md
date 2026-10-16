@@ -56,6 +56,7 @@ module; cross-process CLI tests are in `src-tauri/tests/`.
 | `~/.mimir/models.json`, `models/stt/` | AI model state; downloaded Whisper models |
 | `~/.mimir/tracker/` | Tracker database |
 | `~/.mimir/chat.sqlite3`, `chat.json` | Chat history and configuration |
+| `~/.mimir/downloads/` | [Connected-provider download cache](agent-interface.md) |
 | `~/.mimir/routines/`, `routines-state.json`, `launchers.json` | Routine definitions, planner cursor, launcher presets |
 | `~/.mimir/apps/`, `app-data/<app-id>/` | Local App definitions and data |
 | `~/.mimir/scratchpad.md`, `scratchpad-history.json`, `scratchpad-links.json` | Shared Scratchpad, timeline, prepared links |

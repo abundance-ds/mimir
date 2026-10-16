@@ -12,6 +12,8 @@ use crate::tool_registry::{
 };
 
 mod commands;
+mod downloads;
+mod gmail;
 mod helpers;
 mod oauth;
 mod registration;
@@ -33,7 +35,7 @@ use status::{
 pub(crate) const MIMIR_KEYCHAIN_SERVICE: &str = "com.abundanceds.mimir";
 const DEFAULT_ACCOUNT: &str = "default";
 const GOOGLE_ACCOUNTS_KEY: &str = "google:accounts";
-const GOOGLE_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.freebusy https://www.googleapis.com/auth/drive.readonly";
+const GOOGLE_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.calendarlist.readonly https://www.googleapis.com/auth/calendar.events.freebusy https://www.googleapis.com/auth/drive.readonly";
 const SLACK_USER_SCOPES: &str = "search:read,channels:read,channels:history,groups:read,groups:history,im:read,im:history,mpim:read,mpim:history,chat:write";
 const GRANOLA_API_ROOT: &str = "https://public-api.granola.ai/v1";
 
@@ -291,17 +293,6 @@ fn resolve_google_account<'a>(
             "Google is not connected.".into()
         }
     })
-}
-
-fn add_google_account_to_result(input: &Value, mut result: Value) -> Result<Value, String> {
-    let store = google_store()?;
-    let account = resolve_google_account(&store, string(input, "account").as_deref())?;
-    if let Some(object) = result.as_object_mut() {
-        object.insert("account".into(), Value::String(account.email.clone()));
-        Ok(result)
-    } else {
-        Ok(json!({ "account": account.email, "result": result }))
-    }
 }
 
 fn write_google_store(store: &GoogleStore) -> Result<(), String> {

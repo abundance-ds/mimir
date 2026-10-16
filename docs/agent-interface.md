@@ -137,12 +137,43 @@ visible Activity provenance.
 Connected providers add:
 
 ```text
-gmail_search  gmail_read  gmail_send
+gmail_search  gmail_read  gmail_download
 calendar_calendars  calendar_list  calendar_freebusy  calendar_create
-drive_search  drive_read
+drive_search  drive_read  drive_download
 granola_search  granola_get
 slack_search  slack_read  slack_send
 ```
+
+Gmail exposes reads and attachment downloads only. Sending, drafts, and mailbox
+changes are unavailable, including for accounts with older write grants. New
+Google connections request `gmail.readonly` for mail. Removing the send tool
+does not revoke permissions already granted to Google. Search and read results
+keep status in `labelIds` (for example, `INBOX` and `UNREAD`); reading does not
+mark a message as read.
+
+`gmail_read` lists each message's `attachments` with `partId`, filename, MIME
+type, size, and inline status. Use `gmail_download {message_id, part_id}` to
+save one attachment; an empty `part_id` selects a root attachment. The tool
+handles embedded data and separate attachment bodies. Mail text excludes
+attachments, preserves mixed text sections, and selects one alternative with
+plain text preferred. It can load a separately stored body. The attachment limit
+is 50 MiB; full message and thread responses also have a bounded encoded size.
+
+`drive_download {file_id, export_format?}` saves binary files or exports Google
+documents. Default exports are Docs → DOCX, Sheets → XLSX, Slides → PPTX, and
+Drawings → PDF. Supported alternatives depend on the source type; schemas list
+the formats. CSV exports the first sheet. Folders, shortcuts, and other native
+Google file types are rejected. The file limit is 100 MiB; Google's export
+endpoint has a separate 10 MB limit.
+
+Both download tools accept `account` and return file metadata with `localPath`,
+`size`, and `sha256`, under `attachment` for Gmail or `file` for Drive. Files
+are saved atomically in the private `~/.mimir/downloads/` cache. Cache keys
+separate accounts, sources, and Drive versions; reuse checks local bytes.
+Drive downloads also check permission, size, available checksums, and version.
+Agents can read or copy the returned path with their own file tools. Downloads
+write local files without changing remote mail or Drive data. Cache files
+remain until removed locally; a later call can download them again.
 
 Explicit user wording (“send,” “post,” “create”) authorizes a remote write.
 Ask only when destination or content is missing. Apps, Routines, Settings,
@@ -175,6 +206,21 @@ validation and Keychain storage. AI, Scribe, and Chat setup is separate.
 
 Checks verify identity or status but do not prove every capability.
 
+### Google download verification
+
+Before release, check the rebuilt app with a connected Google account:
+
+- Use tool discovery to confirm both download tools are available and Gmail
+  sending is absent, including on an account with an older send grant.
+- Read a known message with nested and inline attachments. Download its files
+  and compare the bytes with the originals. Check that mail labels stay unchanged.
+- Download a known Drive binary and export a Doc, Sheet, and Slide. Check a
+  shared-drive file when available. Repeat after changing the source, and
+  check explicit account selection when two Google accounts are connected.
+
+Local HTTP fixtures cover errors and file checks. They do not prove real OAuth
+grants, Google MIME responses, shared-drive access, or the installed app.
+
 ## Skills
 
 Resolution order: Project, Private, Team.
@@ -195,8 +241,12 @@ Installed skill revisions are content-addressed (SHA-256 of package files) and
 retained immutably; unrelated client skills and user-modified skills are
 preserved. Malformed packages
 remain in place and do not hide a valid lower-priority package. Claude and Pi
-receive Project skills at launch; Codex and Gemini use `mimir skill` for
-Project lookup. Private and Team skills are native in all four clients.
+receive Project skills at launch; Codex, Gemini, and Antigravity use `mimir skill`
+for Project lookup. Private and Team skills are native in all supported clients.
+Antigravity receives its own projection at
+`~/.gemini/antigravity-cli/skills/`, with a separate ownership manifest at
+`~/.mimir/skills/antigravity-projection.json`. Its projection is refreshed at
+launch and preserves unrelated user skills.
 
 ## Agent packages
 
