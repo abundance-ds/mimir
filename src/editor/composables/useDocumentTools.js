@@ -24,7 +24,7 @@ async function revision(snapshot) {
 
 // FileStore owns all open documents, including tabs hidden by workspace changes.
 // A tool captures that owner once. Selection is never used as a write target.
-export function useDocumentTools({ fileManager, currentFile, onChanged = () => {}, getReviewState = () => null }) {
+export function useDocumentTools({ fileManager, currentFile, onChanged = () => {}, getReviewState = () => null, getHtmlPreview = () => null }) {
   const files = () => fileManager.openFiles
   const openSet = () => JSON.stringify(files().map(file => [file.id, file.path]))
 
@@ -46,6 +46,9 @@ export function useDocumentTools({ fileManager, currentFile, onChanged = () => {
   async function capture(target = '@editor', signal, retries = 2) {
     checkSignal(signal)
     if (target === '@editor') {
+      const preview = getHtmlPreview()
+      if (preview) return { documentId: preview.id, path: preview.path, name: `Rendered · ${preview.path.split('/').pop()}`,
+        kind: 'text', content: preview.content, contentSource: 'rendered', readOnly: true, dirty: false }
       const view = getReviewState()
       if (view?.kind === 'batch-review') throw new Error('Specify a file path for a batch review.')
       if (view?.kind === 'history' && typeof (view.historyContent ?? view.content) !== 'string') throw new Error('History is still loading. Read it again when it is ready.')
@@ -131,7 +134,7 @@ export function useDocumentTools({ fileManager, currentFile, onChanged = () => {
 
   async function mutate(action, input, signal) {
     const snapshot = await capture(input.target || '@editor', signal)
-    if (snapshot.readOnly) throw new Error('History is read only. Use the working file path to change its comments.')
+    if (snapshot.readOnly) throw new Error(`${snapshot.contentSource === 'rendered' ? 'Rendered HTML' : 'History'} is read only. Use the working file path to change its comments.`)
     if (snapshot.kind === 'graph') throw new Error('Open Source before editing the Markdown text. The Graph draft is unchanged.')
     if (snapshot.file?.reviewPending || snapshot.review?.applying || (snapshot.file?.reviews?.length && !snapshot.review)) throw new Error('The review is being applied. Read the document again when it is complete.')
     if (input.expected_revision && input.expected_revision !== await revision(snapshot)) throw conflict()

@@ -1,0 +1,4 @@
+body { margin: 48px; font: 16px/1.5 system-ui; color: #203c46; background: #f8f5ed; }
+h1 { font-size: 32px; }
+label { display: block; margin: 32px 0 20px; }
+input, button { padding: 8px; font: inherit; }

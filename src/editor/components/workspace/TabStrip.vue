@@ -390,7 +390,7 @@ function removeGhost() {
 function onPointerDown(index, e) {
     if (e.button !== 0) return;
     hideTooltip();
-    if (props.tabs[index]?.type === "review") {
+    if (props.tabs[index]?.type && props.tabs[index].type !== "file") {
         emit("select-tab", index);
         return;
     }

@@ -308,4 +308,17 @@ describe('TabStrip', () => {
     expect(w.emitted('reorder-tab')).toBeFalsy()
     w.unmount()
   })
+
+  it('selects rendered and review tabs without showing a drag that cannot move them', async () => {
+    for (const type of ['html-preview', 'review', 'git-review']) {
+      const w = mountStrip({ tabs: [{ id: type, type, name: 'View' }] }, { attachTo: document.body })
+      await fileTabs(w)[0].trigger('pointerdown', { button: 0, clientX: 10, clientY: 10 })
+      document.dispatchEvent(new PointerEvent('pointermove', { clientX: 100, clientY: 10 }))
+      document.dispatchEvent(new PointerEvent('pointerup'))
+      expect(w.emitted('select-tab')).toEqual([[0]])
+      expect(w.emitted('reorder-tab')).toBeUndefined()
+      expect(document.querySelector('.pane-tab-drag-preview')).toBeNull()
+      w.unmount()
+    }
+  })
 })

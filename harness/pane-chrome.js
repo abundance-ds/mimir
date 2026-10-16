@@ -62,7 +62,7 @@ const app = createApp({
         ]),
       }),
       editor: () => h('div', { class: 'flex h-full flex-col' }, [
-        h(AppHeader, { embedded: true, hideSidebar: true, tabs: files.value, activeTab: fileIndex.value, onSelectTab: index => { fileIndex.value = index }, onCloseTab: index => { files.value.splice(index, 1); fileIndex.value = Math.min(fileIndex.value, files.value.length - 1) }, canOpenInBrowser: params.has('html'), onAddTab: () => files.value.push({ id: Date.now(), name: 'Untitled.md' }) }),
+        h(AppHeader, { embedded: true, hideSidebar: true, tabs: files.value, activeTab: fileIndex.value, onSelectTab: index => { fileIndex.value = index }, onCloseTab: index => { files.value.splice(index, 1); fileIndex.value = Math.min(fileIndex.value, files.value.length - 1) }, htmlAction: params.has('html') ? 'render' : '', onAddTab: () => files.value.push({ id: Date.now(), name: 'Untitled.md' }) }),
         h('div', { class: 'pane-bar' }, 'Editor tools'),
         h('div', { class: 'flex-1 p-3' }, 'Document'),
         h(PaneBand, { as: 'footer', kind: 'footer' }, '12 words'),

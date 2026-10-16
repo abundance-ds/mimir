@@ -7,13 +7,15 @@
       :embedded="embedded"
       :showAppMenus="showAppMenus"
       :recentFiles="fileManager.visibleRecentFiles"
-      :canSave="Boolean(currentFile) && currentFile?.kind !== 'pdf' && currentFile?.kind !== 'external'"
-      :hasSelection="!isGraphDetails && Boolean(selectionText)"
+      :canSave="!htmlPreviewVisible && Boolean(currentFile) && currentFile?.kind !== 'pdf' && currentFile?.kind !== 'external'"
+      :hasSelection="!htmlPreviewVisible && !isGraphDetails && Boolean(selectionText)"
       :tabs="displayTabs"
       :activeTab="displayActiveTab"
       :arrivedTabIndex="arrivedTabIndex"
       :hideSidebar="hideSidebar"
-      :can-open-in-browser="canOpenInBrowser"
+      :html-action="htmlPreviewVisible ? 'refresh' : canRenderHtml ? 'render' : ''"
+      :html-busy="htmlPreviews.active.value?.busy || false"
+      :html-error="htmlPreviews.active.value?.error || ''"
       :browser-opening="browserOpening"
       :browser-open-error="browserOpenError"
       @new-file="createBlankFile"
@@ -30,6 +32,7 @@
       @discard-tab="requestDiscardTab"
       @add-tab="openNewTabPage"
       @reorder-tab="onReorderTab"
+      @html-action="onHtmlAction"
       @open-in-browser="onOpenInBrowser"
     />
 
@@ -43,6 +46,9 @@
     </div>
     <div class="editor-body flex-1 flex min-h-0 bg-chrome">
       <div class="editor-workspace flex-1 flex flex-col min-w-0">
+        <HtmlPreview v-for="entry in htmlPreviews.entries.value" :key="entry.id"
+          v-show="htmlPreviews.active.value?.id === entry.id" :entry="entry" />
+        <div v-show="!htmlPreviewVisible" class="flex min-h-0 min-w-0 flex-1 flex-col">
         <ScratchpadBar v-if="scratchpadActive"
           :history="scratchpadEditor.store.history" :content="currentFile?.content || ''"
           :selected="scratchpadSelected" :changes="scratchpadChanges" :get-content="flushEditorContent"
@@ -193,6 +199,7 @@
           @save-status-click="onSaveStatusClick"
           @toggle-resolved-comments="commentPresentation.toggleResolvedComments"
         />
+        </div>
       </div>
 
     </div>
@@ -365,7 +372,9 @@ import { useDocumentBridge } from './composables/useDocumentBridge.js'
 import { isTauriRuntime, platformKind } from '../shared/platform.js'
 import { relativeTime } from '../shared/time.js'
 import { basename, parentPath } from '../shared/utils/path.js'
-import { openHtmlInBrowser, readFile } from '../services/fileSystem.js'
+import { readFile, openHtmlInBrowser } from '../services/fileSystem.js'
+import { useHtmlPreviews, isHtmlPath } from './composables/useHtmlPreviews.js'
+import HtmlPreview from './components/workspace/HtmlPreview.vue'
 import { trashWorkspaceEntries } from '../services/workspaceFileOperations.js'
 import { absoluteWorkspacePath } from '../services/gitChanges.js'
 import { createWindowCloseGuard } from './windowCloseGuard.js'
@@ -473,8 +482,11 @@ const diffViewRef = ref(null)
 const batchDiffViewRef = ref(null)
 const gitDiffViewRef = ref(null)
 const scratchpadHistoryRef = ref(null)
+const htmlPreviews = useHtmlPreviews(fileManager)
+const htmlPreviewVisible = htmlPreviews.visible
 
 const visibleDiffActive = computed(() => {
+  if (htmlPreviewVisible.value) return false
   return diffIsVisibleForFile(
     diffStore,
     currentFile.value,
@@ -490,7 +502,7 @@ const textSurfaceRef = ref(null)
 const graphEditorTabRef = ref(null)
 const isGraphDetails = computed(() => currentFile.value?.kind === 'graph')
 const isGraphSource = computed(() => currentFile.value?.kind === 'text' && Boolean(currentFile.value?.graph) && !currentFile.value.graph.unavailable)
-const editorSurfaceRef = computed(() => isGraphDetails.value ? null : textSurfaceRef.value)
+const editorSurfaceRef = computed(() => isGraphDetails.value || htmlPreviewVisible.value ? null : textSurfaceRef.value)
 const graphViewError = ref('')
 const graphViewBusy = ref(false)
 const editorNavigation = createNavigationGuard()
@@ -498,8 +510,6 @@ let graphClosePending = false
 const editorScrollInfo = ref({ scrollTop: 0, scrollHeight: 0, clientHeight: 0 })
 const editorGeometryVersion = ref(0)
 const activeFormats = ref([])
-const browserOpening = ref(false)
-const browserOpenError = ref('')
 watch(() => props.workspacePath, (path, previous) => {
   if (path === previous) return
   editorNavigation.cancel()
@@ -560,11 +570,7 @@ function isMarkdownPath(path) {
   return /\.(?:md|markdown|mdown|mkd)$/i.test(String(path))
 }
 
-function isHtmlPath(path) {
-  return /\.html?$/i.test(String(path || ''))
-}
-
-const canOpenInBrowser = computed(() => (
+const canRenderHtml = computed(() => (
   currentFile.value?.kind === 'text'
   && Boolean(currentFile.value?.path)
   && isHtmlPath(currentFile.value.path)
@@ -572,11 +578,14 @@ const canOpenInBrowser = computed(() => (
   && !isResourcePreview.value
   && !visibleDiffActive.value
   && !gitReviewVisible.value
+  && !htmlPreviewVisible.value
 ))
+const browserOpening = ref(false)
+const browserOpenError = ref('')
+watch(() => currentFile.value?.path, () => { browserOpenError.value = '' })
 
 watch(() => currentFile.value?.path, () => {
   graphViewError.value = ''
-  browserOpenError.value = ''
 })
 
 function discardModeForFile(file) {
@@ -678,7 +687,12 @@ const gitReviewDirty = computed(() => {
 
 const displayTabs = computed(() => {
   const fileTabs = editorTabs.value.map(t => ({ ...t, type: 'file' }))
-  const tabs = [...fileTabs]
+  const remaining = [...htmlPreviews.tabs.value]
+  const tabs = fileTabs.flatMap(tab => {
+    const index = remaining.findIndex(preview => preview.sourceFileId === tab.id)
+    return index < 0 ? [tab] : [tab, ...remaining.splice(index, 1)]
+  })
+  tabs.push(...remaining)
   if (diffStore.isBatch && visibleDiffActive.value) {
     const pending = diffStore.pendingFiles.length
     const total = diffStore.files.length
@@ -703,13 +717,14 @@ const displayTabs = computed(() => {
 })
 
 const displayActiveTab = computed(() => {
+  if (htmlPreviewVisible.value) return displayTabs.value.findIndex(tab => tab.id === htmlPreviews.activeId.value)
   if (gitReviewVisible.value) {
     return displayTabs.value.findIndex(tab => tab.type === 'git-review')
   }
   if (reviewTabActive.value && diffStore.isBatch && visibleDiffActive.value) {
     return displayTabs.value.findIndex(tab => tab.type === 'review')
   }
-  return activeVisibleFileIndex.value
+  return displayTabs.value.findIndex(tab => tab.type === 'file' && tab.fileIndex === activeFileIndex.value)
 })
 
 const saveFeedback = useSaveFeedbackStore()
@@ -748,10 +763,12 @@ const proposalLifecycle = useEditorProposalLifecycle({
   flushEditorContent: (...args) => flushEditorContent(...args),
   editorSurfaceRef,
   activateDiff: (...args) => {
+    htmlPreviews.activeId.value = null
     gitReviewTabActive.value = false
     return activateDiffForCurrentFile(...args)
   },
   activateBatchDiff: (...args) => {
+    htmlPreviews.activeId.value = null
     gitReviewTabActive.value = false
     return activateBatchDiff(...args)
   },
@@ -895,7 +912,7 @@ const editorExtensions = computed(() => [
 
 // Patch visibility with the DOM so Source can read scroll after the update.
 const textSurfaceVisible = computed(() => (
-  !isGraphDetails.value && !scratchpadHistoryVisible.value && !gitReviewVisible.value
+  !htmlPreviewVisible.value && !isGraphDetails.value && !scratchpadHistoryVisible.value && !gitReviewVisible.value
   && !isResourcePreview.value && !isNewTabPage.value
   && (!visibleDiffActive.value || (diffStore.isBatch && !reviewTabActive.value && !diffStore.isBatchFileFocused))
 ))
@@ -992,7 +1009,9 @@ function onContentChange({ fileId, content }) {
 }
 
 // Sync derived surfaces on tab switch
-watch(() => fileManager.activeFileIndex, () => {
+watch(currentFile, file => {
+  htmlPreviews.activeId.value = file ? null
+    : htmlPreviews.active.value?.id || htmlPreviews.visibleEntries.value[0]?.id || null
   syncOpenFileSnapshot()
 })
 
@@ -1006,6 +1025,7 @@ const tabMgmt = useTabManagement({
   reviewTabActive,
   gitReviewStore: gitReview,
   gitReviewTabActive,
+  htmlPreviews,
   inlineAIState,
   activeFileIndex,
   flushEditorContent,
@@ -1067,6 +1087,15 @@ async function requestEditorWindowClose(options) {
 async function closeEditorTab(index) {
   editorNavigation.cancel()
   const tab = displayTabs.value[index]
+  if (tab?.type === 'html-preview') {
+    const wasActive = htmlPreviews.activeId.value === tab.id
+    const neighbor = displayTabs.value[index - 1] || displayTabs.value[index + 1]
+    htmlPreviews.close(tab.id)
+    if (wasActive && neighbor) selectEditorTab(displayTabs.value.findIndex(candidate => candidate.id === neighbor.id))
+    if (!visibleOpenFiles.value.length && !htmlPreviews.visibleEntries.value.length) fileManager.newFile()
+    restoreEditorFocus()
+    return true
+  }
   const file = tab?.type === 'file' ? openFiles.value[tab.fileIndex] : null
   if (file?.meta?.scratchpad) {
     flushEditorContent({ bridge: 'flush' })
@@ -1076,7 +1105,9 @@ async function closeEditorTab(index) {
     }
   }
   if (await dismissEditorSurface()) return false
+  const renderedId = htmlPreviews.activeId.value
   const closed = await onCloseTab(index)
+  if (renderedId && htmlPreviews.entries.value.some(entry => entry.id === renderedId)) htmlPreviews.activeId.value = renderedId
   if (closed) {
     await editorSession.flush().catch(reportSessionError)
   }
@@ -1099,7 +1130,9 @@ function prepareWorkspaceSwitch() {
 
 function restoreEditorFocus() {
   void nextTick(() => {
-    if (isGraphDetails.value && !gitReviewVisible.value) {
+    if (htmlPreviewVisible.value) {
+      editorShellRef.value?.querySelector(`[data-preview-id="${htmlPreviews.activeId.value}"] iframe`)?.focus()
+    } else if (isGraphDetails.value && !gitReviewVisible.value) {
       graphEditorTabRef.value?.focus()
     } else if (scratchpadHistoryVisible.value) {
       editorShellRef.value?.querySelector('[data-scratchpad-history]')?.focus({ preventScroll: true })
@@ -1113,16 +1146,18 @@ function selectEditorTab(index) {
   editorNavigation.cancel()
   const tab = displayTabs.value[index]
   onSelectTab(index)
-  if (tab?.type === 'file') restoreEditorFocus()
+  if (tab?.type === 'file' || tab?.type === 'html-preview') restoreEditorFocus()
 }
 
 function createBlankFile() {
+  htmlPreviews.activeId.value = null
   editorNavigation.cancel()
   onNewFile()
   restoreEditorFocus()
 }
 
 function openNewTabPage() {
+  htmlPreviews.activeId.value = null
   editorNavigation.cancel()
   gitReviewTabActive.value = false
   flushEditorContent({ bridge: 'flush' })
@@ -1259,7 +1294,8 @@ const modKey = computed(() => platformKind() === 'macos' ? '⌘' : 'Ctrl+')
 
 async function onOpenDialog() {
   flushEditorContent({ bridge: 'flush' })
-  await fileManager.openDialog()
+  const file = await fileManager.openDialog()
+  if (file) htmlPreviews.activeId.value = null
 }
 
 async function onOpenRecent(path) {
@@ -1276,6 +1312,7 @@ function onClearRecent() {
 }
 
 async function onSave() {
+  if (htmlPreviewVisible.value) return
   flushEditorContent({ bridge: 'flush' })
   try {
     await saveCurrentFile({ source: 'manual' })
@@ -1283,32 +1320,40 @@ async function onSave() {
 }
 
 async function onSaveAs() {
+  if (htmlPreviewVisible.value) return
   flushEditorContent({ bridge: 'flush' })
   try {
     await saveCurrentFile({ source: 'manual', mode: 'saveAs' })
   } catch { /* save state is already reflected in the footer */ }
 }
 
-async function onOpenInBrowser() {
-  const file = currentFile.value
-  if (!file?.path || !isHtmlPath(file.path) || browserOpening.value) return
+async function onHtmlAction() {
+  if (htmlPreviewVisible.value) return htmlPreviews.refresh()
+  if (!canRenderHtml.value) return
+  editorNavigation.cancel()
+  flushEditorContent({ bridge: 'flush' })
+  gitReviewTabActive.value = false
+  reviewTabActive.value = false
+  inlineAIState.value = null
+  return htmlPreviews.render(currentFile.value)
+}
 
+async function onOpenInBrowser() {
+  if (!canRenderHtml.value || browserOpening.value) return
+  const file = currentFile.value
   browserOpening.value = true
   browserOpenError.value = ''
   try {
     flushEditorContent({ bridge: 'flush' })
-    if (file.dirty) {
-      const saved = await saveCurrentFile({ source: 'manual', file })
-      if (!saved) throw new Error('Save the file before opening it in the browser.')
+    if (file.dirty && !await saveCurrentFile({ source: 'manual', file })) {
+      throw new Error('Save the file before opening it in the browser.')
     }
     await openHtmlInBrowser(file.path)
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause || 'Unknown error')
-    browserOpenError.value = detail
+    if (currentFile.value === file) browserOpenError.value = detail
     emit('diagnostic', `${basename(file.path)} could not open in the browser: ${detail}`)
-  } finally {
-    browserOpening.value = false
-  }
+  } finally { browserOpening.value = false }
 }
 
 function openSettings(section = 'appearance') {
@@ -1406,6 +1451,7 @@ function onEditCommand(action) {
     document.execCommand(action === 'select-all' ? 'selectAll' : action)
     return
   }
+  if (htmlPreviewVisible.value) return
   if (scratchpadHistoryVisible.value) return
   if (visibleDiffActive.value && (action === 'undo' || action === 'redo')) {
     if (action === 'undo') diffStore.undoReview()
@@ -1650,6 +1696,11 @@ const editorCommands = useEditorCommandApi({
   activeFileIndex,
   activeVisibleFileIndex,
   editorTabs,
+  displayTabs,
+  displayActiveTab,
+  selectDisplayTab: selectEditorTab,
+  activateSource: () => { htmlPreviews.activeId.value = null },
+  getHtmlPreview: () => htmlPreviews.active.value,
   editorSurfaceRef,
   editorShellRef,
   commentMutations,
@@ -1715,6 +1766,7 @@ async function setGraphView(view) {
 }
 
 async function mimirOpenGraph(request) {
+  htmlPreviews.activeId.value = null
   const isCurrent = editorNavigation.begin()
   const target = typeof request === 'string' ? { id: request } : request
   if (!target?.id) throw new Error('An entry id is required.')
@@ -1821,6 +1873,7 @@ const scratchpadBefore = computed(() => {
 })
 
 async function mimirReviewGit(request = {}) {
+  htmlPreviews.activeId.value = null
   flushEditorContent({ bridge: 'flush' })
   inlineAIState.value = null
   reviewTabActive.value = false
@@ -2075,6 +2128,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   editorDisposed = true
+  htmlPreviews.dispose()
   editorNavigation.cancel()
   // Synchronize the latest CodeMirror transaction before canceling its
   // debounce and before any replacement HMR instance reads the shared store.

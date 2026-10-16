@@ -35,6 +35,12 @@ vi.mock('./sessionPersist.js', () => ({
   createSessionSnapshot: vi.fn(() => ({})),
 }))
 
+vi.mock('../services/htmlPreview.js', () => ({
+  openHtmlPreview: vi.fn(async () => ({ id: 'native-preview', url: 'html-preview://test.localhost/index.html' })),
+  closeHtmlPreview: vi.fn(async () => {}),
+}))
+import { openHtmlPreview } from '../services/htmlPreview.js'
+
 import { useFileStore } from '../stores/files.js'
 import { useDiffStore } from '../stores/diff.js'
 import { useSettingsStore } from '../stores/settings.js'
@@ -282,7 +288,7 @@ describe('Editor Settings bridge', () => {
     wrapper.unmount()
   })
 
-  it('saves a dirty HTML tab before opening it in the browser', async () => {
+  it('renders unsaved HTML in a separate tab and refreshes only on request', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const HtmlEditorSurfaceStub = defineComponent({
@@ -321,13 +327,27 @@ describe('Editor Settings bridge', () => {
     files.updateContent('<p>After</p>')
     await wrapper.vm.$nextTick()
 
-    await wrapper.get('[data-editor-action="open-in-browser"]').trigger('click')
+    await wrapper.get('[data-editor-action="render-html"]').trigger('click')
     await flushPromises()
 
-    expect(saveFile).toHaveBeenCalledWith('/work/index.html', '<p>After</p>')
-    expect(openHtmlInBrowser).toHaveBeenCalledWith('/work/index.html')
-    expect(saveFile.mock.invocationCallOrder[0])
-      .toBeLessThan(openHtmlInBrowser.mock.invocationCallOrder[0])
+    expect(saveFile).not.toHaveBeenCalled()
+    expect(openHtmlInBrowser).not.toHaveBeenCalled()
+    expect(openHtmlPreview).toHaveBeenLastCalledWith({ path: '/work/index.html', content: '<p>After</p>', workspacePath: '/work' })
+    expect(wrapper.findAll('button.file-tab').map(tab => tab.text())).toContain('Rendered · index.html')
+    expect(wrapper.get('[data-editor-action="refresh-html"]').exists()).toBe(true)
+    const frame = wrapper.get('[data-html-frame]').element
+    const sourceIndex = wrapper.findAll('button.file-tab').findIndex(tab => tab.text() === 'index.html')
+    await wrapper.findAll('button.file-tab')[sourceIndex].trigger('click')
+    files.updateContent('<p>Next</p>')
+    await wrapper.vm.$nextTick()
+    await wrapper.findAll('button.file-tab')[sourceIndex + 1].trigger('click')
+    expect(wrapper.get('[data-html-frame]').element).toBe(frame)
+    expect(openHtmlPreview).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-editor-action="refresh-html"]').trigger('click')
+    await flushPromises()
+    expect(openHtmlPreview).toHaveBeenLastCalledWith({ path: '/work/index.html', content: '<p>Next</p>', workspacePath: '/work' })
+    expect(wrapper.get('[data-html-frame]').element).not.toBe(frame)
+    expect(files.currentFile).toMatchObject({ path: '/work/index.html', content: '<p>Next</p>', dirty: true })
     wrapper.unmount()
   })
 

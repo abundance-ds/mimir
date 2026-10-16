@@ -769,7 +769,7 @@ export const useFileStore = defineStore('files', () => {
     const readVersion = documentReadVersion()
     const result = await openFileDialog(workspaceScope.value || undefined)
     if (!result) return
-    await openFile(result.path, result.content, { kind: result.kind, meta: result.meta, readVersion })
+    return openFile(result.path, result.content, { kind: result.kind, meta: result.meta, readVersion })
   }
 
   function moveTab(from, to) {

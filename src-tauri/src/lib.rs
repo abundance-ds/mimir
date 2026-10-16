@@ -82,6 +82,7 @@ pub mod file_index;
 mod file_index_commands;
 mod file_open;
 mod git;
+mod html_preview;
 #[cfg(test)]
 mod ipc_fixtures;
 mod launchers;
@@ -1090,6 +1091,7 @@ pub fn run() {
             Some(vec!["--mimir-tracker-background"]),
         ))
         .register_uri_scheme_protocol("app", |_app, request| apps::serve_app_file(request))
+        .register_uri_scheme_protocol("html-preview", |_app, request| html_preview::serve(request))
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             let paths = file_open::resolve_file_args(&args, std::path::Path::new(&cwd));
             file_open::do_open_files_in_editor(app, paths);
@@ -1196,6 +1198,7 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
+                html_preview::close_window(window.label());
                 let app = window.app_handle().clone();
                 let window_id = window.label().to_string();
                 let audio_tests = app
@@ -1407,6 +1410,8 @@ pub fn run() {
             file_open::take_pending_files,
             file_open::open_files_in_editor,
             file_open::open_html_in_browser,
+            html_preview::html_preview_open,
+            html_preview::html_preview_close,
             file_open::open_preview_in_default_app,
             file_index_commands::file_index_open,
             file_index_commands::file_index_files,

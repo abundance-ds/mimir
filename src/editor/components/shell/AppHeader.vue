@@ -254,25 +254,44 @@
         ></div>
 
         <div
-            v-if="canOpenInBrowser"
-            data-editor-browser-cluster
+            v-if="htmlAction"
+            data-editor-html-cluster
             class="no-drag flex shrink-0 items-center"
             :class="embedded ? 'mr-1 border-r border-rule pr-1' : ''"
         >
             <button
                 type="button"
+                :data-editor-action="htmlAction === 'refresh' ? 'refresh-html' : 'render-html'"
+                class="pane-icon-button sidebar-toggle"
+                :class="{ 'has-error': htmlError }"
+                :title="htmlError || (htmlAction === 'refresh' ? 'Refresh' : 'Render HTML')"
+                :aria-label="htmlAction === 'refresh' ? 'Refresh' : 'Render HTML'"
+                :aria-busy="htmlBusy"
+                :disabled="htmlBusy"
+                @mousedown.prevent
+                @click="emit('html-action')"
+            >
+                <component :is="htmlAction === 'refresh' ? IconRefresh : IconPlayerPlay" :size="15" :stroke-width="1.8" />
+            </button>
+            <span v-if="htmlError" class="sr-only" role="alert">{{ htmlError }}</span>
+            <button
+                v-if="htmlAction === 'render'"
+                type="button"
                 data-editor-action="open-in-browser"
                 class="pane-icon-button sidebar-toggle"
                 :class="{ 'has-error': browserOpenError }"
-                :title="browserOpenError || 'Open in browser'"
-                aria-label="Open in browser"
+                :title="browserOpenError || 'Open in default browser'"
+                aria-label="Open in default browser"
                 :aria-busy="browserOpening"
                 :disabled="browserOpening"
+                @mousedown.prevent
                 @click="emit('open-in-browser')"
             >
                 <IconExternalLink :size="15" :stroke-width="1.8" />
             </button>
-            <span v-if="browserOpenError" class="sr-only" role="alert">{{ browserOpenError }}</span>
+            <!-- Keep Refresh in the Render slot when the external action is absent. -->
+            <span v-else class="pane-icon-button invisible" aria-hidden="true" />
+            <span v-if="htmlAction === 'render' && browserOpenError" class="sr-only" role="alert">{{ browserOpenError }}</span>
         </div>
 
         <PaneSizeControls v-if="embedded" pane="editor" />
@@ -296,6 +315,8 @@ import {
     IconCopy,
     IconDeviceFloppy,
     IconExternalLink,
+    IconPlayerPlay,
+    IconRefresh,
     IconFileDownload,
     IconFilePlus,
     IconFileText,
@@ -318,7 +339,9 @@ const props = defineProps({
     activeTab: { type: Number, default: 0 },
     arrivedTabIndex: { type: Number, default: -1 },
     hideSidebar: { type: Boolean, default: false },
-    canOpenInBrowser: { type: Boolean, default: false },
+    htmlAction: { type: String, default: '' },
+    htmlBusy: { type: Boolean, default: false },
+    htmlError: { type: String, default: '' },
     browserOpening: { type: Boolean, default: false },
     browserOpenError: { type: String, default: '' },
 });
@@ -337,6 +360,7 @@ const emit = defineEmits([
     "discard-tab",
     "add-tab",
     "reorder-tab",
+    "html-action",
     "open-in-browser",
 ]);
 

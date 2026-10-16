@@ -20,7 +20,7 @@ and cleanup. `src/stores/files.js` owns open files and save state.
   standalone Editor shows all tabs.
 - External changes replace only clean buffers. Missing dirty files recover as
   drafts; missing clean files disappear. Graph drafts retain their source identity.
-- `.html`/`.htm` tabs show **Open in browser**; it saves dirty content first.
+- `.html`/`.htm` tabs show **Render HTML**; see [Rendered HTML](#rendered-html).
 - Session hydration completes before fallback draft creation, persistence,
   native listeners, file-open draining, and Quit guards.
 - Save, rename, move, and Trash must settle pending Editor writes before paths
@@ -32,6 +32,42 @@ and cleanup. `src/stores/files.js` owns open files and save state.
 - Preview refresh follows workspace changes and window focus; dirty SVG buffers win.
 - Image view state is tab-local; binary tabs do not persist across restarts.
 - Image reads stop at 64 MiB; the 100-million-pixel check runs after decoding.
+
+### Rendered HTML
+
+`useHtmlPreviews.js` owns rendered tabs separately from editable documents.
+Render opens one adjacent tab per source file; another Render refreshes and
+selects that tab. A rendered tab stays beside its source when the source moves
+in the tab strip; it cannot move separately. Refresh uses the current HTML
+buffer, including unsaved text, or reads disk if the source tab has closed.
+It does not save the source.
+Linked assets come from disk. Edits, saves, file events, and tab selection do
+not reload a rendered page.
+
+HTML source tabs also offer **Open in default browser** beside Render. This
+action saves pending HTML edits before it opens the file. A failed save stops
+the browser action. Rendered tabs keep Refresh in the Render position.
+
+`HtmlPreview.vue` keeps each iframe mounted until its tab closes, including
+while another workspace is selected. The view retains page state between tab
+selections. Source renames and moves update its file reference without a reload.
+If Refresh cannot read the source, it keeps the loaded page and shows the error.
+Rendered tabs do not persist across application restarts. Agent reads of the
+active rendered view report its loaded HTML as read-only; source edits require
+the source tab or an explicit document target.
+
+`html_preview.rs` serves buffer snapshots and local assets through a separate
+`html-preview://` origin per load. The canonical workspace root bounds assets;
+files outside a workspace use their parent folder. Traversal and symlink
+escapes are rejected. HTML is limited to 16 MiB and each asset to 64 MiB.
+Responses bypass caches. Closing a tab, refreshing, or destroying its native
+window releases the old route.
+
+The iframe permits scripts, forms, modals, and downloads, with an opaque
+origin. It has no Mimir SDK, injected theme, parent DOM access, top-level
+navigation, or popup permission. Storage and external requests follow browser
+sandbox and CORS rules. This surface renders local HTML; it does not start a
+development server or compile source frameworks.
 
 ## CodeMirror surface
 
@@ -138,6 +174,15 @@ build. Test preview opens, pin-and-edit, tab and project switches, Undo/Redo,
 close prompts, autosave after Don't Save, draft recovery across restart.
 Renderer tests do not prove macOS key routing, native dialogs, or restart.
 This native check remains open in [issues.md](issues.md).
+
+For rendered HTML, run `node scripts/check-html-preview.mjs` with `bun run dev`
+running. `CHROME_PATH` and `PUPPETEER_MODULE` can select installed tools. This
+uses the real header and preview components with a browser adapter for native
+file loading. Run `cargo run --manifest-path src-tauri/Cargo.toml --example
+html_preview_smoke` on macOS to check the real Tauri protocol, local assets,
+scripts, and sandbox isolation in WKWebView. The native probe uses temporary
+files and does not start Mimir's normal services. It does not cover the full
+Workbench or native keyboard routing.
 
 ## Proposal and Git review
 

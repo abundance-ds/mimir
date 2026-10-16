@@ -9,6 +9,7 @@ export function useTabManagement({
   reviewTabActive,
   gitReviewStore = null,
   gitReviewTabActive = ref(false),
+  htmlPreviews = null,
   inlineAIState,
   activeFileIndex,
   flushEditorContent,
@@ -44,6 +45,15 @@ export function useTabManagement({
 
   function onSelectTab(idx) {
     const tab = displayTabs.value[idx]
+    if (tab?.type === 'html-preview') {
+      flushEditorContent({ bridge: 'flush' })
+      gitReviewTabActive.value = false
+      reviewTabActive.value = false
+      inlineAIState.value = null
+      htmlPreviews.activeId.value = tab.id
+      return
+    }
+    if (htmlPreviews) htmlPreviews.activeId.value = null
     if (tab?.type === 'review') {
       gitReviewTabActive.value = false
       reviewTabActive.value = true
@@ -108,7 +118,7 @@ export function useTabManagement({
     const decision = await confirmFileClose(file)
     if (decision === 'cancel') return false
 
-    const visibleFileCount = displayTabs.value.filter(candidate => candidate.type === 'file').length
+    const visibleFileCount = displayTabs.value.filter(candidate => candidate.type === 'file' || candidate.type === 'html-preview').length
     if (visibleFileCount === 1) {
       if (!embedded && fileManager.openFiles.length === 1) {
         return await requestWindowClose?.({
@@ -124,7 +134,7 @@ export function useTabManagement({
         fileManager.closeFile(fileIndex)
       }
     } else {
-      fileManager.closeFile(fileIndex)
+      fileManager.closeFile(fileIndex, { ensureOne: !htmlPreviews?.visibleEntries.value.length })
     }
     return true
   }
@@ -220,9 +230,9 @@ export function useTabManagement({
         await trashWorkspaceEntries([file.path])
       }
 
-      const visibleFileCount = displayTabs.value.filter(tab => tab.type === 'file').length
+      const visibleFileCount = displayTabs.value.filter(tab => tab.type === 'file' || tab.type === 'html-preview').length
       if (wasActive) inlineAIState.value = null
-      fileManager.discardFile(file, { ensureOne: !embedded })
+      fileManager.discardFile(file, { ensureOne: !embedded && !htmlPreviews?.visibleEntries.value.length })
       discardConfirm.value = null
       discardError.value = ''
       if (embedded && visibleFileCount === 1) onEmpty?.()
@@ -251,6 +261,7 @@ export function useTabManagement({
   }
 
   function onNewFile() {
+    if (htmlPreviews) htmlPreviews.activeId.value = null
     gitReviewTabActive.value = false
     flushEditorContent({ bridge: 'flush' })
     fileManager.newFile()
@@ -258,7 +269,10 @@ export function useTabManagement({
 
   function onReorderTab(from, to) {
     const source = displayTabs.value[from]
-    const target = displayTabs.value[to]
+    const dropped = displayTabs.value[to]
+    const target = dropped?.type === 'html-preview'
+      ? displayTabs.value.find(tab => tab.type === 'file' && tab.id === dropped.sourceFileId)
+      : dropped
     if (source?.type !== 'file' || target?.type !== 'file') return
     flushEditorContent({ bridge: 'flush' })
     fileManager.moveTab(tabFileIndex(source, from), tabFileIndex(target, to))

@@ -73,6 +73,7 @@ const VALID_TAURI_COMMANDS = new Set([
   'chat_set_active', 'chat_link_activity',
   // file_open
   'take_pending_files', 'open_files_in_editor',
+  'html_preview_open', 'html_preview_close',
   // apps
   'app_open_window', 'app_data_load', 'app_data_save', 'app_data_delete',
   'app_catalog', 'app_reload', 'app_create', 'app_duplicate', 'app_update_title', 'app_trash',

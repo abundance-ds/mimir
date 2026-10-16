@@ -18,6 +18,11 @@ export function useEditorCommandApi({
   activeFileIndex,
   activeVisibleFileIndex = activeFileIndex,
   editorTabs,
+  displayTabs = null,
+  displayActiveTab = null,
+  selectDisplayTab = null,
+  activateSource = () => {},
+  getHtmlPreview = () => null,
   editorSurfaceRef,
   editorShellRef,
   commentMutations,
@@ -34,7 +39,7 @@ export function useEditorCommandApi({
   getReviewState = () => null,
   navigation = createNavigationGuard(),
 }) {
-  const documents = useDocumentTools({ fileManager, currentFile, onChanged: onDocumentChanged, getReviewState })
+  const documents = useDocumentTools({ fileManager, currentFile, onChanged: onDocumentChanged, getReviewState, getHtmlPreview })
   async function mimirOpen(path, options = {}) {
     return openDocument(path, options, navigation.begin())
   }
@@ -74,6 +79,7 @@ export function useEditorCommandApi({
         readVersion,
       })
       if (!file || !isCurrent()) return null
+      activateSource()
       if (source && file?.graph) await openSource(file)
       await nextTick()
       if (!isCurrent()) return null
@@ -91,6 +97,7 @@ export function useEditorCommandApi({
   }
 
   function requireSource() {
+    if (getHtmlPreview()) throw new Error('Open the source tab before editing HTML.')
     if (currentFile.value?.kind === 'graph') throw new Error('Open Source before editing the Markdown text.')
   }
 
@@ -104,6 +111,13 @@ export function useEditorCommandApi({
 
   function mimirActive({ includeContent = false } = {}) {
     flushEditorContent({ bridge: 'flush' })
+    const preview = getHtmlPreview()
+    if (preview) return {
+      documentId: preview.id, path: preview.path, name: `Rendered · ${basename(preview.path)}`,
+      index: displayActiveTab?.value,
+      kind: 'html-preview', readOnly: true, dirty: false, cursor: null, contentSource: 'rendered',
+      ...(includeContent ? { content: preview.content } : {}),
+    }
     const review = getReviewState()
     if (review?.kind === 'batch-review') return null
     if (review?.kind === 'history') {
@@ -124,7 +138,7 @@ export function useEditorCommandApi({
       dirty: Boolean(file.dirty),
       kind: file.kind || 'text',
       preview: Boolean(file.preview),
-      index: activeVisibleFileIndex.value,
+      index: displayActiveTab?.value ?? activeVisibleFileIndex.value,
       cursor: details || reviewing ? null : editorSurfaceRef.value?.getCursor?.() || null,
       content: includeContent ? content : undefined,
       ...(details && includeContent ? {
@@ -136,6 +150,11 @@ export function useEditorCommandApi({
 
   function mimirTabs() {
     flushEditorContent({ bridge: 'flush' })
+    if (displayTabs) return displayTabs.value.map((tab, index) => ({
+      index, path: tab.path || (tab.type === 'file' ? openFiles.value[tab.fileIndex]?.path : null) || null,
+      name: tab.name, dirty: Boolean(tab.dirty), active: index === displayActiveTab.value,
+      ...(tab.type === 'html-preview' ? { kind: 'html-preview', readOnly: true } : {}),
+    }))
     return visibleOpenFiles.value.map((file, index) => ({
       index,
       path: file.path || null,
@@ -313,6 +332,7 @@ export function useEditorCommandApi({
       }
     }
     if (!isCurrent()) return null
+    if (focus) activateSource()
     const file = currentFile.value
     if (file?.graph && [line, column, offset].some(Number.isFinite)) await openSource(file)
     if (!isCurrent()) return null
@@ -342,6 +362,7 @@ export function useEditorCommandApi({
   }
 
   async function mimirSave() {
+    if (getHtmlPreview()) return { saved: false, active: mimirActive() }
     flushEditorContent({ bridge: 'flush' })
     const saved = await saveCurrentFile({ source: 'mimir' })
     return { saved, active: mimirActive() }
@@ -352,6 +373,12 @@ export function useEditorCommandApi({
   }
 
   function mimirCycleTab(direction = 1) {
+    if (displayTabs && selectDisplayTab) {
+      const length = displayTabs.value.length
+      if (length < 2) return false
+      selectDisplayTab((displayActiveTab.value + direction + length) % length)
+      return true
+    }
     const length = visibleOpenFiles.value.length
     if (length < 2) return false
     navigation.cancel()
@@ -362,7 +389,7 @@ export function useEditorCommandApi({
 
   async function mimirCloseActiveTab() {
     if (await dismissEditorSurface()) return true
-    return closeEditorTab(activeVisibleFileIndex.value)
+    return closeEditorTab(displayActiveTab?.value ?? activeVisibleFileIndex.value)
   }
 
   function mimirOpenSettings(section = 'appearance') {

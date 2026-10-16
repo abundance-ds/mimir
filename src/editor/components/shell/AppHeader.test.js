@@ -46,20 +46,34 @@ describe('embedded editor header', () => {
     expect(wrapper.get('[data-header-drag-spacer]').exists()).toBe(true)
   })
 
-  it('shows and emits the HTML browser action only when enabled', async () => {
+  it('shows Render and external browser actions for source, and Refresh for rendered HTML', async () => {
     const wrapper = render()
+    expect(wrapper.find('[data-editor-action="render-html"]').exists()).toBe(false)
     expect(wrapper.find('[data-editor-action="open-in-browser"]').exists()).toBe(false)
 
-    await wrapper.setProps({ canOpenInBrowser: true })
-    const action = wrapper.get('[data-editor-action="open-in-browser"]')
-    const cluster = wrapper.get('[data-editor-browser-cluster]')
-    expect(action.attributes('title')).toBe('Open in browser')
-    expect(action.attributes('aria-label')).toBe('Open in browser')
+    await wrapper.setProps({ htmlAction: 'render' })
+    const action = wrapper.get('[data-editor-action="render-html"]')
+    const cluster = wrapper.get('[data-editor-html-cluster]')
+    expect(action.attributes('title')).toBe('Render HTML')
+    expect(action.attributes('aria-label')).toBe('Render HTML')
     expect(cluster.classes()).toEqual(expect.arrayContaining(['border-r', 'border-rule']))
     expect(cluster.element.nextElementSibling?.querySelector('button')?.getAttribute('data-editor-action')).toBe('expand')
 
     await action.trigger('click')
+    expect(wrapper.emitted('html-action')).toHaveLength(1)
+    const external = wrapper.get('[data-editor-action="open-in-browser"]')
+    expect(external.attributes('aria-label')).toBe('Open in default browser')
+    expect(action.element.nextElementSibling).toBe(external.element)
+    await external.trigger('click')
     expect(wrapper.emitted('open-in-browser')).toHaveLength(1)
+    await wrapper.setProps({ browserOpening: true })
+    expect(external.element.disabled).toBe(true)
+    expect(action.element.disabled).toBe(false)
+    const slot = cluster.element
+    await wrapper.setProps({ htmlAction: 'refresh' })
+    expect(wrapper.get('[data-editor-html-cluster]').element).toBe(slot)
+    expect(wrapper.get('[data-editor-action="refresh-html"]').attributes('aria-label')).toBe('Refresh')
+    expect(wrapper.find('[data-editor-action="open-in-browser"]').exists()).toBe(false)
   })
 
   it('forwards the tab discard action to the Editor owner', async () => {

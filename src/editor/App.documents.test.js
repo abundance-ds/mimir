@@ -13,16 +13,24 @@ import { useSettingsStore } from '../stores/settings.js'
 import { useDiffStore } from '../stores/diff.js'
 import { createSessionSnapshot } from './sessionPersist.js'
 import { parseCommentTags, stripCommentTags } from '../services/comments/parser.js'
+import AppHeader from './components/shell/AppHeader.vue'
+import { openHtmlPreview } from '../services/htmlPreview.js'
+import { openHtmlInBrowser } from '../services/fileSystem.js'
 
 const io = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }))
 vi.mock('../services/session.js', () => ({ loadSession: vi.fn(async () => null), saveSession: vi.fn(async () => {}) }))
 vi.mock('../services/fileSystem.js', () => ({ readFile: io.read, saveFile: io.save, openFileDialog: vi.fn(), saveFileDialog: vi.fn(), openHtmlInBrowser: vi.fn(), readBinaryFile: vi.fn() }))
 vi.mock('./nativeMenu.js', () => ({ installNativeEditorMenu: vi.fn(async () => true), shouldInstallNativeEditorMenu: () => false }))
+vi.mock('../services/htmlPreview.js', () => ({
+  openHtmlPreview: vi.fn(async () => ({ id: 'test-preview', url: 'html-preview://test.localhost/index.html' })),
+  closeHtmlPreview: vi.fn(async () => {}),
+}))
 enableAutoUnmount(afterEach)
 afterEach(() => vi.useRealTimers())
 beforeEach(() => {
   io.read.mockReset().mockImplementation(async path => `Text of ${path}\n`)
   io.save.mockReset().mockResolvedValue(undefined)
+  openHtmlInBrowser.mockReset().mockResolvedValue(undefined)
   useSettingsStore().editorAutoSave = false
 })
 
@@ -40,6 +48,127 @@ async function setup() {
 }
 
 describe('document lifecycle with the real editor', () => {
+  it.each([false, true])('saves HTML before external opening and stops on save failure (%s)', async saveFails => {
+    const { wrapper, files, open, type } = await setup()
+    await open('/work/index.html')
+    type('<!-- edited -->')
+    const content = files.currentFile.content
+    io.save.mockImplementationOnce(async () => {
+      expect(openHtmlInBrowser).not.toHaveBeenCalled()
+      if (saveFails) throw new Error('Disk is full.')
+    })
+    const header = wrapper.findComponent(AppHeader)
+    header.vm.$emit('open-in-browser')
+    await flushPromises()
+    expect(io.save).toHaveBeenCalledWith('/work/index.html', content)
+    expect(files.currentFile.dirty).toBe(saveFails)
+    expect(wrapper.find('[data-html-frame]').exists()).toBe(false)
+    expect(header.props('browserOpening')).toBe(false)
+    if (saveFails) {
+      expect(openHtmlInBrowser).not.toHaveBeenCalled()
+      expect(header.props('browserOpenError')).toBe('Disk is full.')
+    } else {
+      expect(openHtmlInBrowser).toHaveBeenCalledWith('/work/index.html')
+      expect(header.props('browserOpenError')).toBe('')
+    }
+  })
+
+  it.each(['close', 'trash'])('selects the remaining rendered tab after %s removes the last source', async action => {
+    const { wrapper, files, open } = await setup()
+    await open('/work/index.html')
+    for (const file of [...files.openFiles]) if (!file.path) files.closeFile(files.openFiles.indexOf(file))
+    await flushPromises()
+    const header = wrapper.findComponent(AppHeader)
+    header.vm.$emit('html-action')
+    await flushPromises()
+    const index = header.props('tabs').findIndex(tab => tab.name === 'index.html')
+    header.vm.$emit('select-tab', index)
+    await flushPromises()
+    expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'text' })
+    if (action === 'close') await wrapper.vm.mimirCloseActiveTab()
+    else {
+      header.vm.$emit('discard-tab', index)
+      await nextTick()
+      await wrapper.get('.btn-remove').trigger('click')
+    }
+    await flushPromises()
+    expect(files.visibleOpenFiles).toHaveLength(0)
+    expect(wrapper.emitted('empty')).toBeUndefined()
+    expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'html-preview' })
+    expect(header.props('htmlAction')).toBe('refresh')
+    expect(wrapper.get('[data-html-preview]').isVisible()).toBe(true)
+  })
+
+  it('reports the same visible tab index in active state and the tab list', async () => {
+    const { wrapper, files, open } = await setup()
+    await open('/work/index.html')
+    for (const file of [...files.openFiles]) if (!file.path) files.closeFile(files.openFiles.indexOf(file))
+    await flushPromises()
+    const header = wrapper.findComponent(AppHeader)
+    header.vm.$emit('html-action')
+    await flushPromises()
+    expect(wrapper.vm.mimirActive().index).toBe(wrapper.vm.mimirTabs().find(tab => tab.active).index)
+    await open('/work/second.md')
+    const active = wrapper.vm.mimirTabs().find(tab => tab.active)
+    expect(active.index).toBe(2)
+    expect(wrapper.vm.mimirActive()).toMatchObject({ index: active.index, path: active.path })
+  })
+
+  it('keeps a rendered page after its source tab closes and refreshes it from disk', async () => {
+    const { wrapper, files, open } = await setup()
+    await open('/work/index.html')
+    const header = wrapper.findComponent(AppHeader)
+    header.vm.$emit('html-action')
+    await flushPromises()
+    const frame = wrapper.get('[data-html-frame]').element
+    const index = header.props('tabs').findIndex(tab => tab.name === 'index.html')
+    header.vm.$emit('close-tab', index)
+    await flushPromises()
+    expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'html-preview' })
+    expect(wrapper.get('[data-html-frame]').element).toBe(frame)
+    io.read.mockResolvedValue('<h1>Changed on disk</h1>')
+    header.vm.$emit('html-action')
+    await flushPromises()
+    expect(openHtmlPreview).toHaveBeenLastCalledWith({ path: '/work/index.html', content: '<h1>Changed on disk</h1>', workspacePath: '/work' })
+    expect(files.openFiles.some(file => file.path === '/work/index.html')).toBe(false)
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(wrapper.find('[data-html-frame]').exists()).toBe(false)
+  })
+
+  it('keeps source undo and selection through rendered tab opens, refresh, and close', async () => {
+    io.read.mockResolvedValue('<p>Before</p>')
+    const { files, wrapper, surface, open, type } = await setup()
+    await open('/work/index.html')
+    const source = files.currentFile
+    type('<!-- edit -->')
+    surface.vm.getView().dispatch({ selection: { anchor: 7 } })
+    const header = wrapper.findComponent(AppHeader)
+    header.vm.$emit('html-action')
+    await flushPromises()
+    expect(openHtmlPreview).toHaveBeenLastCalledWith({ path: source.path, content: '<!-- edit --><p>Before</p>', workspacePath: '/work' })
+    expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'html-preview', readOnly: true })
+    expect(await wrapper.vm.mimirDocumentState('@editor', true)).toMatchObject({ contentSource: 'rendered', readOnly: true, content: '<!-- edit --><p>Before</p>' })
+    expect(() => wrapper.vm.mimirSetContent('wrong')).toThrow('source tab')
+    await expect(wrapper.vm.mimirDocumentComment('add', { target: '@editor', anchor_text: 'Before', text: 'wrong' })).rejects.toThrow('Rendered HTML is read only')
+    expect(await wrapper.vm.mimirSave()).toMatchObject({ saved: false })
+    expect(io.save).not.toHaveBeenCalled()
+    const frame = wrapper.get('[data-html-frame]').element
+    expect(wrapper.vm.mimirCycleTab(-1)).toBe(true)
+    await nextTick()
+    expect(files.currentFile.id).toBe(source.id)
+    expect(surface.vm.getView().state.selection.main.head).toBe(7)
+    expect(undo(surface.vm.getView())).toBe(true)
+    expect(source.content).toBe('<p>Before</p>')
+    expect(redo(surface.vm.getView())).toBe(true)
+    wrapper.vm.mimirCycleTab(1)
+    await nextTick()
+    expect(wrapper.get('[data-html-frame]').element).toBe(frame)
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(files.openFiles).toContain(source)
+    expect(wrapper.find('[data-html-frame]').exists()).toBe(false)
+    expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'text', dirty: true })
+  })
+
   it('keeps a proposed-text discussion through workspace switching, completion, and document Undo', async () => {
     const original = 'A prior paragraph.\r\n'
     const proposed = 'A new passage.\r\n'

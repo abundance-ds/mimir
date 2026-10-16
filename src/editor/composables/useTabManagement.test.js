@@ -10,6 +10,7 @@ function setup({
   activeIndex = 0,
   gitActive = false,
   diffActive = false,
+  renderedTabs = [],
   discardMode = file => file?.path ? 'trash' : 'draft',
   trashError = null,
 } = {}) {
@@ -66,6 +67,10 @@ function setup({
         fileIndex,
         type: 'file',
       }))
+    for (const preview of renderedTabs) {
+      const index = tabs.findIndex(tab => tab.id === preview.sourceFileId)
+      tabs.splice(index < 0 ? tabs.length : index + 1, 0, preview)
+    }
     if (gitReviewStore.active) tabs.push({ id: '__git__', type: 'git-review' })
     return tabs
   })
@@ -231,6 +236,15 @@ describe('useTabManagement close safety', () => {
     expect(h.gitReviewTabActive.value).toBe(false)
     expect(h.diffStore.deactivate).not.toHaveBeenCalled()
     expect(h.fileManager.setActiveTab).toHaveBeenCalledWith(0)
+  })
+
+  it('maps a file drop onto a rendered tab to its source position', () => {
+    const h = setup({
+      files: [{ id: 1, path: '/work/one.html' }, { id: 2, path: '/work/two.html' }],
+      renderedTabs: [{ id: 'rendered-2', type: 'html-preview', sourceFileId: 2 }],
+    })
+    h.manager.onReorderTab(0, 2)
+    expect(h.fileManager.moveTab).toHaveBeenCalledWith(0, 1)
   })
 
   it('closes Git review without resolving proposal state', async () => {
