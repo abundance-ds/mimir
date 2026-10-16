@@ -32,6 +32,12 @@ module; `src-tauri/tests/` holds the CLI contract test and fixtures.
 UPDATE_IPC_FIXTURES=1 cargo test --manifest-path src-tauri/Cargo.toml ipc_fixtures
 ```
 
+Terminal link and mouse changes also use `node scripts/check-terminal-links.mjs`
+with Chrome and Puppeteer Core (`CHROME_PATH` and `PUPPETEER_MODULE` can select
+installations). Set `PI_TUI_MODULE` to an installed `pi-tui/dist/index.js` to
+include Pi's full-screen renderer, mouse selection, and navigation. This runs
+the real renderer in a browser harness, not the native macOS application.
+
 - Tests cannot prove macOS permissions, signed identity, real audio, GitHub
   login, two-machine sync, or installed update behavior.
 
@@ -55,6 +61,23 @@ UPDATE_IPC_FIXTURES=1 cargo test --manifest-path src-tauri/Cargo.toml ipc_fixtur
 Managed Git needs temporary bare-remote tests for setup, batching, exclusion,
 merge, and recovery. Before release it also needs a signed-build smoke with a
 real GitHub CLI login, organization repository, offline edits, and two machines.
+
+For local Scribe decoder changes, also run the ignored Metal probes with a
+catalog model and local 16 kHz mono PCM16 WAV files. Set
+`MIMIR_SCRIBE_MODEL_PATH` and `MIMIR_SCRIBE_WAV_PATH`; optionally set
+`MIMIR_SCRIBE_HISTORY_PATH` to a UTF-8 file with preceding transcript context.
+Keep meeting audio and transcript fixtures outside the repository.
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml --lib production_metal_window_repetition_regression -- --ignored --nocapture
+cargo test --manifest-path src-tauri/Cargo.toml --lib production_metal_healthy_audio_preserves_previous_output -- --ignored --nocapture
+```
+
+The recovery probe takes one speech window of at most 30 seconds. The comparison
+probe takes consecutive windows and checks normal text, timestamps, segment IDs,
+context, and decode counts against the previous successful path. Use recordings
+from both channels and each affected model. Sample probes do not establish
+whole-meeting word accuracy or signed-app recording behavior.
 
 Scribe release evidence must use the signed installed app for permission,
 dual-channel capture, provider routes, forced-restart recovery, retention, and

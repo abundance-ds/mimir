@@ -5,6 +5,26 @@ task scope.
 
 ## Open
 
+- Scribe automatic stop: signed installed-app checks remain open for call-app
+  mute/unmute, leave, input-device changes, and excluded dictation apps during
+  a call. Native tests cover the decision policy and recording lifecycle, but
+  do not prove each meeting app's microphone behavior. See [meetings.md](meetings.md).
+
+- Google downloads: checks with real Gmail attachments, Drive files and
+  exports, shared-drive access, and account selection remain open. Follow
+  [Google download verification](agent-interface.md#google-download-verification).
+
+- Gmail text normalization: body decoding assumes UTF-8 and ignores the MIME
+  charset. HTML conversion in `src-tauri/src/connections/helpers.rs::strip_html` removes
+  tags but retains style/script text and encoded entities. Some older and
+  HTML-only messages can return damaged or noisy text. Attachment downloads
+  preserve the original bytes.
+
+- Terminal links and Pi navigation: native macOS verification remains open for
+  file-link clicks, Command+Up/Down, resize, and drag selection. Browser checks
+  use the real xterm and installed Pi full-screen renderer; they do not establish
+  WKWebView behavior. Contracts are in [activities.md](activities.md#terminal-links).
+
 - Editor preview test: `livePreview.test.js` → `keeps the accent on the nested
   marker span` fails in isolation and in the full suite. The heading's computed
   color is empty instead of `rgb(220, 220, 220)`; browser behavior needs checking.
