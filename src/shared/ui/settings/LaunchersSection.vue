@@ -98,7 +98,7 @@
       >
         <div>
           <p class="text-[11px] font-semibold text-ink-2">No CLI presets</p>
-          <p class="mt-1 text-[9px] text-ink-3">Add Codex, Claude, Pi, Gemini, or a terminal.</p>
+          <p class="mt-1 text-[9px] text-ink-3">Add an agent or a terminal preset.</p>
         </div>
       </div>
     </template>
@@ -371,7 +371,7 @@ function iconForAgent(agentId) {
   if (agentId === 'codex') return IconProviderOpenAI
   if (agentId === 'claude') return IconProviderAnthropic
   if (agentId === 'pi') return IconMathPi
-  if (agentId === 'gemini') return IconProviderGoogle
+  if (['gemini', 'antigravity'].includes(agentId)) return IconProviderGoogle
   return IconRobot
 }
 

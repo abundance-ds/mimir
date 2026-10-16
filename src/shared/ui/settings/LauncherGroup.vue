@@ -237,7 +237,7 @@ function iconFor(row) {
   if (row.agentId === 'codex') return IconProviderOpenAI
   if (row.agentId === 'claude') return IconProviderAnthropic
   if (row.agentId === 'pi') return IconMathPi
-  if (row.agentId === 'gemini') return IconProviderGoogle
+  if (['gemini', 'antigravity'].includes(row.agentId)) return IconProviderGoogle
   return IconRobot
 }
 
@@ -247,6 +247,7 @@ function flagsPlaceholder(row) {
     claude: '--dangerously-skip-permissions --verbose',
     pi: '--model openai/gpt-5',
     gemini: '--model gemini-2.5-pro',
+    antigravity: '--effort high',
   }[row.agentId] || '--flag value'
 }
 

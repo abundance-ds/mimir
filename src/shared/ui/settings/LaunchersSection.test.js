@@ -48,6 +48,12 @@ describe('CLI tool settings', () => {
         installed: true,
         binaryPath: '/bin/pi',
       },
+      {
+        id: 'antigravity',
+        title: 'Antigravity',
+        installed: true,
+        binaryPath: '/home/me/.local/bin/agy',
+      },
     ])
     loadLauncherConfig.mockResolvedValue({
       path: '/home/me/.mimir/launchers.json',
@@ -180,5 +186,25 @@ describe('CLI tool settings', () => {
     expect(wrapper.find('[data-launcher-add-menu]').exists()).toBe(false)
     expect(document.activeElement).toBe(add.element)
     wrapper.unmount()
+  })
+
+  it('adds Antigravity to an existing configuration and saves its exact flags', async () => {
+    const wrapper = render()
+    await flushPromises()
+    await wrapper.get('[data-launcher-add]').trigger('click')
+    const option = wrapper.get('[data-launcher-add-menu]').findAll('[data-launcher-add-option]')
+      .find(button => button.text().includes('Antigravity'))
+    await option.trigger('click')
+    expect(wrapper.text()).toContain('/home/me/.local/bin/agy')
+    await wrapper.get('[data-launcher-args]').setValue('--effort high')
+    await wrapper.get('[data-launcher-save]').trigger('click')
+    await flushPromises()
+    expect(saveLauncherConfig).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({ id: 'codex', args: ['--full-auto'] }),
+      expect.objectContaining({
+        id: 'antigravity', title: 'Antigravity', agentId: 'antigravity', kind: 'agent',
+        enabled: true, args: ['--effort', 'high'], cwd: { mode: 'workspace' },
+      }),
+    ]))
   })
 })

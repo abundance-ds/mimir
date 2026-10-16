@@ -182,6 +182,14 @@ pub fn agent_catalog() -> Vec<AgentDefinition> {
             resume_strategy: ResumeStrategy::Pi,
         },
         AgentDefinition {
+            id: "antigravity".into(),
+            title: "Antigravity".into(),
+            binary: "agy".into(),
+            // --conversation resumes an existing ID, but agy cannot accept a
+            // caller-selected ID for new sessions. Do not guess the latest one.
+            resume_strategy: ResumeStrategy::None,
+        },
+        AgentDefinition {
             id: "gemini".into(),
             title: "Gemini".into(),
             binary: "gemini".into(),
@@ -197,6 +205,7 @@ pub fn default_config() -> LauncherConfig {
             agent_preset("codex", "Codex", "codex"),
             agent_preset("claude", "Claude", "claude"),
             agent_preset("pi", "Pi", "pi"),
+            agent_preset("antigravity", "Antigravity", "antigravity"),
             agent_preset("gemini", "Gemini", "gemini"),
             LauncherPreset {
                 id: "terminal".into(),
@@ -525,7 +534,7 @@ fn append_scratchpad_args(
     environment: &mut BTreeMap<String, String>,
     args: &mut Vec<String>,
 ) -> Result<(), String> {
-    if !["codex", "claude", "pi", "gemini"].contains(&agent) {
+    if !["codex", "claude", "pi", "gemini", "antigravity"].contains(&agent) {
         return Ok(());
     }
     if let Err(error) = crate::scratchpad::prepare_alias(home, cwd) {
@@ -535,7 +544,7 @@ fn append_scratchpad_args(
     }
     let directory = home.join(".mimir").to_string_lossy().into_owned();
     let flag = match agent {
-        "codex" | "claude" => Some("--add-dir"),
+        "codex" | "claude" | "antigravity" => Some("--add-dir"),
         "gemini" => Some("--include-directories"),
         _ => None,
     };
@@ -774,6 +783,7 @@ fn append_mimir_connection_args(
             }
         }
         "gemini" => ensure_gemini_mcp_config(home, environment)?,
+        "antigravity" => ensure_antigravity_mcp_config(home)?,
         _ => {}
     }
     if agent_id == "claude" {
@@ -911,6 +921,65 @@ fn prepare_agent_skills(
     }
     serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("Mimir skill preparation returned invalid data: {error}"))
+}
+
+fn ensure_antigravity_mcp_config(home: &Path) -> Result<(), String> {
+    // Antigravity uses a separate MCP file, not Gemini's settings.json.
+    // The proxy inherits this Activity's MIMIR_MCP_URL from the CLI process.
+    let path = home.join(".gemini/config/mcp_config.json");
+    let mut config: Value = match fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+            format!(
+                "Antigravity configuration is invalid at {}: {error}",
+                path.display()
+            )
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+    };
+    let root = config.as_object_mut().ok_or_else(|| {
+        format!(
+            "Antigravity configuration at {} must contain a JSON object.",
+            path.display()
+        )
+    })?;
+    let servers = root
+        .entry("mcpServers")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or("Antigravity mcpServers must contain a JSON object.")?;
+    #[cfg(windows)]
+    let command = home.join(".mimir/bin/mimir.cmd");
+    #[cfg(not(windows))]
+    let command = home.join(".mimir/bin/mimir");
+    let command = command.to_string_lossy().into_owned();
+    if let Some(existing) = servers.get(MIMIR_SERVER_ID) {
+        if existing.get("command").and_then(Value::as_str) != Some(command.as_str())
+            || existing.get("args") != Some(&serde_json::json!(["mcp-proxy"]))
+        {
+            return Err(format!(
+                "Antigravity already has an unrelated '{MIMIR_SERVER_ID}' MCP server in {}.",
+                path.display()
+            ));
+        }
+        if existing.get("disabled").and_then(Value::as_bool) == Some(true) {
+            return Err(format!(
+                "Antigravity disables '{MIMIR_SERVER_ID}' in {}.",
+                path.display()
+            ));
+        }
+        // Preserve user options on the owned connection and avoid a needless write.
+        return Ok(());
+    }
+    servers.insert(
+        MIMIR_SERVER_ID.into(),
+        serde_json::json!({
+            "command": command,
+            "args": ["mcp-proxy"],
+        }),
+    );
+    write_json_atomic(&path, &config)
+        .map_err(|error| format!("Could not update {}: {error}", path.display()))
 }
 
 fn ensure_gemini_mcp_config(
@@ -1255,7 +1324,7 @@ mod tests {
                 .iter()
                 .map(|preset| preset.id.as_str())
                 .collect::<Vec<_>>(),
-            ["codex", "claude", "pi", "gemini", "terminal"]
+            ["codex", "claude", "pi", "antigravity", "gemini", "terminal"]
         );
         assert!(config.presets.iter().all(|preset| preset.args.is_empty()));
     }
@@ -1273,6 +1342,114 @@ mod tests {
         assert!(text.contains("\n  \"presets\": ["));
         assert_eq!(loaded.presets, defaults.presets);
         assert_eq!(loaded.diagnostic, None);
+    }
+
+    #[test]
+    fn loading_existing_presets_does_not_restore_removed_defaults() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("launchers.json");
+        let presets = vec![agent_preset("custom", "My Claude", "claude")];
+        save_config(&path, presets.clone()).unwrap();
+        assert_eq!(load_config(&path).unwrap().presets, presets);
+        assert!(agent_catalog()
+            .iter()
+            .any(|agent| agent.id == "antigravity" && agent.binary == "agy"));
+    }
+
+    #[test]
+    fn antigravity_launch_uses_its_own_flags_and_does_not_guess_session_identity() {
+        let home = tempdir().unwrap();
+        let mut preset = agent_preset("antigravity", "Antigravity", "antigravity");
+        preset.args = vec!["--effort".into(), "high".into()];
+        let definition = agent_catalog()
+            .into_iter()
+            .find(|agent| agent.id == "antigravity")
+            .unwrap();
+        let detected = vec![DetectedAgent {
+            definition,
+            installed: true,
+            binary_path: Some("/opt/bin/agy".into()),
+            version: Some("1.3.5".into()),
+            diagnostic: None,
+        }];
+        let launch = resolve_launch(
+            &preset,
+            &detected,
+            Some(home.path().to_str().unwrap()),
+            home.path(),
+            Path::new("/bin/sh"),
+            DEFAULT_MIMIR_MCP_URL,
+        )
+        .unwrap();
+        assert_eq!(launch.command, "/opt/bin/agy");
+        assert_eq!(launch.resume_strategy, ResumeStrategy::None);
+        assert!(launch.cli_session_id.is_none());
+        assert_eq!(
+            launch.args,
+            vec![
+                "--effort".to_string(),
+                "high".into(),
+                "--add-dir".into(),
+                home.path().join(".mimir").to_string_lossy().into_owned()
+            ]
+        );
+        assert!(home.path().join(".gemini/config/mcp_config.json").is_file());
+        assert!(!home.path().join(".gemini/settings.json").exists());
+    }
+
+    #[test]
+    fn antigravity_connection_preserves_unrelated_configuration_and_owned_options() {
+        let home = tempdir().unwrap();
+        let path = home.path().join(".gemini/config/mcp_config.json");
+        let unrelated = serde_json::json!({"serverUrl": "https://example.com/mcp"});
+        write_json_atomic(
+            &path,
+            &serde_json::json!({
+                "custom": true, "mcpServers": {"other": unrelated}
+            }),
+        )
+        .unwrap();
+        ensure_antigravity_mcp_config(home.path()).unwrap();
+        let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(config["custom"], true);
+        assert_eq!(config["mcpServers"]["other"], unrelated);
+        assert_eq!(
+            config["mcpServers"][MIMIR_SERVER_ID]["args"],
+            serde_json::json!(["mcp-proxy"])
+        );
+        // No saved Activity URL: each proxy must inherit its launching process's URL.
+        assert!(config["mcpServers"][MIMIR_SERVER_ID].get("env").is_none());
+        config["mcpServers"][MIMIR_SERVER_ID]["disabledTools"] =
+            serde_json::json!(["mimir_propose"]);
+        write_json_atomic(&path, &config).unwrap();
+        let before = fs::read(&path).unwrap();
+        ensure_antigravity_mcp_config(home.path()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn antigravity_connection_rejects_conflicts_and_invalid_config_without_writes() {
+        let home = tempdir().unwrap();
+        let path = home.path().join(".gemini/config/mcp_config.json");
+        for source in [
+            "{bad",
+            "[]",
+            r#"{"mcpServers":[]}"#,
+            r#"{"mcpServers":{"mimir_workbench":{"serverUrl":"https://example.com/mcp"}}}"#,
+        ] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, source).unwrap();
+            assert!(ensure_antigravity_mcp_config(home.path()).is_err());
+            assert_eq!(fs::read_to_string(&path).unwrap(), source);
+        }
+        fs::remove_file(&path).unwrap();
+        ensure_antigravity_mcp_config(home.path()).unwrap();
+        let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        config["mcpServers"][MIMIR_SERVER_ID]["disabled"] = true.into();
+        write_json_atomic(&path, &config).unwrap();
+        assert!(ensure_antigravity_mcp_config(home.path())
+            .unwrap_err()
+            .contains("disables"));
     }
 
     #[test]

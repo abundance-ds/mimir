@@ -22,8 +22,9 @@ workspace = "/path/to/workspace"
   lacks `TZ`.
 - `overlap` is `skip` or `parallel`; `missed` is `skip` or `run-once`.
 - Headless mode uses each client’s one-shot adapter (`codex exec`, `claude -p`,
-  `pi --print`). Gemini has no headless adapter. Interactive mode opens the
-  seeded live session (Gemini uses `--prompt-interactive`).
+  `pi --print`, `agy --print`). Gemini has no headless adapter. Interactive mode
+  opens the seeded live session (Gemini and Antigravity use
+  `--prompt-interactive`).
 - Project package and skill resolution uses the Routine workspace.
 
 `routine_runtime.rs` watches definitions and launchers, owns the planner, and

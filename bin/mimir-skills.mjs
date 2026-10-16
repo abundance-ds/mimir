@@ -108,12 +108,17 @@ export async function refreshNativeSkills(options = {}) {
     skills.push(skill)
   }
 
+  const antigravity = options.client === 'antigravity'
   const nativeRoot = path.resolve(
     options.nativeRoot
       || process.env.MIMIR_NATIVE_SKILLS_DIR
-      || path.join(os.homedir(), '.agents', 'skills'),
+      || (antigravity
+        ? path.join(os.homedir(), '.gemini', 'antigravity-cli', 'skills')
+        : path.join(os.homedir(), '.agents', 'skills')),
   )
-  const manifestPath = path.join(roots.base, 'native-projection.json')
+  const manifestPath = path.join(
+    roots.base, antigravity ? 'antigravity-projection.json' : 'native-projection.json',
+  )
   const previous = await readJsonFile(manifestPath, { entries: [] })
   const previousEntries = validateProjectionEntries(previous?.entries, nativeRoot)
   const revisionsRoot = path.join(roots.base, 'revisions')
@@ -213,13 +218,13 @@ export async function projectSkillPaths(options = {}) {
 }
 
 export async function prepareSkills(client, options = {}) {
-  if (!['codex', 'claude', 'pi', 'gemini'].includes(client)) {
+  if (!['codex', 'claude', 'pi', 'gemini', 'antigravity'].includes(client)) {
     throw new Error(`Unsupported skill client '${client}'.`)
   }
   const diagnostics = Array.isArray(options.diagnostics) ? options.diagnostics : []
   const scanOptions = { ...options, diagnostics }
   const roots = await skillRoots(scanOptions)
-  const native = await refreshNativeSkills(scanOptions)
+  const native = await refreshNativeSkills({ ...scanOptions, client })
   const skills = await listSkills(scanOptions)
   const revisions = await Promise.all(
     skills.map(skill => materializeSkillRevision(skill, roots)),

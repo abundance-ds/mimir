@@ -1,6 +1,7 @@
 # Agent setup
 
-Mimir detects Codex, Claude, Pi, and Gemini from the login-shell `PATH`.
+Mimir detects Codex, Claude, Pi, Gemini, and Antigravity (`agy`) from the
+login-shell `PATH`.
 Presets live in `~/.mimir/launchers.json` and preserve exact argv, environment,
 and working-directory policy (`workspace`, `home`, or custom). On macOS and
 Linux the login-shell `PATH` is used for skill preparation and agent processes
@@ -19,9 +20,23 @@ connection while preserving unrelated client configuration:
 | Claude | inline `mimir_workbench` HTTP definition |
 | Pi | installed Mimir extension |
 | Gemini | owned `mimir_workbench` stdio-proxy setting |
+| Antigravity | owned stdio-proxy entry in `~/.gemini/config/mcp_config.json` |
 
 A conflicting unrelated entry with the same name is an error. Resume uses the
 exact recorded session and launch policy, never an implicit “latest” session.
+
+Antigravity inherits the Activity URL through its proxy process environment.
+Its separate configuration preserves unrelated entries and refuses a conflicting
+or disabled `mimir_workbench` entry. The shared Scratchpad directory is added
+with `--add-dir`. Existing launcher files are not expanded when the catalog
+changes; the detected catalog remains available for adding presets.
+
+Antigravity has no automatic resume adapter. Its CLI supports
+`--conversation <id>` but does not accept a caller-selected ID for a new
+session. Until an exact session capture is implemented, Mimir stores the
+transcript without guessing which conversation to resume. The CLI's `/resume`
+picker remains available in a new launch. CLI flags are defined by `agy --help`;
+see the [Antigravity CLI guide](https://antigravity.google/docs/cli-using).
 
 ## Project instructions
 

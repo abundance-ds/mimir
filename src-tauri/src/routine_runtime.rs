@@ -1792,7 +1792,7 @@ pub(crate) fn headless_argv(
                 args.insert(0, "exec".into());
             }
         }
-        "claude" | "pi" => {
+        "claude" | "pi" | "antigravity" => {
             if !args
                 .iter()
                 .any(|argument| matches!(argument.as_str(), "--print" | "-p"))
@@ -1802,7 +1802,7 @@ pub(crate) fn headless_argv(
         }
         other => {
             return Err(format!(
-                "Agent '{other}' has no headless routine adapter; use codex, claude, or pi."
+                "Agent '{other}' has no headless routine adapter; use codex, claude, pi, or antigravity."
             ))
         }
     }
@@ -1826,10 +1826,10 @@ pub(crate) fn interactive_argv(
         // Gemini one-shots a positional prompt; --prompt-interactive keeps
         // the session open after answering it. Pushed last so it wins over
         // any conflicting preset flag.
-        "gemini" => args.push("--prompt-interactive".into()),
+        "gemini" | "antigravity" => args.push("--prompt-interactive".into()),
         other => {
             let message = format!(
-                "Agent '{other}' has no interactive routine adapter; use codex, claude, pi, or gemini."
+                "Agent '{other}' has no interactive routine adapter; use codex, claude, pi, gemini, or antigravity."
             );
             return Err(message);
         }
@@ -2210,6 +2210,14 @@ mod tests {
         assert!(headless_argv("unknown", &[], prompt)
             .unwrap_err()
             .contains("no headless routine adapter"));
+        assert_eq!(
+            headless_argv("antigravity", &["--effort".into(), "high".into()], prompt).unwrap(),
+            ["--print", "--effort", "high", prompt]
+        );
+        assert_eq!(
+            headless_argv("antigravity", &["-p".into()], prompt).unwrap(),
+            ["-p", prompt]
+        );
     }
 
     #[test]
@@ -2231,6 +2239,10 @@ mod tests {
         assert!(interactive_argv("unknown", &[], prompt)
             .unwrap_err()
             .contains("no interactive routine adapter"));
+        assert_eq!(
+            interactive_argv("antigravity", &["--effort".into(), "high".into()], prompt).unwrap(),
+            ["--effort", "high", "--prompt-interactive", prompt]
+        );
     }
 
     #[test]

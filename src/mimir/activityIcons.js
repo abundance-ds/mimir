@@ -23,6 +23,7 @@ const icons = {
   claude: IconProviderAnthropic,
   pi: IconMathPi,
   gemini: IconProviderGoogle,
+  antigravity: IconProviderGoogle,
   terminal: IconTerminal2,
   apps: IconApps,
   today: IconFocus2,
@@ -48,7 +49,7 @@ export function activityIcon(activity) {
   const source = String(
     activity.source?.presetId || activity.source?.launcherId || '',
   ).toLowerCase()
-  for (const name of ['codex', 'claude', 'gemini'])
+  for (const name of ['codex', 'claude', 'gemini', 'antigravity'])
     if (source.includes(name)) return iconFor(name)
   if (source === 'pi' || source.includes('pi-')) return iconFor('pi')
   return iconFor(activity.kind)

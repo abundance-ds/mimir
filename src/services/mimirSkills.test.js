@@ -66,6 +66,29 @@ describe('mimir skills', () => {
     })
   })
 
+  it('prepares Antigravity skills with separate ownership and preserves user skills', async () => {
+    const source = await sourceSkill(root, 'writing-style', 'Apply my writing style.')
+    const options = { home, cwd: project, nativeRoot }
+    await addSkill(source, 'private', options)
+    const sharedTarget = await fs.realpath(path.join(nativeRoot, 'writing-style'))
+    const antigravityRoot = path.join(root, 'antigravity-skills')
+    await fs.mkdir(path.join(antigravityRoot, 'user-skill'), { recursive: true })
+    await fs.writeFile(path.join(antigravityRoot, 'user-skill', 'SKILL.md'), 'User content')
+
+    const prepared = await prepareSkills('antigravity', { ...options, nativeRoot: antigravityRoot })
+    expect(prepared).toMatchObject({ client: 'antigravity', nativeRoot: antigravityRoot, nativeSkills: 1 })
+    expect(await fs.realpath(path.join(antigravityRoot, 'writing-style'))).toBe(sharedTarget)
+    expect(await fs.realpath(path.join(nativeRoot, 'writing-style'))).toBe(sharedTarget)
+    expect(await fs.readFile(path.join(antigravityRoot, 'user-skill', 'SKILL.md'), 'utf8')).toBe('User content')
+
+    // Refreshes can remove only their own links, never the other client's projection.
+    await fs.rm(path.join(home, 'private', 'skills', 'writing-style'), { recursive: true })
+    await prepareSkills('antigravity', { ...options, nativeRoot: antigravityRoot })
+    await expect(fs.lstat(path.join(antigravityRoot, 'writing-style'))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await fs.realpath(path.join(nativeRoot, 'writing-style'))).toBe(sharedTarget)
+    expect(await fs.readFile(path.join(antigravityRoot, 'user-skill', 'SKILL.md'), 'utf8')).toBe('User content')
+  })
+
   it('uses only the fixed valid Team repository', async () => {
     const sharedTeam = path.join(root, 'shared-team')
     const release = await sourceSkill(root, 'release-review', 'Review a release.')
