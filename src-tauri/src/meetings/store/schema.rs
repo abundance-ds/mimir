@@ -61,6 +61,26 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), MeetingStoreErr
         transaction.pragma_update(None, "user_version", 6)?;
         transaction.commit()?;
     }
+    if version < 7 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "CREATE TABLE transcript_repair_gaps (
+               meeting_id TEXT NOT NULL,
+               capture_generation TEXT NOT NULL,
+               gap_id TEXT NOT NULL,
+               start_ms INTEGER NOT NULL CHECK(start_ms>=0),
+               end_ms INTEGER NOT NULL CHECK(end_ms>start_ms),
+               channel_id TEXT NOT NULL,
+               detail TEXT,
+               PRIMARY KEY(meeting_id,capture_generation,gap_id),
+               FOREIGN KEY(meeting_id,capture_generation)
+                 REFERENCES transcript_repair_runs(meeting_id,capture_generation) ON DELETE CASCADE,
+               FOREIGN KEY(meeting_id,channel_id) REFERENCES audio_channels(meeting_id,id)
+             );",
+        )?;
+        transaction.pragma_update(None, "user_version", 7)?;
+        transaction.commit()?;
+    }
     Ok(())
 }
 

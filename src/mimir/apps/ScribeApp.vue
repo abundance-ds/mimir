@@ -167,7 +167,7 @@
                   <time>{{ timestamp(entry.startMs) }}</time>
                 </span>
                 <span v-if="entry.kind === 'gap'" class="text-rem">
-                  Capture gap · {{ gapDuration(entry) }}
+                  {{ entry.reason === 'transcription-failed' ? 'Transcription gap' : 'Capture gap' }} · {{ gapDuration(entry) }}
                 </span>
                 <span v-else :class="entry.final ? 'text-ink-2' : 'text-ink-3'">
                   {{ entry.text }}
@@ -434,7 +434,7 @@
                     <strong>{{ entrySpeaker(entry) }}</strong>
                     <time>{{ timestamp(entry.startMs) }}</time>
                   </span>
-                  <span v-if="entry.kind === 'gap'" class="text-rem">Capture gap · {{ gapDuration(entry) }}</span>
+                  <span v-if="entry.kind === 'gap'" class="text-rem">{{ entry.reason === 'transcription-failed' ? 'Transcription gap' : 'Capture gap' }} · {{ gapDuration(entry) }}</span>
                   <span v-else>{{ entry.text }}<em v-if="!entry.final" class="ml-1 text-[9px] not-italic text-ink-3">wording may change</em></span>
                 </li>
               </ol>

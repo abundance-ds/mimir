@@ -220,7 +220,15 @@ impl<H: AudioHardware> ObservationSource for MacObservationSource<H> {
         let mut diagnostic = self.listener_diagnostic.clone();
         let active_apps = if include_active_apps && permission.state == PermissionState::Granted {
             match list_mic_using_apps() {
-                Ok(apps) => apps,
+                Ok((apps, complete)) => {
+                    if !complete {
+                        append_diagnostic(
+                            &mut diagnostic,
+                            "Some microphone process states could not be read".into(),
+                        );
+                    }
+                    apps
+                }
                 Err(error) => {
                     append_diagnostic(&mut diagnostic, error.to_string());
                     Vec::new()
@@ -372,7 +380,7 @@ pub(crate) fn request_microphone_permission(
         })
 }
 
-fn list_mic_using_apps() -> Result<Vec<AppEvidence>, DetectError> {
+fn list_mic_using_apps() -> Result<(Vec<AppEvidence>, bool), DetectError> {
     let processes = ca::System::processes().map_err(|error| {
         DetectError::Native(format!(
             "Could not query Core Audio process objects: {error:?}"
@@ -381,16 +389,20 @@ fn list_mic_using_apps() -> Result<Vec<AppEvidence>, DetectError> {
 
     autoreleasepool(|_| {
         let mut apps = Vec::new();
+        let mut complete = true;
         for process in processes {
             let Ok(running_input) = process.is_running_input() else {
                 // Processes routinely disappear between list and property
-                // reads. A raced process must not suppress valid evidence.
+                // reads. Keep valid suggestions, but do not treat a partial
+                // observation as proof that a recording should stop.
+                complete = false;
                 continue;
             };
             if !running_input {
                 continue;
             }
             let Ok(pid) = process.pid() else {
+                complete = false;
                 continue;
             };
             let core_audio_bundle = process
@@ -420,7 +432,7 @@ fn list_mic_using_apps() -> Result<Vec<AppEvidence>, DetectError> {
                 app_name,
             });
         }
-        Ok(apps)
+        Ok((apps, complete))
     })
 }
 

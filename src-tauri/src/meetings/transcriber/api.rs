@@ -160,5 +160,9 @@ impl LocalTranscriber for UnavailableLocalTranscriber {
 
 pub trait NormalizedBatchSink {
     fn ingest(&mut self, batch: NormalizedTranscriptBatch) -> Result<(), String>;
+    /// Native local quality failures. This does not extend the hosted wire protocol.
+    fn ingest_gap(&mut self, _gap: TranscriptGapInput) -> Result<(), String> {
+        Err("this transcription sink does not support gaps".into())
+    }
     fn final_segment_count(&self) -> u64;
 }

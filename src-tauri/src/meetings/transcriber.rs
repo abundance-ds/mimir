@@ -21,7 +21,7 @@ use super::{
         STT_WIRE_CONTRACT,
     },
     AudioChunk, AudioChunkStatus, MeetingStore, TranscriptBatch, TranscriptChange,
-    TranscriptRepairBegin, TranscriptSegmentInput,
+    TranscriptGapInput, TranscriptGapReason, TranscriptRepairBegin, TranscriptSegmentInput,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine};
 use chrono::{SecondsFormat, Utc};
@@ -149,6 +149,11 @@ struct ReportingBatchSink<'a> {
 }
 
 impl NormalizedBatchSink for ReportingBatchSink<'_> {
+    fn ingest_gap(&mut self, gap: TranscriptGapInput) -> Result<(), String> {
+        self.status.set(TranscriptionSessionState::Live);
+        self.inner.ingest_gap(gap)
+    }
+
     fn ingest(&mut self, batch: NormalizedTranscriptBatch) -> Result<(), String> {
         self.status.set(TranscriptionSessionState::Live);
         self.inner.ingest(batch)

@@ -134,6 +134,10 @@ pub trait MeetingTranscriptionPort: Send + Sync {
 /// model, Activity, file/export, and review systems keep their own authority.
 pub trait MeetingPlatformPort: Send + Sync {
     fn projection(&self) -> Result<MeetingPlatformProjection, String>;
+    /// Read detection settings without querying models or credentials.
+    fn detection_config(&self) -> Result<MeetingConfig, String> {
+        self.projection().map(|projection| projection.config)
+    }
     /// Read post-meeting policy without touching credential authority,
     /// devices, models, candidate detection, or other live projections.
     fn hook_config(&self) -> Result<MeetingHookConfig, String> {

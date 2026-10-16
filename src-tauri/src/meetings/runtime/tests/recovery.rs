@@ -126,6 +126,30 @@ fn recovery_interrupts_capture_and_requeues_running_work() {
             },
         )
         .unwrap();
+    store
+        .stage_transcript_repair_batch(
+            "run-recovery",
+            "repair-run-recovery",
+            &TranscriptBatch {
+                meeting_id: "meeting-recovery".into(),
+                batch_id: "recovery-gap".into(),
+                base_revision: 0,
+                source: "local".into(),
+                observed_at: NOW.into(),
+                marks_final: false,
+                changes: vec![TranscriptChange::OpenGap {
+                    gap: crate::meetings::TranscriptGapInput {
+                        id: "stt-gap:recovery".into(),
+                        start_ms: 2_000,
+                        end_ms: 3_000,
+                        reason: crate::meetings::TranscriptGapReason::TranscriptionFailed,
+                        channel_id: Some("microphone".into()),
+                        detail: None,
+                    },
+                }],
+            },
+        )
+        .unwrap();
     let recovered = runtime
         .complete_transcription_retry(
             "meeting-recovery",
@@ -150,6 +174,7 @@ fn recovery_interrupts_capture_and_requeues_running_work() {
     assert_eq!(meeting.lifecycle, "ready");
     assert!(meeting.transcript_final);
     assert_eq!(meeting.summary_state, "queued");
+    assert_eq!(meeting.gap_count, 1);
 
     let duplicate = runtime
         .complete_transcription_retry(
@@ -630,4 +655,3 @@ fn repeated_restarts_reuse_one_capture_generation_repair_owner() {
     assert_eq!(third[0].state, JobState::Pending);
     assert_eq!(third[0].attempts, 2);
 }
-

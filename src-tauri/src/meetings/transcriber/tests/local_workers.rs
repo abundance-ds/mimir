@@ -395,3 +395,128 @@ fn simultaneous_runs_in_one_meeting_own_separate_transcription_workers() {
         );
     }
 }
+
+#[test]
+fn local_quality_gaps_are_durable_live_and_private_during_repair() {
+    let store = recording_store();
+    let changes = Arc::new(CountingChanges::default());
+    let mut sink = StoreBatchSink::new(
+        Arc::clone(&store),
+        ScribeDiagnostics::disabled(),
+        "meeting-1",
+        "run-gap",
+        "local",
+        None,
+        changes.clone(),
+    )
+    .unwrap();
+    sink.ingest_gap(TranscriptGapInput {
+        id: "window-1".into(),
+        start_ms: 990_000,
+        end_ms: 1_000_000,
+        reason: TranscriptGapReason::TranscriptionFailed,
+        channel_id: Some("system".into()),
+        detail: None,
+    })
+    .unwrap();
+    let snapshot = store.transcript_snapshot("meeting-1", None).unwrap();
+    assert_eq!(snapshot.gaps.len(), 1);
+    assert!(snapshot.gaps[0].gap.id.starts_with("stt-gap:"));
+    assert!(snapshot.segments.is_empty());
+    assert_eq!(sink.final_segment_count(), 0);
+    assert_eq!(changes.0.load(Ordering::Relaxed), 1);
+    let meeting = store.get_meeting("meeting-1").unwrap();
+    store
+        .transition_meeting(
+            "meeting-1",
+            meeting.revision,
+            MeetingStatus::Interrupted,
+            "2026-07-30T10:10:00Z",
+            None,
+        )
+        .unwrap();
+    store
+        .begin_transcript_repair("meeting-1", "repair", "repair-run", "2026-07-30T10:10:00Z")
+        .unwrap();
+    let mut repair = StoreBatchSink::new(
+        Arc::clone(&store),
+        ScribeDiagnostics::disabled(),
+        "meeting-1",
+        "repair-run",
+        "local",
+        Some("repair"),
+        changes.clone(),
+    )
+    .unwrap();
+    repair
+        .ingest_gap(TranscriptGapInput {
+            id: "window-1".into(),
+            start_ms: 990_000,
+            end_ms: 1_000_000,
+            reason: TranscriptGapReason::TranscriptionFailed,
+            channel_id: Some("system".into()),
+            detail: None,
+        })
+        .unwrap();
+    assert_eq!(
+        store.transcript_snapshot("meeting-1", None).unwrap(),
+        snapshot
+    );
+    assert_eq!(changes.0.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn worker_forwards_quality_gaps_then_finalizes_later_speech() {
+    struct GappedLocal;
+    impl LocalTranscriber for GappedLocal {
+        fn verify(&self, model: &str) -> Result<VerifiedLocalRuntime, String> {
+            OneFinalRepairLocal.verify(model)
+        }
+        fn run(&self, context: LocalTranscriptionContext<'_>) -> Result<(), String> {
+            context.sink.ingest_gap(TranscriptGapInput {
+                id: "failed-window".into(),
+                start_ms: 0,
+                end_ms: 500,
+                reason: TranscriptGapReason::TranscriptionFailed,
+                channel_id: Some("system".into()),
+                detail: None,
+            })?;
+            OneFinalRepairLocal.run(context)
+        }
+    }
+    let temporary = TempDir::new().unwrap();
+    let store = recording_store();
+    let transcriber = NativeMeetingTranscriber::new(
+        Arc::clone(&store),
+        temporary.path(),
+        Arc::new(RuntimeRouteResolver),
+        Arc::new(NoMeetingCredential),
+        Arc::new(GappedLocal),
+        Arc::new(NoopTranscriptionChangeSink),
+    )
+    .unwrap();
+    transcriber
+        .start(&TranscriptionStart {
+            meeting_id: "meeting-1".into(),
+            run_id: "gapped-run".into(),
+            route: "local".into(),
+            model: "whisper-small".into(),
+            first_sequence: 0,
+            repair_generation: None,
+            repair_intent: None,
+        })
+        .unwrap();
+    let terminal = transcriber
+        .finalize(&TranscriptionFinalize {
+            meeting_id: "meeting-1".into(),
+            run_id: "gapped-run".into(),
+            base_revision: 0,
+            observed_at: "2026-07-30T10:05:00Z".into(),
+        })
+        .unwrap();
+    assert!(terminal.marks_final);
+    let snapshot = store.transcript_snapshot("meeting-1", None).unwrap();
+    assert_eq!(snapshot.gaps.len(), 1);
+    assert_eq!(snapshot.segments.len(), 1);
+    assert!(snapshot.segments[0].segment.is_final);
+}

@@ -32,6 +32,10 @@ impl MeetingPlatformPort for NativeMeetingPlatform {
         })
     }
 
+    fn detection_config(&self) -> Result<MeetingConfig, String> {
+        self.load_config()
+    }
+
     fn hook_config(&self) -> Result<MeetingHookConfig, String> {
         self.load_config()
             .map(|config| MeetingHookConfig::from(&config))

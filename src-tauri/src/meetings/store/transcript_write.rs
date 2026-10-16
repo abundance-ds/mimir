@@ -221,6 +221,10 @@ impl MeetingStore {
                 params![meeting_id, capture_generation],
             )?;
             transaction.execute(
+                "DELETE FROM transcript_repair_gaps WHERE meeting_id=?1 AND capture_generation=?2",
+                params![meeting_id, capture_generation],
+            )?;
+            transaction.execute(
                 "UPDATE transcript_repair_runs
                  SET state='collecting',updated_at=?3,terminal_revision=NULL
                  WHERE meeting_id=?1 AND capture_generation=?2",
@@ -368,6 +372,29 @@ impl MeetingStore {
                         params![batch.meeting_id, capture_generation, segment_id],
                     )?;
                 }
+                TranscriptChange::OpenGap { gap }
+                    if gap.reason == TranscriptGapReason::TranscriptionFailed
+                        && gap.id.starts_with("stt-gap:")
+                        && matches!(gap.channel_id.as_deref(), Some("microphone" | "system")) =>
+                {
+                    transaction.execute(
+                        "INSERT INTO transcript_repair_gaps (
+                           meeting_id,capture_generation,gap_id,start_ms,end_ms,channel_id,detail
+                         ) VALUES (?1,?2,?3,?4,?5,?6,?7)
+                         ON CONFLICT(meeting_id,capture_generation,gap_id) DO UPDATE SET
+                           start_ms=excluded.start_ms,end_ms=excluded.end_ms,
+                           channel_id=excluded.channel_id,detail=excluded.detail",
+                        params![
+                            batch.meeting_id,
+                            capture_generation,
+                            gap.id,
+                            gap.start_ms,
+                            gap.end_ms,
+                            gap.channel_id,
+                            gap.detail
+                        ],
+                    )?;
+                }
                 TranscriptChange::OpenGap { .. } | TranscriptChange::ResolveGap { .. } => {
                     return Err(MeetingStoreError::Validation(
                         "provider repair batches cannot mutate capture-owned transcript gaps"
@@ -480,6 +507,22 @@ impl MeetingStore {
             ],
         )?;
 
+        // A replacement pass owns only STT gaps. Keep capture gaps and the
+        // historical revisions of prior STT gaps intact.
+        transaction.execute(
+            "UPDATE transcript_gaps SET resolved_revision=?2
+             WHERE meeting_id=?1 AND resolved_revision IS NULL
+               AND reason='transcription-failed' AND gap_id GLOB 'stt-gap:*'",
+            params![terminal.meeting_id, to_i64(revision)?],
+        )?;
+        transaction.execute(
+            "INSERT INTO transcript_gaps (
+               meeting_id,gap_id,start_ms,end_ms,reason,channel_id,detail,created_revision
+             ) SELECT meeting_id,gap_id,start_ms,end_ms,'transcription-failed',channel_id,detail,?3
+               FROM transcript_repair_gaps WHERE meeting_id=?1 AND capture_generation=?2",
+            params![terminal.meeting_id, capture_generation, to_i64(revision)?],
+        )?;
+
         // History for rows absent from the completed pass records their
         // deletion. Rows present in both projections receive one upsert
         // version below, preserving their original created revision.
@@ -571,6 +614,10 @@ impl MeetingStore {
         transaction.execute(
             "DELETE FROM transcript_repair_segments
              WHERE meeting_id=?1 AND capture_generation=?2",
+            params![terminal.meeting_id, capture_generation],
+        )?;
+        transaction.execute(
+            "DELETE FROM transcript_repair_gaps WHERE meeting_id=?1 AND capture_generation=?2",
             params![terminal.meeting_id, capture_generation],
         )?;
         release_obsolete_repair_holds_tx(&transaction, &terminal.meeting_id)?;

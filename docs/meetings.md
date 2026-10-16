@@ -15,6 +15,23 @@ registration, and clears errors after recovery. Detection end, dismissal,
 disabling, and shutdown remove the owned notification, including a late delivery.
 
 Scribe saves app exclusions by bundle ID in native configuration.
+Automatic stop watches the app selected by the recording suggestion. A manual
+or prepared start can bind the sole non-excluded candidate present at start;
+no candidate or several candidates leave Stop manual. The binding belongs to
+one recording run and never follows unrelated microphone users. After observing
+the bound app active, five seconds of healthy, fresh observations without its
+microphone input invoke the normal durable Stop path. Returning input resets
+the delay. Silence and Scribe's Mute control are not end signals. An app that
+releases its input stream on mute can still cause automatic stop.
+
+Excluding the bound app or disabling detection disarms automatic stop for that
+run. Excluded dictation apps neither trigger nor delay Stop. Dismissed start
+notifications do not remove microphone activity evidence. Partial queries,
+detection errors, stale samples, and polling gaps reset the pending delay.
+Continue is an explicit manual override and does not re-arm automatic stop.
+Native workers own monitoring and stop completion; renderer lifetime does not
+control them, and a slow transcript drain does not block monitoring a new run.
+
 Microphone and system audio remain separate durable 16 kHz mono tracks.
 Transcription follows committed audio and never blocks the capture callback.
 
@@ -102,8 +119,17 @@ Lifecycle: `Detected → Recording → Stopping → Finalizing → Completed`, w
   does not silently fall back to CPU or network inference.
 - Local decoding checks repeated phrases across each audio window and excludes
   repeated text from later context. A detected loop gets one retry with no prior
-  text and beam search. If it persists, transcription fails and retains the audio
-  for another attempt; a failed retranscription keeps the existing transcript.
+  text and beam search. A persistent loop gets one subdivision pass in at most
+  ten-second parts with fresh context. Parts that still loop become explicit
+  transcription gaps; later audio and the other channel continue. Model, audio,
+  and persistence errors still fail the job. A failed retranscription keeps the
+  existing transcript.
+- Transcription gaps belong to their provider run. Repair stages them privately
+  with its text, then replaces prior STT gaps at terminal commit; capture gaps
+  and historical revisions remain intact. Completion still starts the configured
+  summary automatically when text exists. Summary inputs include all transcription
+  gaps from the exact transcript revision; missing speech must not be inferred.
+  All-silent or all-gap transcripts do not start a summary.
 - Hosted endpoints must be public HTTPS. Secrets are endpoint-bound in macOS
   Keychain and never returned through IPC or Activity arguments.
 - OpenAI Realtime uses separate microphone and system sessions. Other hosted

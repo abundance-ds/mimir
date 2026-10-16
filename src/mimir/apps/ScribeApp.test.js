@@ -780,6 +780,25 @@ describe('ScribeApp', () => {
     expect(wrapper.get('[data-scribe-ledger]').text()).not.toContain('Preparing transcription')
   })
 
+  it('shows a transcription gap without a capture error or a summary recovery block', async () => {
+    vi.mocked(loadMeetingSnapshot).mockResolvedValue(snapshot({ meetings: [meeting({
+      gaps: [{ channel: 'system', startMs: 990_000, endMs: 1_000_000, reason: 'transcription-failed' }],
+      gapCount: 1, summaryState: 'queued',
+      jobs: [{ kind: 'title-summary', status: 'queued' }],
+    })] }))
+    const wrapper = mount(ScribeApp, { props: { active: true } })
+    await vi.waitFor(() => expect(wrapper.find('[data-scribe-meeting-row]').exists()).toBe(true))
+    await wrapper.get('[data-scribe-meeting-row]').trigger('click')
+    await wrapper.get('#scribe-detail-tab-transcript').trigger('click')
+    await vi.waitFor(() => expect(wrapper.get('[data-scribe-transcript-ledger]').text()).toContain('Transcription gap'))
+    expect(wrapper.get('[data-scribe-transcript-ledger]').text()).not.toContain('Capture gap')
+    expect(wrapper.text()).not.toContain('Retranscribe this meeting')
+    expect(wrapper.find('[data-scribe-recovery-status]').exists()).toBe(false)
+    await wrapper.get('#scribe-detail-tab-summary').trigger('click')
+    expect(wrapper.text()).toContain('Queued')
+    wrapper.unmount()
+  })
+
   it('keeps Earlier and Latest transcript navigation in the tab rail', async () => {
     const cursor = { startMs: 60_000, id: 'recent' }
     vi.mocked(loadMeetingSnapshot).mockResolvedValue(snapshot({ meetings: [meeting()] }))

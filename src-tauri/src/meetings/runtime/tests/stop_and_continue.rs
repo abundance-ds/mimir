@@ -1085,3 +1085,124 @@ fn delete_during_multiple_transcript_drains_is_immediate_and_never_reappears() {
     assert!(fixture.store.list_jobs(&id).unwrap().is_empty());
     assert!(runtime.snapshot().unwrap().meetings.is_empty());
 }
+
+#[test]
+fn stop_with_a_transcription_gap_respects_automatic_summary_setting() {
+    for enabled in [true, false] {
+        let fixture = make_fixture();
+        fixture
+            .platform
+            .state
+            .lock()
+            .unwrap()
+            .projection
+            .config
+            .summary_enabled = enabled;
+        let started = fixture
+            .runtime
+            .start(start_request(&fixture.runtime, "gap-summary"))
+            .unwrap();
+        let id = started.active_meeting_id.unwrap();
+        let run = fixture.capture.starts.lock().unwrap()[0].run_id.clone();
+        fixture
+            .runtime
+            .ingest_transcript_batch(
+                &run,
+                TranscriptBatch {
+                    meeting_id: id.clone(),
+                    batch_id: "gap".into(),
+                    base_revision: 0,
+                    source: "local".into(),
+                    observed_at: NOW.into(),
+                    marks_final: false,
+                    changes: vec![TranscriptChange::OpenGap {
+                        gap: crate::meetings::TranscriptGapInput {
+                            id: "stt-gap:live".into(),
+                            start_ms: 1_000,
+                            end_ms: 2_000,
+                            reason: crate::meetings::TranscriptGapReason::TranscriptionFailed,
+                            channel_id: Some("system".into()),
+                            detail: None,
+                        },
+                    }],
+                },
+            )
+            .unwrap();
+        fixture.runtime.stop(&id).unwrap();
+        let meeting = fixture.runtime.meeting(&id).unwrap();
+        assert_eq!(meeting.lifecycle, "ready");
+        assert!(meeting.transcript_final);
+        assert_eq!(meeting.gap_count, 1);
+        assert_eq!(
+            meeting.summary_state,
+            if enabled { "queued" } else { "not-started" }
+        );
+        let jobs = fixture.store.list_jobs(&id).unwrap();
+        let summaries = jobs
+            .iter()
+            .filter(|job| job.definition.kind == FollowUpJobKind::Summary)
+            .collect::<Vec<_>>();
+        assert_eq!(summaries.len(), usize::from(enabled));
+        if enabled {
+            assert_eq!(
+                summaries[0].definition.payload["transcriptRevision"],
+                meeting.transcript_revision
+            );
+        }
+    }
+}
+
+#[test]
+fn all_gap_terminal_meeting_completes_without_inventing_a_summary() {
+    let store = Arc::new(MeetingStore::open_in_memory().unwrap());
+    let capture = Arc::new(FakeCapture::default());
+    let runtime = MeetingRuntime::new(
+        Arc::clone(&store),
+        capture.clone(),
+        Arc::new(EmptyTranscription),
+        Arc::new(FakePlatform::default()),
+        Arc::new(FakeClock),
+        Arc::new(FakeEvents::default()),
+    )
+    .unwrap();
+    let id = runtime
+        .start(start_request(&runtime, "all-gaps"))
+        .unwrap()
+        .active_meeting_id
+        .unwrap();
+    let run = capture.starts.lock().unwrap()[0].run_id.clone();
+    runtime
+        .ingest_transcript_batch(
+            &run,
+            TranscriptBatch {
+                meeting_id: id.clone(),
+                batch_id: "all-gap".into(),
+                base_revision: 0,
+                source: "local".into(),
+                observed_at: NOW.into(),
+                marks_final: false,
+                changes: vec![TranscriptChange::OpenGap {
+                    gap: crate::meetings::TranscriptGapInput {
+                        id: "stt-gap:only".into(),
+                        start_ms: 0,
+                        end_ms: 10_000,
+                        reason: crate::meetings::TranscriptGapReason::TranscriptionFailed,
+                        channel_id: Some("system".into()),
+                        detail: None,
+                    },
+                }],
+            },
+        )
+        .unwrap();
+    runtime.stop(&id).unwrap();
+    let meeting = runtime.meeting(&id).unwrap();
+    assert_eq!(meeting.lifecycle, "ready");
+    assert!(meeting.transcript_final);
+    assert_eq!(meeting.gap_count, 1);
+    assert_eq!(meeting.segment_count, 0);
+    assert!(!store
+        .list_jobs(&id)
+        .unwrap()
+        .iter()
+        .any(|job| job.definition.kind == FollowUpJobKind::Summary));
+}

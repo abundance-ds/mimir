@@ -135,6 +135,34 @@ impl MeetingRuntime {
         })
     }
 
+    pub(crate) fn transcript_gap_slice(
+        &self,
+        meeting_id: &str,
+        revision: u64,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<MeetingGapView>, MeetingRuntimeError> {
+        let _operation = self.operation()?;
+        let record = self.inner.store.get_meeting(meeting_id)?;
+        let channel_names = record
+            .channels
+            .iter()
+            .map(|channel| {
+                (
+                    channel.definition.id.as_str(),
+                    channel.definition.kind.to_string(),
+                )
+            })
+            .collect::<HashMap<_, _>>();
+        Ok(self
+            .inner
+            .store
+            .transcript_gap_slice(meeting_id, revision, offset, limit)?
+            .iter()
+            .map(|gap| gap_view(gap, &channel_names))
+            .collect())
+    }
+
     pub fn transcript_slice(
         &self,
         meeting_id: &str,

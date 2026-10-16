@@ -375,6 +375,7 @@ impl MeetingRuntime {
             transcription: "initializing".into(),
             duration_ms: 0,
             recording_started_at: observed_at.clone(),
+            call_end: call_end::CallEndWatch::for_start(&projection, candidate),
         });
         if let Err(message) = self.inner.capture.start(&capture_request) {
             let failure = MeetingFailure {
@@ -611,6 +612,8 @@ impl MeetingRuntime {
             transcription: "initializing".into(),
             duration_ms: first_sequence.saturating_mul(1_000),
             recording_started_at: observed_at,
+            // Continue is an explicit request to capture more, even after the call ended.
+            call_end: None,
         });
         if let Err(message) = self.inner.capture.start(&capture_request) {
             self.inner.store.rollback_meeting_continuation(

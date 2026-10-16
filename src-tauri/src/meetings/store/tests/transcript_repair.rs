@@ -496,3 +496,158 @@ fn replacement_preserves_pending_running_and_newer_repair_holds() {
         );
     }
 }
+
+fn stt_gap(id: &str) -> TranscriptChange {
+    TranscriptChange::OpenGap {
+        gap: TranscriptGapInput {
+            id: format!("stt-gap:{id}"),
+            start_ms: 990_000,
+            end_ms: 1_000_000,
+            reason: TranscriptGapReason::TranscriptionFailed,
+            channel_id: Some("system".into()),
+            detail: Some("Repeated text after retry".into()),
+        },
+    }
+}
+
+#[test]
+fn repair_gaps_are_private_replace_old_stt_gaps_and_preserve_capture_history() {
+    let store = store();
+    start_recording(&store);
+    let capture = TranscriptChange::OpenGap {
+        gap: TranscriptGapInput {
+            id: "capture-gap".into(),
+            start_ms: 0,
+            end_ms: 200,
+            reason: TranscriptGapReason::CaptureUnavailable,
+            channel_id: Some("system".into()),
+            detail: None,
+        },
+    };
+    store
+        .apply_transcript_batch(&batch(
+            "live-gaps",
+            0,
+            vec![capture.clone(), stt_gap("live")],
+        ))
+        .unwrap();
+    interrupt(&store);
+    store
+        .begin_transcript_repair("meeting-1", "repair", "provider-repair", T2)
+        .unwrap();
+    assert!(store
+        .stage_transcript_repair_batch(
+            "repair",
+            "provider-repair",
+            &batch("wrong-owner", 1, vec![capture])
+        )
+        .is_err());
+    store
+        .stage_transcript_repair_batch(
+            "repair",
+            "provider-repair",
+            &batch("staged-gap", 1, vec![stt_gap("abandoned")]),
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .transcript_snapshot("meeting-1", None)
+            .unwrap()
+            .gaps
+            .len(),
+        2
+    );
+    // A restart clears gaps from the abandoned pass, just as it clears text.
+    store
+        .begin_transcript_repair("meeting-1", "repair", "provider-repair", T3)
+        .unwrap();
+    store
+        .stage_transcript_repair_batch(
+            "repair",
+            "provider-repair",
+            &batch("staged-gap", 1, vec![stt_gap("replacement")]),
+        )
+        .unwrap();
+    store
+        .commit_transcript_repair("repair", "provider-repair", &repair_terminal(1))
+        .unwrap();
+    let current = store.transcript_snapshot("meeting-1", None).unwrap();
+    assert!(store.transcript_overview("meeting-1", 1).unwrap().is_final);
+    assert_eq!(
+        current
+            .gaps
+            .iter()
+            .map(|gap| gap.gap.id.as_str())
+            .collect::<Vec<_>>(),
+        ["capture-gap", "stt-gap:replacement"]
+    );
+    let old = store.transcript_snapshot("meeting-1", Some(1)).unwrap();
+    assert_eq!(
+        old.gaps
+            .iter()
+            .map(|gap| gap.gap.id.as_str())
+            .collect::<Vec<_>>(),
+        ["capture-gap", "stt-gap:live"]
+    );
+    assert!(
+        store
+            .commit_transcript_repair("repair", "provider-repair", &repair_terminal(1))
+            .unwrap()
+            .duplicate
+    );
+    // Successful later recovery clears old transcription gaps, not capture gaps.
+    store
+        .begin_transcript_repair("meeting-1", "next", "provider-next", T3)
+        .unwrap();
+    let mut next_terminal = repair_terminal(2);
+    next_terminal.batch_id = "next-terminal".into();
+    store
+        .commit_transcript_repair("next", "provider-next", &next_terminal)
+        .unwrap();
+    let current = store.transcript_snapshot("meeting-1", None).unwrap();
+    assert_eq!(current.gaps.len(), 1);
+    assert_eq!(current.gaps[0].gap.id, "capture-gap");
+    assert_eq!(
+        store
+            .transcript_snapshot("meeting-1", Some(2))
+            .unwrap()
+            .gaps
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn gap_pages_are_bounded_and_reject_a_changed_transcript() {
+    let store = store();
+    start_recording(&store);
+    store
+        .apply_transcript_batch(&batch(
+            "gaps",
+            0,
+            (0..205).map(|i| stt_gap(&format!("{i:03}"))).collect(),
+        ))
+        .unwrap();
+    assert_eq!(
+        store
+            .transcript_gap_slice("meeting-1", 1, 0, 100)
+            .unwrap()
+            .len(),
+        100
+    );
+    assert_eq!(
+        store
+            .transcript_gap_slice("meeting-1", 1, 100, 100)
+            .unwrap()
+            .len(),
+        100
+    );
+    assert_eq!(
+        store
+            .transcript_gap_slice("meeting-1", 1, 200, 100)
+            .unwrap()
+            .len(),
+        5
+    );
+    assert!(store.transcript_gap_slice("meeting-1", 0, 0, 100).is_err());
+}

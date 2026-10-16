@@ -30,6 +30,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod api;
+mod call_end;
 mod capture_ops;
 mod followups;
 mod library;
@@ -59,6 +60,7 @@ struct ActiveCapture {
     transcription: String,
     duration_ms: u64,
     recording_started_at: String,
+    call_end: Option<call_end::CallEndWatch>,
 }
 
 #[derive(Default)]

@@ -24,6 +24,14 @@ impl MeetingRuntime {
 
     pub fn stop(&self, meeting_id: &str) -> Result<MeetingSnapshot, MeetingRuntimeError> {
         let _operation = self.operation()?;
+        self.stop_locked(meeting_id, _operation)
+    }
+
+    pub(super) fn stop_locked(
+        &self,
+        meeting_id: &str,
+        _operation: MutexGuard<'_, ()>,
+    ) -> Result<MeetingSnapshot, MeetingRuntimeError> {
         // Drop the guard before the idempotent branch re-enters snapshot
         // projection and acquires the same mutex.
         let active_capture = { self.active()?.clone() };

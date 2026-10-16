@@ -46,7 +46,7 @@ use schema::{migrate, repair_sqlite_files, schema_version};
 #[cfg(test)]
 use schema::{migration_v1, migration_v2, migration_v3, migration_v4, migration_v5};
 
-pub const CURRENT_SCHEMA_VERSION: u32 = 6;
+pub const CURRENT_SCHEMA_VERSION: u32 = 7;
 pub const MAX_TRANSCRIPT_PAGE_SEGMENTS: u32 = 250;
 pub const MAX_COMMITTED_AUDIO_CHUNK_PAGE: u32 = 512;
 const APPLICATION_ID: i64 = 0x4d4d4554; // "MMET"

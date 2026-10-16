@@ -102,6 +102,11 @@ pub struct AppEvidence {
 }
 
 impl AppEvidence {
+    /// Use the same app identity for live monitoring and start suggestions.
+    pub fn app_id(&self) -> String {
+        self.clone().canonicalized().identity()
+    }
+
     fn identity(&self) -> String {
         self.bundle_id
             .as_deref()

@@ -39,6 +39,39 @@ impl StoreBatchSink {
 }
 
 impl NormalizedBatchSink for StoreBatchSink {
+    fn ingest_gap(&mut self, mut gap: TranscriptGapInput) -> Result<(), String> {
+        if gap.reason != TranscriptGapReason::TranscriptionFailed
+            || !matches!(gap.channel_id.as_deref(), Some("microphone" | "system"))
+        {
+            return Err("invalid local transcription gap".into());
+        }
+        gap.id = stable_durable_id("stt-gap", &[&self.provider_run_id, &gap.id]);
+        let meeting = self
+            .store
+            .get_meeting(&self.meeting_id)
+            .map_err(|error| error.to_string())?;
+        let batch = TranscriptBatch {
+            meeting_id: self.meeting_id.clone(),
+            batch_id: gap.id.clone(),
+            base_revision: meeting.transcript_revision,
+            source: self.source.clone(),
+            observed_at: now(),
+            marks_final: false,
+            changes: vec![TranscriptChange::OpenGap { gap }],
+        };
+        if let Some(generation) = self.repair_generation.as_deref() {
+            self.store
+                .stage_transcript_repair_batch(generation, &self.provider_run_id, &batch)
+                .map_err(|error| error.to_string())?;
+        } else {
+            self.store
+                .append_provider_transcript_batch(&batch)
+                .map_err(|error| error.to_string())?;
+            self.changes.changed(&self.meeting_id);
+        }
+        Ok(())
+    }
+
     fn ingest(&mut self, mut batch: NormalizedTranscriptBatch) -> Result<(), String> {
         let received_finals = batch
             .segments

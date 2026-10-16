@@ -403,3 +403,56 @@ fn interrupted_and_failed_recordings_keep_a_terminal_stop_timestamp() {
     }
 }
 
+#[test]
+fn schema_v7_preserves_existing_repair_work_and_reopens() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("meetings.sqlite");
+    {
+        let store = MeetingStore::open(&path).unwrap();
+        start_recording(&store);
+        interrupt(&store);
+        store
+            .begin_transcript_repair("meeting-1", "existing", "provider", T2)
+            .unwrap();
+        store
+            .stage_transcript_repair_batch(
+                "existing",
+                "provider",
+                &batch(
+                    "text",
+                    0,
+                    vec![TranscriptChange::UpsertSegment {
+                        segment: segment("partial", "Keep this staged text"),
+                    }],
+                ),
+            )
+            .unwrap();
+        let queued = job("pending-summary", "pending-summary", 3);
+        store.enqueue_job(&queued, T2).unwrap();
+        let connection = store.lock().unwrap();
+        connection
+            .execute_batch("DROP TABLE transcript_repair_gaps; PRAGMA user_version=6;")
+            .unwrap();
+    }
+    let store = MeetingStore::open(&path).unwrap();
+    assert_eq!(store.schema_version().unwrap(), 7);
+    assert_eq!(
+        store.list_jobs("meeting-1").unwrap()[0].state,
+        JobState::Pending
+    );
+    let connection = store.lock().unwrap();
+    let text: String = connection
+        .query_row(
+            "SELECT text FROM transcript_repair_segments WHERE meeting_id='meeting-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(text, "Keep this staged text");
+    let gaps: i64 = connection
+        .query_row("SELECT COUNT(*) FROM transcript_repair_gaps", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(gaps, 0);
+}

@@ -199,6 +199,38 @@ impl MeetingStore {
         })
     }
 
+    /// Bounded gaps for an exact summary input revision; never silently use
+    /// a newer recording or the library's truncated gap preview.
+    pub(crate) fn transcript_gap_slice(
+        &self,
+        meeting_id: &str,
+        revision: u64,
+        offset: u64,
+        limit: u32,
+    ) -> Result<Vec<TranscriptGapRecord>, MeetingStoreError> {
+        let connection = self.lock()?;
+        let meeting = load_meeting(&connection, meeting_id)?;
+        if meeting.transcript_revision != revision {
+            return Err(MeetingStoreError::RevisionConflict {
+                meeting_id: meeting_id.into(),
+                expected: revision,
+                actual: meeting.transcript_revision,
+            });
+        }
+        let mut statement = connection.prepare(
+            "SELECT gap_id,start_ms,end_ms,reason,channel_id,detail,created_revision,resolved_revision
+             FROM transcript_gaps WHERE meeting_id=?1 AND resolved_revision IS NULL
+             ORDER BY start_ms,end_ms,gap_id LIMIT ?2 OFFSET ?3",
+        )?;
+        let gaps = statement
+            .query_map(
+                params![meeting_id, limit.clamp(1, 100), to_i64(offset)?],
+                gap_from_row,
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(gaps)
+    }
+
     /// Return only the bounded transcript metadata required by a library row.
     pub fn transcript_overview(
         &self,

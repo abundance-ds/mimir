@@ -14,6 +14,7 @@ use super::{
         LocalTranscriber, LocalTranscriptionContext, NormalizedBatchSink, PersistedAudioChunk,
         VerifiedLocalRuntime,
     },
+    TranscriptGapInput, TranscriptGapReason,
 };
 use earshot::Detector as VoiceActivityDetector;
 use sha2::{Digest, Sha256};
@@ -32,6 +33,7 @@ const BYTES_PER_FRAME: usize = size_of::<f32>() * CHANNEL_COUNT;
 /// Checkpoint each capture channel at Whisper's thirty-second acoustic window.
 /// Stop still flushes any shorter durable tail immediately.
 const DEFAULT_WINDOW_CHUNKS: usize = 30;
+const REPETITION_RECOVERY_SECONDS: usize = 10;
 const MAX_TAIL_CHUNKS: usize = 32;
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const MAX_HISTORY_BYTES: usize = 2_048;
@@ -666,14 +668,81 @@ impl StreamingState {
             self.history_mut(window.channel_id).clear();
             decoded = inference.transcribe(&window.samples, "", DecodeAttempt::Retry)?;
             if has_repetition_loop(&decoded) {
-                return Err(format!(
-                    "Local transcription repeated text after retry ({} audio, {}–{} seconds). Recorded audio is available for another attempt.",
-                    window.channel_id,
-                    window.start_ms / 1_000,
-                    window.end_ms / 1_000,
-                ));
+                return self.recover_repeated_window(&window, inference, sink);
             }
         }
+        self.emit_decoded(&window, decoded, None, sink)
+    }
+
+    /// One bounded subdivision pass; never recursively retry bad audio or
+    /// change the selected model. Other windows and channels keep moving.
+    fn recover_repeated_window(
+        &mut self,
+        window: &ReadyWindow,
+        inference: &mut dyn WhisperInferenceSession,
+        sink: &mut dyn NormalizedBatchSink,
+    ) -> Result<(), String> {
+        let chunk_samples = REPETITION_RECOVERY_SECONDS * SAMPLE_RATE_HZ;
+        // A short tail has already had this exact fresh-context decode.
+        if window.samples.len() <= chunk_samples {
+            return self.emit_repetition_gap(window, sink);
+        }
+        let mut detector = VoiceActivityDetector::default_boxed();
+        for (index, samples) in window.samples.chunks(chunk_samples).enumerate() {
+            let start_ms =
+                window.start_ms + (index * chunk_samples) as u64 * 1_000 / SAMPLE_RATE_HZ as u64;
+            let end_ms = (start_ms + samples.len() as u64 * 1_000 / SAMPLE_RATE_HZ as u64)
+                .min(window.end_ms);
+            if start_ms >= end_ms || !contains_speech(samples, detector.as_mut()) {
+                continue;
+            }
+            let part = ReadyWindow {
+                channel_id: window.channel_id,
+                speaker: window.speaker,
+                start_ms,
+                end_ms,
+                samples: samples.to_vec(),
+                history: String::new(),
+                contains_speech: true,
+            };
+            let decoded = inference.transcribe(&part.samples, "", DecodeAttempt::Retry)?;
+            if has_repetition_loop(&decoded) {
+                self.emit_repetition_gap(&part, sink)?;
+            } else {
+                self.emit_decoded(&part, decoded, Some(index), sink)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_repetition_gap(
+        &mut self,
+        window: &ReadyWindow,
+        sink: &mut dyn NormalizedBatchSink,
+    ) -> Result<(), String> {
+        self.history_mut(window.channel_id).clear();
+        sink.ingest_gap(TranscriptGapInput {
+            id: format!(
+                "local-gap:{}:{}:{}",
+                self.run_component, window.channel_id, window.start_ms
+            ),
+            start_ms: i64::try_from(window.start_ms)
+                .map_err(|_| "transcription gap start exceeds durable range")?,
+            end_ms: i64::try_from(window.end_ms)
+                .map_err(|_| "transcription gap end exceeds durable range")?,
+            channel_id: Some(window.channel_id.into()),
+            reason: TranscriptGapReason::TranscriptionFailed,
+            detail: Some("Speech could not be transcribed after repeated text.".into()),
+        })
+    }
+
+    fn emit_decoded(
+        &mut self,
+        window: &ReadyWindow,
+        decoded: Vec<DecodedSegment>,
+        recovery_part: Option<usize>,
+        sink: &mut dyn NormalizedBatchSink,
+    ) -> Result<(), String> {
         let decoded = suppress_implausible_segments(decoded);
         let duration_ms = window.end_ms.saturating_sub(window.start_ms);
         let mut partials = Vec::new();
@@ -683,11 +752,14 @@ impl StreamingState {
             if relative_start >= relative_end || segment.text.trim().is_empty() {
                 continue;
             }
-            let segment_id = WireId::new(format!(
+            let mut id = format!(
                 "local:{}:{}:{}:{}",
                 self.run_component, window.channel_id, self.window_index, index
-            ))
-            .map_err(|error| error.to_string())?;
+            );
+            if let Some(part) = recovery_part {
+                id.push_str(&format!(":part-{part}"));
+            }
+            let segment_id = WireId::new(id).map_err(|error| error.to_string())?;
             partials.push(NormalizedSegment {
                 segment_id,
                 revision: 0,
@@ -1119,9 +1191,15 @@ mod tests {
     #[derive(Default)]
     struct CollectingSink {
         batches: Vec<NormalizedTranscriptBatch>,
+        gaps: Vec<TranscriptGapInput>,
     }
 
     impl NormalizedBatchSink for CollectingSink {
+        fn ingest_gap(&mut self, gap: TranscriptGapInput) -> Result<(), String> {
+            self.gaps.push(gap);
+            Ok(())
+        }
+
         fn ingest(&mut self, batch: NormalizedTranscriptBatch) -> Result<(), String> {
             batch.validate().map_err(|error| error.to_string())?;
             self.batches.push(batch);
@@ -1488,30 +1566,178 @@ mod tests {
         assert_eq!(inference.calls[2].2, DecodeAttempt::Initial);
     }
 
-    #[test]
-    fn persistent_repetition_or_retry_error_cannot_publish_a_successful_window() {
-        for retry in [
-            Ok(vec![speech_segment(&decision_loop(1)); 12]),
-            Err("decoder failed".into()),
-        ] {
-            let mut stream = StreamingState::new("retry-run", 0, 30, DEFAULT_POLL_INTERVAL);
-            stream.remember_history("microphone", "Previous context.");
-            let mut inference =
-                ScriptedSession::new(vec![Ok(vec![speech_segment(&decision_loop(21))]), retry]);
-            let mut sink = CollectingSink::default();
-            let error = stream
-                .emit_channel(
-                    speech_window("Previous context."),
-                    &mut inference,
-                    &mut sink,
-                )
-                .unwrap_err();
-            assert!(error.contains("repeated text after retry") || error == "decoder failed");
-            assert_eq!(inference.calls.len(), 2);
-            assert!(sink.batches.is_empty());
-            assert!(stream.microphone.history.is_empty());
-            assert_eq!(stream.provider_sequence, 0);
+    fn recovery_window(seconds: usize) -> ReadyWindow {
+        let samples = (0..seconds * SAMPLE_RATE_HZ)
+            .map(|index| {
+                let t = index as f32 / SAMPLE_RATE_HZ as f32;
+                let carrier = (std::f32::consts::TAU * 125.0 * t).sin()
+                    + 0.7 * (std::f32::consts::TAU * 250.0 * t).sin()
+                    + 0.35 * (std::f32::consts::TAU * 500.0 * t).sin()
+                    + 0.15 * (std::f32::consts::TAU * 1_500.0 * t).sin();
+                0.06 * carrier * (std::f32::consts::PI * 4.0 * t).sin().abs()
+            })
+            .collect();
+        ReadyWindow {
+            channel_id: "system",
+            speaker: "Them",
+            start_ms: 990_000,
+            end_ms: 990_000 + seconds as u64 * 1_000,
+            samples,
+            history: "Prior text.".into(),
+            contains_speech: true,
         }
+    }
+
+    #[test]
+    fn persistent_repetition_subdivides_once_and_continues_after_a_missing_part() {
+        let mut stream = StreamingState::new("retry-run", 0, 30, DEFAULT_POLL_INTERVAL);
+        let repeated = || Ok(vec![speech_segment(&decision_loop(21))]);
+        let mut inference = ScriptedSession::new(vec![
+            repeated(),
+            repeated(),
+            Ok(vec![speech_segment("Recovered first part.")]),
+            repeated(),
+            Ok(vec![speech_segment("Recovered last part.")]),
+            Ok(vec![speech_segment("Other channel.")]),
+            Ok(vec![speech_segment("Later window.")]),
+        ]);
+        let mut sink = CollectingSink::default();
+        stream
+            .emit_channel(Some(recovery_window(30)), &mut inference, &mut sink)
+            .unwrap();
+        assert_eq!(inference.calls.len(), 5);
+        for (samples, history, attempt) in &inference.calls[2..] {
+            assert_eq!(samples.len(), SAMPLE_RATE_HZ * 10);
+            assert!(history.is_empty());
+            assert_eq!(*attempt, DecodeAttempt::Retry);
+        }
+        assert_eq!(sink.gaps.len(), 1);
+        assert_eq!(
+            (sink.gaps[0].start_ms, sink.gaps[0].end_ms),
+            (1_000_000, 1_010_000)
+        );
+        assert_eq!(sink.gaps[0].channel_id.as_deref(), Some("system"));
+        assert_eq!(
+            sink.gaps[0].reason,
+            TranscriptGapReason::TranscriptionFailed
+        );
+        let finals = sink
+            .batches
+            .iter()
+            .flat_map(|batch| &batch.segments)
+            .filter(|segment| segment.state == SegmentState::Final)
+            .collect::<Vec<_>>();
+        assert_eq!(finals.len(), 2);
+        assert_eq!((finals[0].start_ms, finals[0].end_ms), (990_000, 1_000_000));
+        assert_eq!(
+            (finals[1].start_ms, finals[1].end_ms),
+            (1_010_000, 1_020_000)
+        );
+        assert_ne!(finals[0].segment_id, finals[1].segment_id);
+        assert_eq!(stream.system.history, "Recovered last part.");
+        stream
+            .emit_channel(speech_window(""), &mut inference, &mut sink)
+            .unwrap();
+        stream.window_index += 1;
+        let mut later = recovery_window(30);
+        later.start_ms += 30_000;
+        later.end_ms += 30_000;
+        stream
+            .emit_channel(Some(later), &mut inference, &mut sink)
+            .unwrap();
+        assert_eq!(sink.final_segment_count(), 4);
+        assert_eq!(sink.gaps.len(), 1);
+    }
+
+    #[test]
+    fn recovery_bounds_short_tail_and_skips_silent_parts() {
+        let mut window = recovery_window(25);
+        window.samples[10 * SAMPLE_RATE_HZ..20 * SAMPLE_RATE_HZ].fill(0.0);
+        let repeated = || Ok(vec![speech_segment(&decision_loop(21))]);
+        let mut inference =
+            ScriptedSession::new(vec![repeated(), repeated(), repeated(), repeated()]);
+        let mut stream = StreamingState::new("tail", 0, 30, DEFAULT_POLL_INTERVAL);
+        let mut sink = CollectingSink::default();
+        stream
+            .emit_channel(Some(window), &mut inference, &mut sink)
+            .unwrap();
+        assert_eq!(inference.calls.len(), 4);
+        assert_eq!(inference.calls[3].0.len(), 5 * SAMPLE_RATE_HZ);
+        assert_eq!(sink.gaps.len(), 2);
+        assert_eq!(
+            (sink.gaps[1].start_ms, sink.gaps[1].end_ms),
+            (1_010_000, 1_015_000)
+        );
+        assert!(sink.batches.is_empty());
+    }
+
+    #[test]
+    fn short_failed_tail_does_not_repeat_the_same_decode_again() {
+        let repeated = || Ok(vec![speech_segment(&decision_loop(21))]);
+        let mut inference = ScriptedSession::new(vec![repeated(), repeated()]);
+        let mut stream = StreamingState::new("short-tail", 0, 30, DEFAULT_POLL_INTERVAL);
+        let mut sink = CollectingSink::default();
+        stream
+            .emit_channel(Some(recovery_window(5)), &mut inference, &mut sink)
+            .unwrap();
+        assert_eq!(inference.calls.len(), 2);
+        assert_eq!(sink.gaps.len(), 1);
+        assert_eq!(
+            (sink.gaps[0].start_ms, sink.gaps[0].end_ms),
+            (990_000, 995_000)
+        );
+        assert!(sink.batches.is_empty());
+    }
+
+    #[test]
+    fn decoder_and_gap_persistence_errors_still_fail() {
+        for responses in [
+            vec![Err("decoder failed".into())],
+            vec![
+                Ok(vec![speech_segment(&decision_loop(21))]),
+                Err("decoder failed".into()),
+            ],
+            vec![
+                Ok(vec![speech_segment(&decision_loop(21))]),
+                Ok(vec![speech_segment(&decision_loop(21))]),
+                Err("decoder failed".into()),
+            ],
+        ] {
+            let mut stream = StreamingState::new("errors", 0, 30, DEFAULT_POLL_INTERVAL);
+            let mut inference = ScriptedSession::new(responses);
+            let mut sink = CollectingSink::default();
+            assert_eq!(
+                stream
+                    .emit_channel(Some(recovery_window(30)), &mut inference, &mut sink)
+                    .unwrap_err(),
+                "decoder failed"
+            );
+            assert!(sink.batches.is_empty());
+        }
+        struct FailedSink;
+        impl NormalizedBatchSink for FailedSink {
+            fn ingest(&mut self, _: NormalizedTranscriptBatch) -> Result<(), String> {
+                panic!("no text expected")
+            }
+            fn ingest_gap(&mut self, _: TranscriptGapInput) -> Result<(), String> {
+                Err("disk failed".into())
+            }
+            fn final_segment_count(&self) -> u64 {
+                0
+            }
+        }
+        let mut inference = ScriptedSession::new(
+            (0..3)
+                .map(|_| Ok(vec![speech_segment(&decision_loop(21))]))
+                .collect(),
+        );
+        let mut stream = StreamingState::new("errors", 0, 30, DEFAULT_POLL_INTERVAL);
+        assert_eq!(
+            stream
+                .emit_channel(Some(recovery_window(30)), &mut inference, &mut FailedSink)
+                .unwrap_err(),
+            "disk failed"
+        );
     }
 
     #[test]
@@ -1746,14 +1972,6 @@ mod tests {
         let samples = read_mono_pcm16_wav(&wav_path).unwrap();
         assert!(!samples.is_empty() && samples.len() <= 30 * SAMPLE_RATE_HZ);
 
-        // Exercise the real beam-search retry, including its context reset.
-        let recovered = prepared
-            .session
-            .transcribe(&samples, &decision_loop(21), DecodeAttempt::Retry)
-            .unwrap();
-        assert!(!has_repetition_loop(&recovered));
-        assert!(!suppress_implausible_segments(recovered).is_empty());
-
         let mut stream = StreamingState::new("real-window", 0, 30, DEFAULT_POLL_INTERVAL);
         let mut sink = CollectingSink::default();
         stream
@@ -1772,7 +1990,126 @@ mod tests {
             )
             .unwrap();
         assert!(sink.final_segment_count() > 0);
+        assert!(
+            sink.gaps.is_empty(),
+            "the supplied regression window must recover without gaps"
+        );
         assert!(!stream.microphone.history.is_empty());
+    }
+
+    /// Compare normal speech and silence against the pre-recovery decode path.
+    /// Audio remains outside the repository and transcript text is not logged.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    #[ignore = "requires MIMIR_SCRIBE_MODEL_PATH and MIMIR_SCRIBE_WAV_PATH"]
+    fn production_metal_healthy_audio_preserves_previous_output() {
+        struct CountingSession<'a> {
+            inner: &'a mut dyn WhisperInferenceSession,
+            calls: usize,
+        }
+        impl WhisperInferenceSession for CountingSession<'_> {
+            fn transcribe(
+                &mut self,
+                samples: &[f32],
+                history: &str,
+                attempt: DecodeAttempt,
+            ) -> Result<Vec<DecodedSegment>, String> {
+                self.calls += 1;
+                self.inner.transcribe(samples, history, attempt)
+            }
+        }
+        let model_path = PathBuf::from(std::env::var_os("MIMIR_SCRIBE_MODEL_PATH").unwrap());
+        let wav_path = PathBuf::from(std::env::var_os("MIMIR_SCRIBE_WAV_PATH").unwrap());
+        let sha256 = Sha256Digest::calculate(File::open(&model_path).unwrap()).unwrap();
+        let length = fs::metadata(&model_path).unwrap().len();
+        assert!(crate::meetings::platform::builtin_model_catalog()
+            .unwrap()
+            .iter()
+            .any(
+                |entry| entry.manifest.sha256 == sha256 && entry.manifest.artifact_bytes == length
+            ));
+        let mut prepared = MetalWhisperBackend
+            .prepare(&VerifiedModelArtifact {
+                path: model_path,
+                sha256,
+            })
+            .unwrap();
+        let samples = read_mono_pcm16_wav(&wav_path).unwrap();
+        assert!(!samples.is_empty());
+        let mut previous = StreamingState::new("comparison", 0, 30, DEFAULT_POLL_INTERVAL);
+        let mut current = StreamingState::new("comparison", 0, 30, DEFAULT_POLL_INTERVAL);
+        if let Some(path) = std::env::var_os("MIMIR_SCRIBE_HISTORY_PATH") {
+            let history = fs::read_to_string(path).unwrap();
+            previous.remember_history("microphone", &history);
+            current.remember_history("microphone", &history);
+        }
+        let mut expected = CollectingSink::default();
+        let mut actual = CollectingSink::default();
+        let mut detector = VoiceActivityDetector::default_boxed();
+        let mut speech_windows = 0;
+        let mut silent_windows = 0;
+        for (index, samples) in samples.chunks(30 * SAMPLE_RATE_HZ).enumerate() {
+            let start_ms = index as u64 * 30_000;
+            let window = ReadyWindow {
+                channel_id: "microphone",
+                speaker: "You",
+                start_ms,
+                end_ms: start_ms + samples.len() as u64 * 1_000 / SAMPLE_RATE_HZ as u64,
+                samples: samples.to_vec(),
+                history: current.microphone.history.clone(),
+                contains_speech: contains_speech(samples, detector.as_mut()),
+            };
+            let mut expected_calls = 0;
+            if window.contains_speech {
+                speech_windows += 1;
+                // This is the old successful path: initial decode, optional
+                // context-free beam retry, then the unchanged segment filter.
+                let history = safe_history_prompt(&previous.microphone.history).to_owned();
+                if history.is_empty() {
+                    previous.microphone.history.clear();
+                }
+                let mut decoded = prepared
+                    .session
+                    .transcribe(samples, &history, DecodeAttempt::Initial)
+                    .unwrap();
+                expected_calls += 1;
+                if has_repetition_loop(&decoded) {
+                    previous.microphone.history.clear();
+                    decoded = prepared
+                        .session
+                        .transcribe(samples, "", DecodeAttempt::Retry)
+                        .unwrap();
+                    expected_calls += 1;
+                }
+                assert!(!has_repetition_loop(&decoded), "fixture window {index} already failed before the change; use the recovery regression probe");
+                previous
+                    .emit_decoded(&window, decoded, None, &mut expected)
+                    .unwrap();
+            } else {
+                silent_windows += 1;
+            }
+            let mut inference = CountingSession {
+                inner: prepared.session.as_mut(),
+                calls: 0,
+            };
+            current
+                .emit_channel(Some(window), &mut inference, &mut actual)
+                .unwrap();
+            assert_eq!(
+                inference.calls, expected_calls,
+                "normal audio added decoder work at window {index}"
+            );
+            assert_eq!(
+                actual.batches, expected.batches,
+                "normal transcript changed at window {index}"
+            );
+            assert_eq!(current.microphone.history, previous.microphone.history);
+            assert!(actual.gaps.is_empty());
+            previous.window_index += 1;
+            current.window_index += 1;
+        }
+        assert!(speech_windows > 0 && actual.final_segment_count() > 0);
+        eprintln!("Compared {speech_windows} speech windows and {silent_windows} silent windows; output and decode counts match.");
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

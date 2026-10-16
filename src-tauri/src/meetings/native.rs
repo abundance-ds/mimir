@@ -47,7 +47,7 @@ use std::{
     path::Path,
     sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 #[cfg(target_os = "macos")]
 use tauri::{Emitter, Manager};
@@ -298,10 +298,12 @@ pub fn bootstrap_native_meeting_engine(
     if !recovered_deletions.is_empty() {
         MeetingPlatformChangeSink::changed(changes.as_ref(), "deletion-recovery");
     }
-    let retention = RetentionMaintenance::start(
+    let retention = MeetingMaintenance::start(
         Arc::clone(&platform),
         changes as Arc<dyn MeetingPlatformChangeSink>,
         RETENTION_INTERVAL,
+        runtime.clone(),
+        detector.clone(),
     )?;
 
     Ok(NativeMeetingEngine {
@@ -499,7 +501,7 @@ struct NativeMeetingLifecycle {
     detector: Option<Arc<DetectionMonitor>>,
     #[cfg(target_os = "macos")]
     notifications: Option<detection_notifications::DetectionNotifications>,
-    retention: RetentionMaintenance,
+    retention: MeetingMaintenance,
     shutdown_result: OnceLock<Result<(), String>>,
 }
 
@@ -532,12 +534,12 @@ impl NativeMeetingLifecycle {
     }
 }
 
-struct RetentionMaintenance {
+struct MeetingMaintenance {
     signal: Arc<(Mutex<bool>, Condvar)>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
-impl Drop for RetentionMaintenance {
+impl Drop for MeetingMaintenance {
     fn drop(&mut self) {
         if let Err(error) = self.shutdown() {
             log::error!("Scribe retention maintenance did not stop cleanly: {error}");
@@ -545,11 +547,13 @@ impl Drop for RetentionMaintenance {
     }
 }
 
-impl RetentionMaintenance {
+impl MeetingMaintenance {
     fn start(
         platform: Arc<NativeMeetingPlatform>,
         changes: Arc<dyn MeetingPlatformChangeSink>,
         interval: Duration,
+        runtime: MeetingRuntime,
+        detector: Option<Arc<DetectionMonitor>>,
     ) -> Result<Self, String> {
         if interval.is_zero() {
             return Err("Scribe retention interval cannot be zero".into());
@@ -557,8 +561,17 @@ impl RetentionMaintenance {
         let signal = Arc::new((Mutex::new(false), Condvar::new()));
         let worker_signal = Arc::clone(&signal);
         let worker = thread::Builder::new()
-            .name("mimir-scribe-retention".into())
-            .spawn(move || retention_loop(platform, changes, worker_signal, interval))
+            .name("mimir-scribe-maintenance".into())
+            .spawn(move || {
+                maintenance_loop(
+                    platform,
+                    changes,
+                    worker_signal,
+                    interval,
+                    runtime,
+                    detector,
+                )
+            })
             .map_err(|error| format!("Could not start Scribe retention maintenance: {error}"))?;
         Ok(Self {
             signal,
@@ -584,32 +597,102 @@ impl RetentionMaintenance {
     }
 }
 
-fn retention_loop(
+fn maintenance_loop(
     platform: Arc<NativeMeetingPlatform>,
     changes: Arc<dyn MeetingPlatformChangeSink>,
     signal: Arc<(Mutex<bool>, Condvar)>,
     interval: Duration,
+    runtime: MeetingRuntime,
+    detector: Option<Arc<DetectionMonitor>>,
 ) {
+    let mut next_retention = Instant::now();
+    let mut watchers: Vec<(String, JoinHandle<()>)> = Vec::new();
     loop {
-        match platform.enforce_retention(Utc::now()) {
-            Ok(removed) if !removed.is_empty() => changes.changed("retention"),
-            Ok(_) => {}
-            Err(error) => log::error!("Scribe retention maintenance failed: {error}"),
+        let mut index = 0;
+        while index < watchers.len() {
+            if watchers[index].1.is_finished() {
+                let (_, worker) = watchers.swap_remove(index);
+                if worker.join().is_err() {
+                    log::error!("Scribe automatic stop worker panicked");
+                }
+            } else {
+                index += 1;
+            }
+        }
+        if let Some(detector) = &detector {
+            if let Ok(Some(run_id)) = runtime.call_end_run_id() {
+                if !watchers.iter().any(|(id, _)| *id == run_id) {
+                    let worker_runtime = runtime.clone();
+                    let worker_detector = detector.clone();
+                    let worker_signal = signal.clone();
+                    let worker_run = run_id.clone();
+                    match thread::Builder::new()
+                        .name("mimir-call-end".into())
+                        .spawn(move || loop {
+                            if *worker_signal
+                                .0
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner())
+                            {
+                                break;
+                            }
+                            match worker_runtime.check_call_end(
+                                &worker_run,
+                                || worker_detector.snapshot(),
+                                Instant::now(),
+                            ) {
+                                Ok(false) => break,
+                                Ok(true) => (),
+                                Err(error) => {
+                                    log::error!("Scribe automatic stop check failed: {error}")
+                                }
+                            }
+                            let stopping = worker_signal
+                                .0
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner());
+                            let _ = worker_signal.1.wait_timeout_while(
+                                stopping,
+                                Duration::from_secs(1),
+                                |stopping| !*stopping,
+                            );
+                        }) {
+                        Ok(worker) => watchers.push((run_id, worker)),
+                        Err(error) => {
+                            log::error!("Could not start Scribe automatic stop worker: {error}")
+                        }
+                    }
+                }
+            }
+        }
+        if Instant::now() >= next_retention {
+            match platform.enforce_retention(Utc::now()) {
+                Ok(removed) if !removed.is_empty() => changes.changed("retention"),
+                Ok(_) => {}
+                Err(error) => log::error!("Scribe retention maintenance failed: {error}"),
+            }
+
+            next_retention = Instant::now() + interval;
         }
 
         let Ok(stopping) = signal.0.lock() else {
             log::error!("Scribe retention stop flag was poisoned");
-            return;
+            break;
         };
         if *stopping {
-            return;
+            break;
         }
-        let Ok((stopping, _)) = signal.1.wait_timeout(stopping, interval) else {
+        let Ok((stopping, _)) = signal.1.wait_timeout(stopping, Duration::from_secs(1)) else {
             log::error!("Scribe retention wait state was poisoned");
-            return;
+            break;
         };
         if *stopping {
-            return;
+            break;
+        }
+    }
+    for (_, worker) in watchers {
+        if worker.join().is_err() {
+            log::error!("Scribe automatic stop worker panicked during shutdown");
         }
     }
 }
@@ -654,7 +737,7 @@ mod tests {
                 detector: None,
                 #[cfg(target_os = "macos")]
                 notifications: None,
-                retention: RetentionMaintenance {
+                retention: MeetingMaintenance {
                     signal,
                     worker: Mutex::new(Some(worker)),
                 },
