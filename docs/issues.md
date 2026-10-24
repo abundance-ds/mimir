@@ -5,6 +5,17 @@ task scope.
 
 ## Open
 
+- Rust dependency audit: `bun run check:advisories` reports 15 vulnerabilities
+  in the locked `quinn-proto`, `rustls`, `rustls-webpki`, `webpki-root-certs`,
+  `webpki-roots`, and `zip` versions. The same findings exist before the Gmail
+  text conversion change. Update the affected dependency paths and repeat the
+  [dependency checks](building.md#dependencies-and-licenses) before release.
+
+- Pi status: native macOS UI verification remains open for the working
+  indicator, input dialogs, and repeated prompts after launch/resume. Native
+  PTY checks use Pi's installed status reporter with scripted lifecycle events.
+  The contract is in [activities.md](activities.md#agent-status-signals).
+
 - Scribe automatic stop: signed installed-app checks remain open for call-app
   mute/unmute, leave, input-device changes, and excluded dictation apps during
   a call. Native tests cover the decision policy and recording lifecycle, but
@@ -13,12 +24,6 @@ task scope.
 - Google downloads: checks with real Gmail attachments, Drive files and
   exports, shared-drive access, and account selection remain open. Follow
   [Google download verification](agent-interface.md#google-download-verification).
-
-- Gmail text normalization: body decoding assumes UTF-8 and ignores the MIME
-  charset. HTML conversion in `src-tauri/src/connections/helpers.rs::strip_html` removes
-  tags but retains style/script text and encoded entities. Some older and
-  HTML-only messages can return damaged or noisy text. Attachment downloads
-  preserve the original bytes.
 
 - Terminal links and Pi navigation: native macOS verification remains open for
   file-link clicks, Command+Up/Down, trackpad scrolling after screen restore,
