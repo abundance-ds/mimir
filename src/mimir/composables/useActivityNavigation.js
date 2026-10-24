@@ -1,11 +1,11 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { canMoveActivityWorkspace } from '../activityWorkspace.js'
 import { usePointerReorder } from './usePointerReorder.js'
+import { isLiveActivity } from './useActivityLifecycle.js'
 
 // Shared labels keep every close control on the same lifecycle action.
 export function activityCloseLabel(tab) {
-  const live = ['starting', 'working', 'needs-input', 'idle'].includes(tab.status)
-    && tab.host?.type === 'pty'
+  const live = isLiveActivity(tab)
   return live ? 'Stop and archive' : tab.unique ? 'Close' : 'Archive'
 }
 

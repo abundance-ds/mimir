@@ -265,6 +265,15 @@ export function useDiffReview({
     if (!diffStore.isBatch) {
       const targetResult = requireActiveSingleDiffTarget()
       if (!targetResult.ok) return targetResult
+      // All changes can be decided before the source check fails. There are
+      // then no remaining changes for Reject all to change.
+      if (diffStore.reviewError && diffStore.canFinish) {
+        const target = targetResult.target
+        const session = diffStore.currentReview
+        syncReviewComments(session, target.content)
+        return completeReview(target, 'rejected',
+          reviewContent(session, stripCommentTags(target.content)))
+      }
     }
     if (diffStore.reviewMeta?.type === 'history') diffStore.deactivate()
     else diffStore.decideRemainingChanges('reject')
@@ -359,7 +368,7 @@ export function useDiffReview({
     if (!decision) {
       const original = context?.original ?? diffStore.originalContent
       if (status === 'applied' && stripCommentTags(target.content) !== stripCommentTags(original) && target.content !== content) {
-        const error = 'The document changed after this review was created. Reject this review, then request a new proposal.'
+        const error = 'The document changed after this review was created. Discard this review, then request a new proposal.'
         diffStore.setReviewError(error)
         return { ok: false, error }
       }
@@ -437,6 +446,13 @@ export function useDiffReview({
     if (existing && !existing.completed && opts?.review?.type !== 'history') {
       diffStore.activate({ original: existing.original, modified: existing.proposed, path, fileId: file.id,
         session: existing, review: existing.meta })
+      if (opts?.review?.type === 'inline-ai' && existing.meta?.type === 'inline-ai'
+        && !existing.applying && !file.reviewDecision) {
+        // Refinement is an edit in the same review. Keep its saved identity,
+        // comparison baseline, discussions, and Undo history.
+        diffStore.recordReviewChange(existing, existing.base, stripCommentTags(modified), 'refine')
+        existing.revision++ // Also refresh a diff that is already visible.
+      }
       return
     }
     diffStore.activate({

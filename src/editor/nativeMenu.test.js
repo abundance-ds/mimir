@@ -2,6 +2,19 @@ import { describe, expect, it, vi } from 'vitest'
 import { buildNativeEditorMenuItems } from './nativeMenu.js'
 
 describe('native Editor menu', () => {
+  it('routes both native tab shortcuts through the focused-panel action', async () => {
+    const cycleTab = vi.fn()
+    const menu = buildNativeEditorMenuItems([], { cycleTab })
+    const windowMenu = menu.find(entry => entry.text === 'Window')
+    for (const [id, key, direction] of [['previous', 'ArrowLeft', -1], ['next', 'ArrowRight', 1]]) {
+      const command = windowMenu.items.find(entry => entry.id === `editor:${id}-tab`)
+      expect(command?.accelerator).toBe(`Alt+CmdOrCtrl+${key}`)
+      command.action()
+      await Promise.resolve()
+      expect(cycleTab).toHaveBeenLastCalledWith(direction)
+    }
+  })
+
   it('bridges the macOS Go to accelerator to the embedded Workbench', async () => {
     const openQuickOpen = vi.fn()
     const menu = buildNativeEditorMenuItems([], { openQuickOpen })

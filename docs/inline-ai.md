@@ -12,6 +12,11 @@ the instruction input; Escape cancels or closes. Cmd/Ctrl+Enter accepts
 remaining changes. The last decision automatically applies the reviewed result,
 including partial rejections and manual edits.
 
+Follow-up suggestions update the result within the same inline review. They
+retain its saved identity, comparison baseline, discussions, and Undo history.
+The conversation continues when a reply has no edit. Reopening a review alone
+does not replace its result.
+
 Primary ownership is `InlineAI.vue`, `inlineTransport.js`, the Editor diff
 store, and the native AI bridge.
 

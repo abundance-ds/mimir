@@ -1,5 +1,6 @@
 import { isTauriRuntime, platformKind } from '../shared/platform.js'
 import { basename } from '../shared/utils/path.js'
+import { nativeKeyBinding } from '../shared/shortcuts.js'
 
 const RECENT_MENU_LIMIT = 12
 
@@ -145,6 +146,9 @@ export function buildNativeEditorMenuItems(recentFiles, actions) {
     {
       text: 'Window',
       items: [
+        item('editor:previous-tab', 'Previous Tab', nativeKeyBinding('cycle-previous'), () => actions.cycleTab?.(-1)),
+        item('editor:next-tab', 'Next Tab', nativeKeyBinding('cycle-next'), () => actions.cycleTab?.(1)),
+        separator(),
         { item: 'Minimize' },
         { item: 'Maximize' },
         { item: 'Fullscreen' },

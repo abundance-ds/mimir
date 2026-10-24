@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { invoke } from '@tauri-apps/api/core'
 import { useDiffStore } from '../../stores/diff.js'
 import { proposalIdsFromReviewMeta, useDiffReview } from './useDiffReview.js'
-import { mutateReviewComment } from '../reviewComments.js'
+import { mutateReviewComment, reviewComments } from '../reviewComments.js'
 import { parseCommentTags, stripCommentTags } from '../../services/comments/parser.js'
 
 function makeReviewHarness() {
@@ -60,6 +60,25 @@ describe('useDiffReview proposal responses', () => {
     expect(await finishReview(review, diffStore, 'reject')).toEqual({ ok: true })
     expect(stripCommentTags(currentFile.value.content)).toBe('A newer draft.')
     expect(parseCommentTags(currentFile.value.content).comments[0]).toMatchObject({ text: 'Keep this discussion', quote: 'new claim', detached: 'rejected' })
+  })
+
+  it('discards a stale review after all changes were accepted, keeping the newer draft', async () => {
+    const { diffStore, currentFile, fileManager, review } = makeReviewHarness()
+    diffStore.activate({ original: 'old text', modified: 'new claim', path: '/doc.md', review: { id: 'p1' } })
+    const session = diffStore.currentReview
+    currentFile.value.reviewSession = session
+    currentFile.value.content = 'A newer draft.'
+    expect((await finishReview(review, diffStore)).ok).toBe(false)
+    expect(diffStore.canFinish).toBe(true)
+    expect(await review.onDiffRejectAll()).toEqual({ ok: true })
+    expect(currentFile.value.content).toBe('A newer draft.')
+    expect(fileManager.updateContent).not.toHaveBeenCalled()
+    expect(session.completed).toBe(true)
+    expect(currentFile.value.reviewSession).toBeNull()
+    expect(diffStore.active).toBe(false)
+    expect(invoke).toHaveBeenCalledWith('proposal_respond', {
+      result: expect.objectContaining({ id: 'p1', status: 'rejected' }),
+    })
   })
 
   it('completes another file while the previous file waits for its status receipt', async () => {
@@ -186,6 +205,52 @@ describe('useDiffReview proposal responses', () => {
 
     expect(diffStore.fileId).toBe(7)
     expect(diffStore.filePath).toBe('/doc.md')
+  })
+
+  it('refines inline prose within the review, retaining decisions, discussions, and Undo', () => {
+    const { diffStore, currentFile, review } = makeReviewHarness()
+    const original = 'Original heading\nold text'
+    const proposed = 'Accepted heading\nFirst suggestion'
+    currentFile.value.content = original
+    const options = { review: { type: 'inline-ai' } }
+    review.activateDiffForCurrentFile(original, proposed, options)
+    const session = diffStore.currentReview
+    const comment = mutateReviewComment(session, 'add', { anchor_text: 'First suggestion', text: 'Keep this discussion' })
+    session.commentUI.drafts[comment.comment_id] = 'Unsent reply'
+    diffStore.recordReviewChange(session, 'Accepted heading\nold text', 'Accepted heading\nManual wording', 'edit')
+    diffStore.deactivate()
+
+    review.activateDiffForCurrentFile(original, 'Accepted heading\nSecond suggestion', options)
+
+    expect(diffStore.currentReview).toBe(session)
+    expect(currentFile.value.reviewSession).toBe(session)
+    expect(session).toMatchObject({ original, proposed, base: 'Accepted heading\nold text', result: 'Accepted heading\nSecond suggestion' })
+    expect(session.commentUI.drafts[comment.comment_id]).toBe('Unsent reply')
+    expect(reviewComments(session)[0]).toMatchObject({ text: 'Keep this discussion', quote: 'First suggestion' })
+    diffStore.undoReview()
+    expect(session.result).toBe('Accepted heading\nManual wording')
+    diffStore.undoReview()
+    expect(session.result).toBe(proposed)
+    diffStore.redoReview()
+    diffStore.redoReview()
+    expect(session.result).toBe('Accepted heading\nSecond suggestion')
+    expect(currentFile.value.content).toBe(original)
+  })
+
+  it.each([
+    [{ type: 'inline-ai' }, null],
+    [{ id: 'external-proposal' }, { type: 'inline-ai' }],
+    [{ type: 'inline-ai' }, { id: 'external-proposal' }],
+  ])('reopens an existing review without treating it as refinement (%j, %j)', (existingMeta, incomingMeta) => {
+    const { diffStore, review } = makeReviewHarness()
+    review.activateDiffForCurrentFile('old text', 'First proposal', { review: existingMeta })
+    const session = diffStore.currentReview
+    diffStore.recordReviewChange(session, session.base, 'Manual wording', 'edit')
+    diffStore.deactivate()
+    review.activateDiffForCurrentFile('old text', 'Other proposal', { review: incomingMeta })
+    expect(diffStore.currentReview).toBe(session)
+    expect(session.result).toBe('Manual wording')
+    expect(diffStore.canUndo).toBe(true)
   })
 
   it('refuses a single-file response while Graph Details is active', async () => {

@@ -130,6 +130,11 @@ Save, Open, toolbar, and formatting shortcuts require Editor focus and do not
 act through unrelated text inputs. On macOS, Control chords remain available
 to terminals; the app uses Command. Other platforms use Control.
 
+On macOS, the native Window menu owns previous/next tab accelerators so they
+also work inside isolated HTML frames. Its actions use the same focused-panel
+router as webview key events. The Editor cycles its displayed tabs, including
+rendered HTML, rather than only its source documents.
+
 Dialogs and Go to suspend panel commands behind them. Zoom remains available.
 The embedded Editor cannot run global fallback commands after a dialog blocks
 the Workbench handler. The standalone Editor retains its document commands.

@@ -16,6 +16,7 @@ import { parseCommentTags, stripCommentTags } from '../services/comments/parser.
 import AppHeader from './components/shell/AppHeader.vue'
 import { openHtmlPreview } from '../services/htmlPreview.js'
 import { openHtmlInBrowser } from '../services/fileSystem.js'
+import { installNativeEditorMenu } from './nativeMenu.js'
 
 const io = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }))
 vi.mock('../services/session.js', () => ({ loadSession: vi.fn(async () => null), saveSession: vi.fn(async () => {}) }))
@@ -34,10 +35,11 @@ beforeEach(() => {
   useSettingsStore().editorAutoSave = false
 })
 
-async function setup() {
+async function setup({ embedded = true, attachTo } = {}) {
   const files = useFileStore()
   const wrapper = mount(App, {
-    props: { embedded: true, workspacePath: '/work', workspacePaths: ['/work'] },
+    props: { embedded, workspacePath: '/work', workspacePaths: ['/work'] },
+    attachTo,
     global: { stubs: { AppHeader: true, AppFooter: true, SettingsDialog: true, NewTabPage: true, InlineAI: true, GitDiffView: true, Teleport: true, Transition: false } },
   })
   await flushPromises()
@@ -48,6 +50,39 @@ async function setup() {
 }
 
 describe('document lifecycle with the real editor', () => {
+  it('cycles through rendered tabs from native and standalone keyboard commands without reloading', async () => {
+    const { wrapper, files, open, surface } = await setup({ embedded: false, attachTo: document.body })
+    await open('/work/index.html')
+    for (const file of [...files.openFiles]) if (!file.path) files.closeFile(files.openFiles.indexOf(file))
+    await flushPromises()
+    const header = wrapper.findComponent(AppHeader)
+    openHtmlPreview.mockResolvedValueOnce({ id: 'keyboard-preview', url: 'about:blank' })
+    header.vm.$emit('html-action')
+    await flushPromises()
+    const frame = wrapper.get('[data-html-frame]').element
+    const actions = installNativeEditorMenu.mock.calls.at(-1)[0].actions
+    frame.focus()
+    actions.cycleTab(-1)
+    await nextTick()
+    expect(wrapper.vm.mimirActive()).toMatchObject({ path: '/work/index.html', kind: 'text' })
+    expect(surface.vm.getView().hasFocus).toBe(true)
+
+    surface.vm.getView().contentDOM.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'ArrowRight', metaKey: true, ctrlKey: true, altKey: true, bubbles: true, cancelable: true,
+    }))
+    await nextTick()
+    expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'html-preview' })
+    expect(document.activeElement).toBe(frame)
+    actions.cycleTab(1) // Wrap from the rendered tab to its source.
+    await nextTick()
+    expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'text' })
+    actions.cycleTab(-1) // Wrap back to the rendered tab.
+    await nextTick()
+    expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'html-preview' })
+    expect(wrapper.get('[data-html-frame]').element).toBe(frame)
+    expect(openHtmlPreview).toHaveBeenCalledTimes(1)
+  })
+
   it.each([false, true])('saves HTML before external opening and stops on save failure (%s)', async saveFails => {
     const { wrapper, files, open, type } = await setup()
     await open('/work/index.html')
@@ -662,6 +697,51 @@ describe('document lifecycle with the real editor', () => {
     expect(files.currentFile).toMatchObject({ content, dirty: false })
     inline.vm.$emit('apply', 'Updated', selection.from, selection.to)
     expect(files.currentFile.content).toBe('One\r\nUpdated\r\nThree')
+  })
+
+  it.each([
+    ['\n', false], ['\r\n', false], ['\n', true], ['\r\n', true],
+  ])('shows and accepts the latest inline suggestion after follow-ups (%j, cursor=%s)', async (ending, atCursor) => {
+    const content = ['One', 'Two', 'Three'].join(ending)
+    io.read.mockResolvedValue(content)
+    const { files, wrapper, surface, open } = await setup()
+    await open('/work/inline.md')
+    const selection = { from: 4, to: atCursor ? 4 : 7, text: atCursor ? '' : 'Two', force: true }
+    const suffix = atCursor ? 'Two' : ''
+    surface.vm.$emit('selection-command', selection)
+    await nextTick()
+    const inline = wrapper.findComponent({ name: 'InlineAI' })
+    const diff = useDiffStore()
+    const suggest = async replacement => {
+      inline.vm.$emit('activate-diff', { ...selection, replacement })
+      await nextTick()
+      expect(EditorView.findFromDOM(wrapper.get('.diff-view .cm-editor').element).state.doc.toString())
+        .toBe(`One\n${replacement}${suffix}\nThree`)
+      expect(files.currentFile.content).toBe(content)
+      expect(wrapper.findComponent({ name: 'InlineAI' }).vm).toBe(inline.vm)
+    }
+
+    await suggest('First suggestion')
+    const session = diff.currentReview
+    inline.vm.$emit('deactivate-diff')
+    await nextTick()
+    expect(wrapper.find('.diff-view').exists()).toBe(false)
+    await suggest('Second suggestion')
+    // An answer without an edit hides the diff, but keeps the conversation.
+    inline.vm.$emit('deactivate-diff')
+    await nextTick()
+    expect(wrapper.find('.diff-view').exists()).toBe(false)
+    await suggest('Third suggestion')
+    // A turn can call suggest_edit again while its diff is still visible.
+    await suggest('Final suggestion')
+    expect(diff.currentReview).toBe(session)
+    wrapper.findComponent(DiffBar).vm.$emit('accept-all')
+    await flushPromises()
+    expect(files.currentFile.content).toBe(['One', `Final suggestion${suffix}`, 'Three'].join(ending))
+    expect(wrapper.find('.diff-view').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'InlineAI' }).exists()).toBe(false)
+    expect(undo(surface.vm.getView())).toBe(true)
+    expect(files.currentFile.content).toBe(content)
   })
 
   it('keeps edits dirty when an earlier save completes and saves the current text next', async () => {

@@ -438,6 +438,7 @@ const props = defineProps({
 })
 const emit = defineEmits([
   'closeRequest',
+  'cycleRequest',
   'empty',
   'navigateEditor',
   'newRequest',
@@ -1215,6 +1216,12 @@ function requestEmbeddedNew() {
   emit('newRequest')
 }
 
+function cycleNativeTab(direction) {
+  if (document.querySelector('[aria-modal="true"], [data-quick-open]')) return
+  if (props.embedded) emit('cycleRequest', direction)
+  else mimirCycleTab(direction)
+}
+
 function requestEmbeddedQuickOpen() {
   emit('quickOpenRequest')
 }
@@ -1419,6 +1426,7 @@ function nativeMenuActions() {
     clearRecent: onClearRecent,
     save: onSave,
     saveAs: onSaveAs,
+    cycleTab: cycleNativeTab,
     closeTab: props.embedded
       ? requestEmbeddedClose
       : closeActiveEditorTab,
@@ -2034,6 +2042,7 @@ useKeyboardShortcuts({
   onNewFile: createBlankFile,
   onNewTab: openNewTabPage,
   onCloseTab: closeActiveEditorTab,
+  onCycleTab: mimirCycleTab,
   onRewriteSelection,
   editorHasFocus: () => Boolean(editorShellRef.value?.contains(document.activeElement)),
 })

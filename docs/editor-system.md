@@ -68,6 +68,8 @@ origin. It has no Mimir SDK, injected theme, parent DOM access, top-level
 navigation, or popup permission. Storage and external requests follow browser
 sandbox and CORS rules. This surface renders local HTML; it does not start a
 development server or compile source frameworks.
+Tab shortcuts use the native [panel routing](workbench-design.md#keyboard-scope)
+on macOS because iframe key events do not reach the parent document.
 
 ## CodeMirror surface
 
@@ -182,7 +184,18 @@ file loading. Run `cargo run --manifest-path src-tauri/Cargo.toml --example
 html_preview_smoke` on macOS to check the real Tauri protocol, local assets,
 scripts, and sandbox isolation in WKWebView. The native probe uses temporary
 files and does not start Mimir's normal services. It does not cover the full
-Workbench or native keyboard routing.
+Workbench.
+
+To check tab shortcuts with a focused input in the isolated page:
+
+```bash
+bun build harness/html-preview-keyboard-native.js --target=browser --outfile=/tmp/mimir-html-keyboard-smoke.js
+MIMIR_HTML_PREVIEW_KEYBOARD_SCRIPT=/tmp/mimir-html-keyboard-smoke.js cargo run --manifest-path src-tauri/Cargo.toml --example html_preview_smoke
+```
+
+This mode uses the real native menu and focused-panel router. Cocoa key
+equivalents exercise the menu without global key injection or Accessibility
+permission. It also checks page-state retention and modal guards.
 
 ## Proposal and Git review
 
@@ -225,7 +238,9 @@ Workbench or native keyboard routing.
   decisions cannot change an unseen rich draft.
 - Pending proposals, decisions, and discussions survive restart. A source
   mismatch keeps the review open
-  for recheck or explicit discard.
+  for recheck or explicit discard. If all changes have decisions but application
+  fails, Discard review remains available until the result is committed. It
+  preserves current document prose and completes the saved review record.
 - Single-file review is bound to a stable file id, not a visible tab index.
 - Git review uses a separate store and read-only virtual tab. It never accepts,
   rejects, or clears a proposal.

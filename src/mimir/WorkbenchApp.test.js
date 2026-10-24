@@ -42,6 +42,7 @@ vi.mock('../editor/App.vue', async () => {
       },
       emits: [
         'closeRequest',
+        'cycleRequest',
         'empty',
         'navigateEditor',
         'newRequest',
@@ -2605,6 +2606,40 @@ describe('WorkbenchApp', () => {
     }))
     await nextTick()
     expect(useWorkbenchStore().activeActivityId).toBe('agent:two')
+  })
+
+  it('routes native tab shortcuts from a focused iframe and blocks them behind a modal', async () => {
+    const wrapper = await render({ workspace: '/w' })
+    const store = useActivitiesStore()
+    store.upsert(activityRecord('agent:one', 'One', '2026-07-25T10:00:00Z'))
+    store.upsert(activityRecord('agent:two', 'Two', '2026-07-25T09:00:00Z'))
+    useWorkbenchStore().openActivity('agent:one')
+    await nextTick()
+    const editor = wrapper.findComponent({ name: 'EditorApp' })
+    const frame = document.createElement('iframe')
+    wrapper.get('[data-pane="editor"]').element.append(frame)
+    frame.focus()
+    expect(document.activeElement).toBe(frame)
+    editor.vm.$emit('cycleRequest', -1)
+    editor.vm.$emit('cycleRequest', 1)
+    expect(editorCycle.mock.calls).toEqual([[-1], [1]])
+    expect(useWorkbenchStore().activeActivityId).toBe('agent:one')
+
+    const modal = document.createElement('div')
+    modal.setAttribute('aria-modal', 'true')
+    document.body.append(modal)
+    try {
+      editor.vm.$emit('cycleRequest', 1)
+      expect(editorCycle).toHaveBeenCalledTimes(2)
+    } finally { modal.remove() }
+
+    wrapper.get('[data-pane="activity"]').element.append(frame)
+    frame.focus()
+    editor.vm.$emit('cycleRequest', 1)
+    await nextTick()
+    expect(useWorkbenchStore().activeActivityId).toBe('agent:two')
+    expect(editorCycle).toHaveBeenCalledTimes(2)
+    frame.remove()
   })
 
   it('closes the clicked Sidebar row with Cmd+W while focus stays on body (WebKit)', async () => {

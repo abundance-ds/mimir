@@ -13,8 +13,12 @@ beforeEach(async () => {
   invoke.mockReset().mockImplementation(async (command, args) => {
     if (command === 'document_review_read') return records.has(args.key) ? clone(records.get(args.key)) : null
     if (command === 'document_review_save') {
-      const revision = records.get(args.key)?.revision || 0
+      const current = records.get(args.key)
+      const revision = current?.revision || 0
       if (revision !== args.expectedRevision) throw new Error('The review changed in another window.')
+      if (current && !current.session.completed && current.session.id !== args.session.id) {
+        throw new Error('This document has a saved review. Open it before starting another review.')
+      }
       records.set(args.key, { revision: revision + 1, session: clone(args.session) })
       return revision + 1
     }
@@ -26,6 +30,34 @@ afterEach(() => { delete window.__TAURI_INTERNALS__; vi.useRealTimers() })
 const review = () => Object.assign(createReviewSession('Original.', 'Proposed.'), { key: '/X/note.md' })
 
 describe('durable review state', () => {
+  it('saves inline refinements under the same identity and restores the latest result', async () => {
+    const { ref } = await import('vue')
+    const { createPinia, setActivePinia } = await import('pinia')
+    const { useDiffStore } = await import('../stores/diff.js')
+    const { useDiffReview } = await import('./composables/useDiffReview.js')
+    setActivePinia(createPinia())
+    const diff = useDiffStore()
+    const currentFile = ref({ id: 1, path: '/X/inline.md', content: 'Original.' })
+    const flow = useDiffReview({ diffStore: diff, currentFile, flushEditorContent() {} })
+    const options = { review: { type: 'inline-ai' } }
+    flow.activateDiffForCurrentFile('Original.', 'First suggestion.', options)
+    await persistence.flushReviews()
+    const id = diff.currentReview.id
+    const comment = await diff.comment(diff.currentReview, 'add', { anchor_text: 'First suggestion.', text: 'Keep this' })
+    diff.currentReview.commentUI.drafts[comment.comment_id] = 'Unsent reply'
+    diff.deactivate()
+    flow.activateDiffForCurrentFile('Original.', 'Second suggestion.', options)
+    await persistence.flushReviews()
+
+    expect(records.get(currentFile.value.path).session).toMatchObject({ id, result: 'Second suggestion.' })
+    vi.resetModules()
+    const restored = await (await import('./reviewPersistence.js')).loadReview(currentFile.value.path)
+    expect(restored).toMatchObject({ id, original: 'Original.', result: 'Second suggestion.' })
+    expect(restored.commentUI.drafts[comment.comment_id]).toBe('Unsent reply')
+    expect(reviewComments(restored)[0].text).toBe('Keep this')
+    expect(restored.past.at(-1).result).toBe('First suggestion.')
+  })
+
   it('serializes rapid saves and restores decisions, replies, and drafts after restart', async () => {
     const session = review()
     const first = persistence.persistReview(session)

@@ -35,6 +35,8 @@
         </div>
         <ReviewActions :scope="batchOverview ? 'in all files' : 'in this file'" :pending="diff.pendingChanges > 0"
           @accept="emit('accept-all')" @reject="emit('reject-all')" />
+        <button v-if="diff.reviewError && diff.canFinish && !diff.isBatch" type="button" class="review-text"
+          @mousedown.prevent @click="emit('reject-all')">Discard review</button>
         <button v-if="diff.reviewError && diff.canFinish" type="button" class="review-text" @click="emit('finish')">Retry</button>
       </template>
     </div>

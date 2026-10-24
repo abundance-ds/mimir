@@ -103,6 +103,8 @@ describe('DiffBar', () => {
     diff.setReviewError('Could not apply this file.')
     const w = mountBar()
     expect(w.get('[role=alert]').text()).toBe('Could not apply this file.')
+    await button(w, 'Discard review').trigger('click')
+    expect(w.emitted('reject-all')).toHaveLength(1)
     await button(w, 'Retry').trigger('click')
     expect(w.emitted('finish')).toHaveLength(1)
   })

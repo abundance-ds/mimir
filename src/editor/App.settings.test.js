@@ -119,7 +119,7 @@ describe('Editor Settings bridge', () => {
     wrapper.unmount()
   })
 
-  it('hands native Go to and New to the Workbench when the Editor is embedded', async () => {
+  it('hands native Go to, New, and tab switching to the Workbench when embedded', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const wrapper = mount(App, {
@@ -147,9 +147,12 @@ describe('Editor Settings bridge', () => {
 
     actions.openQuickOpen()
     actions.newFile()
+    actions.cycleTab(-1)
+    actions.cycleTab(1)
 
     expect(wrapper.emitted('quickOpenRequest')).toHaveLength(1)
     expect(wrapper.emitted('newRequest')).toHaveLength(1)
+    expect(wrapper.emitted('cycleRequest')).toEqual([[-1], [1]])
     expect(useFileStore().openFiles).toHaveLength(initialFiles)
     wrapper.unmount()
   })

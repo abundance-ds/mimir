@@ -164,6 +164,7 @@
         :workspace-path="workspaceFiles.workspacePath"
         :workspace-paths="workspaceProjectPaths"
         @close-request="closeNativeFocusedSurface"
+        @cycle-request="cycleNativeFocusedSurface"
         @new-request="newNativeFocusedSurface"
         @quick-open-request="openQuickOpen"
         @empty="collapseEmptyEditor"
@@ -769,6 +770,7 @@ const sidebarSelectedActivityIds = ref([])
 
 const {
   closeNativeFocusedSurface,
+  cycleNativeFocusedSurface,
   lastFocus: lastWorkbenchFocus,
   newNativeFocusedSurface,
   onKeydown,

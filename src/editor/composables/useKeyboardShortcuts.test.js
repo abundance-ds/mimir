@@ -3,7 +3,6 @@ import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useEditorUIStore } from '../../stores/editorUI.js'
 import { useSettingsStore } from '../../stores/settings.js'
-import { useFileStore } from '../../stores/files.js'
 import { useKeyboardShortcuts } from './useKeyboardShortcuts.js'
 
 const mounted = []
@@ -21,6 +20,7 @@ function mountShortcuts(overrides = {}) {
     onNewFile: vi.fn(),
     onNewTab: vi.fn(),
     onCloseTab: vi.fn(),
+    onCycleTab: vi.fn(),
     onRewriteSelection: vi.fn(),
     editorHasFocus: () => true,
     ...overrides,
@@ -187,33 +187,17 @@ describe('useKeyboardShortcuts', () => {
     expect(handled.defaultPrevented).toBe(true)
   })
 
-  it('cycles tabs with Mod+Alt+Arrow, wrapping and requiring editor focus', () => {
+  it('sends tab shortcuts to the displayed-tab owner only while Editor has focus', () => {
     let focused = true
-    mountShortcuts({ editorHasFocus: () => focused })
-    const files = useFileStore()
-    files.openFiles = [{ id: 1 }, { id: 2 }, { id: 3 }]
-    files.activeFileIndex = 0
+    const { handlers } = mountShortcuts({ editorHasFocus: () => focused })
 
-    press('ArrowRight', { alt: true })
-    expect(files.activeFileIndex).toBe(1)
-
-    press('ArrowLeft', { alt: true })
-    press('ArrowLeft', { alt: true })
-    expect(files.activeFileIndex).toBe(2) // wrapped past the first tab
+    expect(press('ArrowRight', { alt: true }).defaultPrevented).toBe(true)
+    expect(press('ArrowLeft', { alt: true }).defaultPrevented).toBe(true)
+    expect(handlers.onCycleTab.mock.calls).toEqual([[1], [-1]])
 
     focused = false
     press('ArrowRight', { alt: true })
-    expect(files.activeFileIndex).toBe(2)
-  })
-
-  it('leaves a single tab alone when cycling', () => {
-    mountShortcuts()
-    const files = useFileStore()
-    files.openFiles = [{ id: 1 }]
-    files.activeFileIndex = 0
-
-    press('ArrowRight', { alt: true })
-    expect(files.activeFileIndex).toBe(0)
+    expect(handlers.onCycleTab).toHaveBeenCalledTimes(2)
   })
 
   it('removes the document listener on unmount', () => {

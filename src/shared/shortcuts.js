@@ -77,3 +77,8 @@ export function editorKeyBinding(id) {
   const binding = SHORTCUTS.find(item => item.id === id)
   return `${binding.alt ? 'Alt-' : ''}${binding.shift ? 'Shift-' : ''}Mod-${binding.key}`
 }
+
+export function nativeKeyBinding(id) {
+  const binding = SHORTCUTS.find(item => item.id === id)
+  return `${binding.alt ? 'Alt+' : ''}${binding.shift ? 'Shift+' : ''}CmdOrCtrl+${binding.key}`
+}

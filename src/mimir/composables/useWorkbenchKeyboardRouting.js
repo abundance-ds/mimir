@@ -94,13 +94,8 @@ export function useWorkbenchKeyboardRouting({
       openQuickOpen('projects')
     } else if (result.action === 'toggle-sidebar') {
       void toggleSidebar()
-    } else if (result.action === 'cycle-editor') {
-      editorRef.value?.mimirCycleTab?.(result.direction)
-    } else if (result.action === 'cycle-activity') {
-      cycleActivity(result.direction, {
-        focusSidebar: focus.owner === 'sidebar',
-        fromId: focus.activityId,
-      })
+    } else if (result.action === 'cycle-editor' || result.action === 'cycle-activity') {
+      cycleForFocus(result.direction, focus)
     } else if (result.action === 'close-editor') {
       closeForFocus({ owner: 'editor', activityId: '' })
     } else if (result.action === 'close-focused') {
@@ -155,6 +150,20 @@ export function useWorkbenchKeyboardRouting({
   function newNativeFocusedSurface() {
     if (quickOpen.value || document.querySelector('[aria-modal="true"]')) return
     void newDocument()
+  }
+
+  function cycleNativeFocusedSurface(direction) {
+    if (quickOpen.value || document.querySelector('[aria-modal="true"]')) return
+    if (document.activeElement?.closest?.('[data-tab-rename]')) return
+    const current = keyboardFocus(document.activeElement)
+    cycleForFocus(direction, current.owner === 'none' ? lastFocus.value : current)
+  }
+
+  function cycleForFocus(direction, focus) {
+    if (focus.owner === 'editor') editorRef.value?.mimirCycleTab?.(direction)
+    else if (focus.owner === 'activity' || focus.owner === 'sidebar') {
+      cycleActivity(direction, { focusSidebar: focus.owner === 'sidebar', fromId: focus.activityId })
+    }
   }
 
   async function newDocument() {
@@ -238,6 +247,7 @@ export function useWorkbenchKeyboardRouting({
   return {
     closeForFocus,
     closeNativeFocusedSurface,
+    cycleNativeFocusedSurface,
     cycleActivity,
     keyboardFocus,
     lastFocus,

@@ -159,6 +159,27 @@ describe('InlineAI', () => {
     expect(mocks.chats[0].sendMessage).toHaveBeenLastCalledWith({ text: 'Keep this exact' })
   })
 
+  it('keeps the same conversation through refinement and an answer without an edit', async () => {
+    const wrapper = render({ reviewActive: true })
+    await flushPromises()
+    await enterInstruction(wrapper)
+    mocks.getConfig().onEdit({ replacement: 'First suggestion' })
+    await nextTick()
+    await wrapper.findAll('button').find(button => button.text() === 'Refine').trigger('click')
+    await enterInstruction(wrapper, 'Explain first')
+    expect(wrapper.find('button[aria-label="Accept AI edit"]').exists()).toBe(false)
+    await enterInstruction(wrapper, 'Make another suggestion')
+    mocks.getConfig().onEdit({ replacement: 'Second suggestion' })
+    await nextTick()
+
+    expect(mocks.chats).toHaveLength(1)
+    expect(mocks.chats[0].sendMessage.mock.calls.map(([message]) => message.text))
+      .toEqual(['Make this clearer', 'Explain first', 'Make another suggestion'])
+    expect(wrapper.emitted('activate-diff').at(-1)).toEqual([{ from: 5, to: 22, replacement: 'Second suggestion' }])
+    expect(wrapper.emitted('close')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('cancels streaming and respects a higher modal before handling Escape', async () => {
     const wrapper = render({ escapeBlocked: true })
     await flushPromises()
