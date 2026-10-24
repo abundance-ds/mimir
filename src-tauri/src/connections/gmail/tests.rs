@@ -8,6 +8,142 @@ fn body(mime: &str, text: &[u8]) -> Value {
     json!({"partId":"0", "mimeType":mime, "filename":"", "body":{"size":text.len(), "data":URL_SAFE_NO_PAD.encode(text)}})
 }
 
+fn encoded_body(mime: &str, content_type: &str, bytes: &[u8]) -> Value {
+    let mut part = body(mime, bytes);
+    part["headers"] = json!([{"name":"cOnTeNt-TyPe", "value":content_type}]);
+    part
+}
+
+#[test]
+fn mail_text_decodes_legacy_charsets_and_quoted_mime_parameters() {
+    for (header, bytes, expected) in [
+        (
+            "text/plain; charset=iso-8859-1",
+            &b"Gr\xfc\xdfe"[..],
+            "Grüße",
+        ),
+        (
+            "Text/Plain;\r\n\tCHARSET = \"Windows-1252\"; format=flowed",
+            &b"\x93Price: 10 \x80\x94"[..],
+            "“Price: 10 €”",
+        ),
+        (
+            "text/plain; charset=Shift_JIS",
+            &b"\x93\xfa\x96\x7b"[..],
+            "日本",
+        ),
+        (
+            "text/plain; name=\"note; charset=utf-8\"; charset=iso-8859-1",
+            &b"caf\xe9"[..],
+            "café",
+        ),
+    ] {
+        let part = encoded_body("text/plain", header, bytes);
+        assert_eq!(text::body_text(&part, bytes), expected, "{header}");
+    }
+}
+
+#[test]
+fn mail_text_has_a_stable_fallback_and_honors_unicode_boms() {
+    let bytes = "Grüße".as_bytes();
+    for header in ["text/plain", "text/plain; charset=unknown", "invalid"] {
+        let part = encoded_body("text/plain", header, bytes);
+        assert_eq!(text::body_text(&part, bytes), "Grüße", "{header}");
+    }
+    assert_eq!(text::body_text(&body("text/plain", bytes), bytes), "Grüße");
+    let invalid = b"Hello \xff";
+    assert_eq!(
+        text::body_text(&body("text/plain", invalid), invalid),
+        "Hello �"
+    );
+    let bom = b"\xff\xfeh\0i\0";
+    let part = encoded_body("text/plain", "text/plain; charset=iso-8859-1", bom);
+    assert_eq!(text::body_text(&part, bom), "hi");
+    let invalid = b"\x82";
+    let part = encoded_body("text/plain", "text/plain; charset=shift_jis", invalid);
+    assert_eq!(text::body_text(&part, invalid), "�");
+}
+
+#[test]
+fn plain_mail_keeps_literal_markup_entities_and_whitespace() {
+    let bytes = b"  <p>literal &amp; text</p>\r\n\t=E9\r\n";
+    let mut part = body("text/plain", bytes);
+    // Gmail's body data is already transfer-decoded, even when this header remains.
+    part["headers"] = json!([{"name":"Content-Transfer-Encoding", "value":"quoted-printable"}]);
+    assert_eq!(
+        text::body_text(&part, bytes),
+        String::from_utf8_lossy(bytes)
+    );
+}
+
+#[test]
+fn html_mail_removes_non_content_and_decodes_entities_without_word_gaps() {
+    let bytes = br#"<!doctype html><html><head><title>Noise</title>
+        <style>.noise { color: red }</style></head><body>
+        <p title="a > b">Gr&uuml;&szlig;e&nbsp;&amp; caf&#233; &#x1F600;</p>
+        <script>if (a < b) { noise(); }</script><style>.more { color: blue }</style>
+        <template>template noise</template><noscript>fallback noise</noscript>
+        <!-- comment noise --><p>Hel<b>lo</b> <a href="https://example.invalid">world</a>!</p>
+        </body></html>"#;
+    let part = body("text/html", bytes);
+    assert_eq!(
+        text::body_text(&part, bytes),
+        "Grüße & café 😀\n\nHello world!"
+    );
+}
+
+#[test]
+fn html_mail_keeps_lines_lists_tables_and_preformatted_text() {
+    let bytes = b"<p>First<br>Second</p><ul><li>One</li><li>Two</li></ul><table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table><pre>  code\n    indent</pre>";
+    let text = text::body_text(&body("text/html", bytes), bytes);
+    assert_eq!(
+        text.lines()
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>(),
+        [
+            "First",
+            "Second",
+            "One",
+            "Two",
+            "A B",
+            "C D",
+            "  code",
+            "    indent"
+        ]
+    );
+}
+
+#[test]
+fn html_mail_repairs_unclosed_tags_and_keeps_literal_angle_brackets() {
+    let bytes = b"<p>1 < 2 &amp; 3 > 2<p title='a > b'>Next <b>word";
+    assert_eq!(
+        text::body_text(&body("text/html", bytes), bytes),
+        "1 < 2 & 3 > 2\n\nNext word"
+    );
+}
+
+#[tokio::test]
+async fn read_decodes_each_text_part_with_its_own_charset() {
+    let message = json!({"id":"m1", "payload":{
+        "mimeType":"multipart/mixed", "headers":[{"name":"Content-Type", "value":"multipart/mixed; charset=utf-8"}],
+        "parts":[
+            encoded_body("text/plain", "text/plain; charset=iso-8859-1", b"Gr\xfc\xdfe"),
+            encoded_body("TEXT/HTML", "text/html; charset=windows-1252", b"<style>noise</style><p>10 \x80 &amp; tax</p>")
+        ]
+    }});
+    let (root, server) = google_responses(vec![(200, serde_json::to_vec(&message).unwrap())]).await;
+    ENV.scope(google_environment(root), async {
+        let result = runtime()
+            .execute("gmail.read", json!({"message_id":"m1"}))
+            .await
+            .unwrap();
+        assert_eq!(result["message"]["body"], "Grüße\n10 € & tax");
+        assert_eq!(result["message"]["attachments"], json!([]));
+    })
+    .await;
+    assert_eq!(server.await.unwrap().len(), 1);
+}
+
 fn message() -> Value {
     json!({"id":"m1", "threadId":"t1", "labelIds":["INBOX", "UNREAD"], "payload": {
         "mimeType":"multipart/mixed", "parts":[
@@ -35,9 +171,9 @@ async fn mixed_mail_keeps_all_text_sections_and_one_body_per_alternative() {
     let message = json!({"id":"m1", "payload":{
         "mimeType":"multipart/mixed", "parts":[
             body("text/plain", b"First section"),
-            {"mimeType":"multipart/alternative", "parts":[
+            {"mimeType":"Multipart/Alternative", "parts":[
+                body("TEXT/PLAIN", b"Second section"),
                 body("text/html", b"<p>Second section</p>"),
-                body("text/plain", b"Second section")
             ]},
             {"partId":"file", "mimeType":"text/plain", "filename":"notes.txt", "body":{"size":5,"data":"bm90ZXM"}},
             body("text/plain", b"Last section")
@@ -90,11 +226,16 @@ async fn read_keeps_body_separate_from_attachments_and_preserves_compact_labels(
 #[tokio::test]
 async fn thread_read_fetches_external_body_without_downloading_attachments() {
     let thread = json!({"id":"t1", "messages":[{"id":"m1", "payload": {
-        "partId":"", "mimeType":"text/plain", "body":{"attachmentId":"body-id","size":5}
+        "partId":"", "mimeType":"text/plain", "body":{"attachmentId":"body-id","size":5},
+        "headers":[{"name":"Content-Type", "value":"text/plain; charset=iso-8859-1"}]
     }}]});
     let (root, server) = google_responses(vec![
         (200, serde_json::to_vec(&thread).unwrap()),
-        (200, br#"{"size":5,"data":"SGVsbG8"}"#.to_vec()),
+        (
+            200,
+            serde_json::to_vec(&json!({"size":5,"data":URL_SAFE_NO_PAD.encode(b"Gr\xfc\xdfe")}))
+                .unwrap(),
+        ),
     ])
     .await;
     ENV.scope(google_environment(root), async {
@@ -102,12 +243,36 @@ async fn thread_read_fetches_external_body_without_downloading_attachments() {
             .execute("gmail.read", json!({"thread_id":"t1"}))
             .await
             .unwrap();
-        assert_eq!(result["messages"][0]["body"], "Hello");
+        assert_eq!(result["messages"][0]["body"], "Grüße");
         assert_eq!(result["messages"][0]["attachments"], json!([]));
     })
     .await;
     let requests = server.await.unwrap();
     assert!(requests[1].starts_with("GET /gmail/v1/users/me/messages/m1/attachments/body-id "));
+}
+
+#[tokio::test]
+async fn download_preserves_legacy_html_attachment_bytes() {
+    let directory = tempfile::tempdir().unwrap();
+    let bytes = b"<style>keep this</style><p>caf\xe9 &amp; tea</p>";
+    let mut part = encoded_body("text/html", "text/html; charset=iso-8859-1", bytes);
+    part["filename"] = json!("original.html");
+    let message = json!({"id":"m1", "payload":part});
+    let (root, server) = google_responses(vec![(200, serde_json::to_vec(&message).unwrap())]).await;
+    TEST_CACHE
+        .scope(
+            directory.path().to_path_buf(),
+            ENV.scope(google_environment(root), async {
+                let result = runtime()
+                    .execute("gmail.download", json!({"message_id":"m1", "part_id":"0"}))
+                    .await
+                    .unwrap();
+                let path = result["attachment"]["localPath"].as_str().unwrap();
+                assert_eq!(std::fs::read(path).unwrap(), bytes);
+            }),
+        )
+        .await;
+    assert_eq!(server.await.unwrap().len(), 1);
 }
 
 #[tokio::test]

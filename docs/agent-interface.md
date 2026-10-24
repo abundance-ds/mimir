@@ -118,7 +118,7 @@ and opens Source first. A save conflict stops the operation and keeps the draft.
 Meetings:
 
 ```text
-meetings_list  meetings_get  meetings_search  meetings_update  meetings_delete
+meetings_prepare  meetings_list  meetings_get  meetings_search  meetings_update  meetings_delete
 ```
 
 Live meetings are read-only. Permanent deletion requires an explicit user
@@ -156,8 +156,14 @@ type, size, and inline status. Use `gmail_download {message_id, part_id}` to
 save one attachment; an empty `part_id` selects a root attachment. The tool
 handles embedded data and separate attachment bodies. Mail text excludes
 attachments, preserves mixed text sections, and selects one alternative with
-plain text preferred. It can load a separately stored body. The attachment limit
-is 50 MiB; full message and thread responses also have a bounded encoded size.
+plain text preferred. It can load a separately stored body. Each text part uses
+its MIME character set; a Unicode byte-order mark takes priority. Missing or
+unknown character sets use UTF-8. Invalid byte sequences become replacement
+characters. HTML text conversion decodes entities, removes `head`, `style`,
+`script`, `template`, and `noscript` content, and keeps paragraph and line breaks.
+It does not load remote content. Attachment downloads keep the original bytes.
+The attachment limit is 50 MiB; full message and thread responses also have a
+bounded encoded size.
 
 `drive_download {file_id, export_format?}` saves binary files or exports Google
 documents. Default exports are Docs → DOCX, Sheets → XLSX, Slides → PPTX, and
@@ -214,6 +220,8 @@ Before release, check the rebuilt app with a connected Google account:
   sending is absent, including on an account with an older send grant.
 - Read a known message with nested and inline attachments. Download its files
   and compare the bytes with the originals. Check that mail labels stay unchanged.
+- Read older mail with a declared character set and an HTML-only message. Compare
+  accents, punctuation, and text breaks with Gmail. Check for style or script noise.
 - Download a known Drive binary and export a Doc, Sheet, and Slide. Check a
   shared-drive file when available. Repeat after changing the source, and
   check explicit account selection when two Google accounts are connected.

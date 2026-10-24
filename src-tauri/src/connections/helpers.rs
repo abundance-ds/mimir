@@ -79,25 +79,6 @@ pub(super) fn gmail_headers(payload: Option<&Value>) -> std::collections::HashMa
         .collect()
 }
 
-pub(super) fn strip_html(input: &str) -> String {
-    let mut output = String::new();
-    let mut tag = false;
-    for character in input.chars() {
-        match character {
-            '<' => tag = true,
-            '>' => {
-                tag = false;
-                if !output.ends_with([' ', '\n']) {
-                    output.push(' ');
-                }
-            }
-            _ if !tag => output.push(character),
-            _ => {}
-        }
-    }
-    output.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 pub(super) fn remote_error_suffix(raw: &str) -> String {
     let message = serde_json::from_str::<Value>(raw)
         .ok()

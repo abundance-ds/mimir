@@ -1,6 +1,8 @@
 use super::downloads::{bounded_bytes, DownloadTarget};
 use super::*;
 
+mod text;
+
 const MAX_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
 // Full messages can contain embedded attachment data. Bound the encoded response too.
 const MAX_MESSAGE_BYTES: usize = MAX_ATTACHMENT_BYTES * 4 / 3 + 1024 * 1024;
@@ -54,12 +56,7 @@ impl ConnectionRuntime {
         for part in body_parts {
             let id = required_json_string(message, "id")?;
             let bytes = self.gmail_part_bytes(input, &id, part).await?;
-            let text = String::from_utf8_lossy(&bytes).into_owned();
-            let text = if part["mimeType"] == "text/html" {
-                strip_html(&text)
-            } else {
-                text
-            };
+            let text = text::body_text(part, &bytes);
             if !text.is_empty() {
                 text_sections.push(text);
             }
@@ -186,7 +183,7 @@ fn collect_parts<'a>(
     attachments: &mut Vec<&'a Value>,
     bodies: &mut Vec<&'a Value>,
 ) {
-    let mime = part["mimeType"].as_str().unwrap_or("");
+    let mime = part["mimeType"].as_str().unwrap_or("").to_ascii_lowercase();
     let headers = gmail_headers(Some(part));
     let disposition = headers
         .get("content-disposition")
@@ -194,7 +191,7 @@ fn collect_parts<'a>(
     let named = part["filename"]
         .as_str()
         .is_some_and(|name| !name.is_empty());
-    let text = matches!(mime, "text/plain" | "text/html");
+    let text = matches!(mime.as_str(), "text/plain" | "text/html");
     if named
         || disposition.is_some_and(|value| value.eq_ignore_ascii_case("attachment"))
         || (!text && !mime.starts_with("multipart/"))
@@ -224,7 +221,11 @@ fn collect_parts<'a>(
 }
 
 fn body_preference(parts: &[&Value]) -> u8 {
-    if parts.iter().any(|part| part["mimeType"] == "text/plain") {
+    if parts.iter().any(|part| {
+        part["mimeType"]
+            .as_str()
+            .is_some_and(|mime| mime.eq_ignore_ascii_case("text/plain"))
+    }) {
         2
     } else {
         u8::from(!parts.is_empty())

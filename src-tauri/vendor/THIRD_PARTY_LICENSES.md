@@ -5,7 +5,7 @@ Generated from `src-tauri/Cargo.lock`, `bun.lock`, and the reviewed
 Regenerate it together with `SBOM.spdx.json` using
 `bun run supply-chain:generate`.
 
-Inventory: 703 Cargo packages, 325 npm packages, and 9 reviewed embedded/downloadable assets.
+Inventory: 709 Cargo packages, 325 npm packages, and 9 reviewed embedded/downloadable assets.
 
 A license expression is accepted only when the policy contains a permitted
 choice. Unknown identifiers and expressions with no permitted choice fail the
@@ -78,6 +78,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:cfg-expr@0.15.8 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cfg-expr/0.15.8/download | d067ad48b8650848b989a59a86c6c36a995d02d2bf778d45c3c5d57bc2718f02 |
 | cargo:cfg-if@1.0.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cfg-if/1.0.4/download | 9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801 |
 | cargo:chacha20@0.10.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/chacha20/0.10.1/download | d524456ba66e72eb8b115ff89e01e497f8e6d11d78b70b1aa13c0fbd97540a81 |
+| cargo:charset@0.1.5 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/charset/0.1.5/download | f1f927b07c74ba84c7e5fe4db2baeb3e996ab2688992e39ac68ce3220a677c7e |
 | cargo:chrono-tz@0.10.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/chrono-tz/0.10.4/download | a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3 |
 | cargo:chrono@0.4.44 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/chrono/0.4.44/download | c673075a2e0e5f4a1dde27ce9dee1ea4558c7ffe648f576438a20ca1d2acc4b0 |
 | cargo:cidre-macros@0.5.0 | MIT | https://crates.io/api/v1/crates/cidre-macros/0.5.0/download | 6facfeffa8b9792dc014bb4e65e364d13518b74e06783d56249810a3e48cfad7 |
@@ -88,6 +89,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:concurrent-queue@2.5.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/concurrent-queue/2.5.0/download | 4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973 |
 | cargo:const-oid@0.10.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/const-oid/0.10.2/download | a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c |
 | cargo:cookie@0.18.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cookie/0.18.1/download | 4ddef33a339a91ea89fb53151bd0a4689cfce27055c291dfa69945475d22c747 |
+| cargo:core_detect@1.0.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/core_detect/1.0.0/download | 7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48 |
 | cargo:core-foundation-sys@0.8.7 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/core-foundation-sys/0.8.7/download | 773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b |
 | cargo:core-foundation@0.10.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/core-foundation/0.10.1/download | b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6 |
 | cargo:core-foundation@0.9.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/core-foundation/0.9.4/download | 91e195e091a93c46f7102ec7818a2aa394e1e1771c3ab4825963fa03e45afb8f |
@@ -146,6 +148,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:either@1.17.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/either/1.17.0/download | 9e5e8f6c15a24b9a3ee5efec809ccd006d3b30e8b3bb63c39af737c7f87daa1d |
 | cargo:embed_plist@1.2.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/embed_plist/1.2.2/download | 4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7 |
 | cargo:embed-resource@3.0.9 | MIT | https://crates.io/api/v1/crates/embed-resource/3.0.9/download | c31a88c8d26de40ed18fe748c547845aa39de1db3afd958f8cb91579f3644bcb |
+| cargo:encoding_rs@0.8.42 | (Apache-2.0 OR MIT) AND BSD-3-Clause | https://crates.io/api/v1/crates/encoding_rs/0.8.42/download | 8e985e0451871ad22fb8d2b6b076e2028a502a0d3950998c2c5c0a4f9b5d9679 |
 | cargo:endi@1.1.1 | MIT | https://crates.io/api/v1/crates/endi/1.1.1/download | 66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099 |
 | cargo:enumflags2_derive@0.7.12 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/enumflags2_derive/0.7.12/download | 67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827 |
 | cargo:enumflags2@0.7.12 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/enumflags2/0.7.12/download | 1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef |
@@ -287,6 +290,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:lru-slab@0.1.2 | MIT OR Apache-2.0 OR Zlib | https://crates.io/api/v1/crates/lru-slab/0.1.2/download | 112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154 |
 | cargo:mac-notification-sys@0.6.15 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/mac-notification-sys/0.6.15/download | fd604973958ddcc11b561193c0fb96ba146506ef2f231ef2e7c35fd2cbc9beca |
 | cargo:mach2@0.5.0 | BSD-2-Clause OR MIT OR Apache-2.0 | https://crates.io/api/v1/crates/mach2/0.5.0/download | 6a1b95cd5421ec55b445b5ae102f5ea0e768de1f82bd3001e11f426c269c3aea |
+| cargo:mailparse@0.18.0 | 0BSD | https://crates.io/api/v1/crates/mailparse/0.18.0/download | 068d4f5d1083883b9e626051dc5bdaa321f5be01093e61ade3ee3ab44dafeadd |
 | cargo:markup5ever@0.38.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/markup5ever/0.38.0/download | 8983d30f2915feeaaab2d6babdd6bc7e9ed1a00b66b5e6d74df19aa9c0e91862 |
 | cargo:matchit@0.8.4 | MIT AND BSD-3-Clause | https://crates.io/api/v1/crates/matchit/0.8.4/download | 47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3 |
 | cargo:memchr@2.8.0 | Unlicense OR MIT | https://crates.io/api/v1/crates/memchr/2.8.0/download | f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79 |
@@ -301,6 +305,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:miniz_oxide@0.8.9 | MIT OR Zlib OR Apache-2.0 | https://crates.io/api/v1/crates/miniz_oxide/0.8.9/download | 1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316 |
 | cargo:mio@1.2.0 | MIT | https://crates.io/api/v1/crates/mio/1.2.0/download | 50b7e5b27aa02a74bac8c3f23f448f8d87ff11f92d3aac1a6ed369ee08cc56c1 |
 | cargo:muda@0.19.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/muda/0.19.2/download | 47a2e3dff89cd322c66647942668faee0a2b1f88ea6cbb4d374b4a8d7e92528c |
+| cargo:multiversion_no_op@1.0.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/multiversion_no_op/1.0.0/download | 743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d |
 | cargo:ndk-context@0.1.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ndk-context/0.1.1/download | 27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b |
 | cargo:ndk-sys@0.6.0+11769913 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ndk-sys/0.6.0%2B11769913/download | ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873 |
 | cargo:ndk@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ndk/0.9.0/download | c3f42e7bbe13d351b6bead8286a43aac9534b82bd3cc43e47037f012ebfd62d4 |
@@ -398,6 +403,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:quinn-udp@0.5.14 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quinn-udp/0.5.14/download | addec6a0dcad8a8d96a771f815f0eaf55f9d1805756410b39f5fa81332574cbd |
 | cargo:quinn@0.11.9 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quinn/0.11.9/download | b9e20a958963c291dc322d98411f541009df2ced7b5a4f2bd52337638cfccf20 |
 | cargo:quote@1.0.45 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quote/1.0.45/download | 41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924 |
+| cargo:quoted_printable@0.5.2 | 0BSD | https://crates.io/api/v1/crates/quoted_printable/0.5.2/download | 478e0585659a122aa407eb7e3c0e1fa51b1d8a870038bd29f0cf4a8551eea972 |
 | cargo:r-efi@5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://crates.io/api/v1/crates/r-efi/5.3.0/download | 69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f |
 | cargo:r-efi@6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | https://crates.io/api/v1/crates/r-efi/6.0.0/download | f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf |
 | cargo:rand_chacha@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rand_chacha/0.9.0/download | d3022b5f1df60f26e1ffddd6c66e8aa15de382ae63b3a0c1bfc0e4d3e3f325cb |
