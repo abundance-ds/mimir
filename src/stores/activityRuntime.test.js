@@ -327,6 +327,28 @@ describe('activity runtime store', () => {
       .toMatch(/Resume failed:.*belongs to codex.*resolves to claude/i)
   })
 
+  it('enables resolved Pi reporting on launch and refreshes old sessions on resume', async () => {
+    const resolved = {
+      presetId: 'pi', title: 'Pi', kind: 'agent', agentId: 'pi', resumeStrategy: 'pi',
+      command: '/bin/pi', args: [], cwd: '/w',
+      env: { PI_PROGRAM_STATUS: '1' }, cliSessionId: 'pi-session',
+    }
+    api.resolveLauncher.mockResolvedValue(resolved)
+    const runtime = useActivityRuntimeStore()
+    const fresh = await runtime.launchPreset({ id: 'pi', kind: 'agent' }, '/w')
+    expect(fresh.launch.env.PI_PROGRAM_STATUS).toBe('1')
+    const old = {
+      ...fresh, status: 'interrupted',
+      launch: { ...fresh.launch, args: ['--model', 'kept-model'], env: { PI_PROGRAM_STATUS: '0', CUSTOM: 'kept' } },
+      session: { ...fresh.session, exit: { reason: 'interrupted' } },
+    }
+    const resumed = await runtime.resumePreset({ id: 'pi' }, old)
+    expect(resumed.launch.env).toMatchObject({ PI_PROGRAM_STATUS: '1', CUSTOM: 'kept' })
+    expect(resumed.launch.args).toContain('kept-model')
+    expect(api.respawnActivity).toHaveBeenCalledWith(expect.anything(), {}, 'pi-session')
+    expect(old.launch.env.PI_PROGRAM_STATUS).toBe('0')
+  })
+
   it('coalesces duplicate Resume clicks for the same Activity', async () => {
     const runtime = useActivityRuntimeStore()
     const ended = {

@@ -1,4 +1,5 @@
 pub mod model;
+mod program_status;
 pub mod scrollback;
 pub mod status;
 pub mod store;

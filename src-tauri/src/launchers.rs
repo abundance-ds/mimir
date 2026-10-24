@@ -425,6 +425,11 @@ pub fn resolve_launch(
     let path = launcher_path(preset, home_path, default_shell, inherited_path.as_deref())?;
     environment.insert("PATH".into(), path.to_string_lossy().into_owned());
     environment.insert("MIMIR_MCP_URL".into(), mcp_url.to_string());
+    if agent_id.as_deref() == Some("pi") {
+        // Mimir reads program status in the native PTY supervisor, including
+        // while no terminal view is attached. No renderer negotiation is needed.
+        environment.insert("PI_PROGRAM_STATUS".into(), "1".into());
+    }
     let mut args = preset.args.clone();
     let cli_session_id = agent_id
         .as_deref()
@@ -1731,6 +1736,10 @@ mod tests {
                 DEFAULT_MIMIR_MCP_URL,
             )
             .unwrap();
+            assert_eq!(
+                launch.env.get("PI_PROGRAM_STATUS").map(String::as_str),
+                (agent_id == "pi").then_some("1")
+            );
             let session_id = launch.cli_session_id.as_deref().unwrap();
             assert!(Uuid::parse_str(session_id).is_ok());
             assert!(launch
@@ -1742,6 +1751,37 @@ mod tests {
                 .iter()
                 .any(|arg| { matches!(arg.as_str(), "latest" | "--last" | "--continue") }));
         }
+    }
+
+    #[test]
+    fn pi_status_reporting_is_a_launch_override_without_changing_the_preset() {
+        let directory = tempdir().unwrap();
+        let preset = LauncherPreset {
+            binary: Some("/bin/sh".into()),
+            env: BTreeMap::from([("PI_PROGRAM_STATUS".into(), "0".into())]),
+            ..default_config()
+                .presets
+                .into_iter()
+                .find(|preset| preset.agent_id.as_deref() == Some("pi"))
+                .unwrap()
+        };
+        let launch = resolve_launch(
+            &preset,
+            &[],
+            Some(directory.path().to_str().unwrap()),
+            directory.path(),
+            Path::new("/bin/sh"),
+            DEFAULT_MIMIR_MCP_URL,
+        )
+        .unwrap();
+        assert_eq!(
+            launch.env.get("PI_PROGRAM_STATUS").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            preset.env.get("PI_PROGRAM_STATUS").map(String::as_str),
+            Some("0")
+        );
     }
 
     #[test]

@@ -14,9 +14,8 @@ pub enum ActivityKind {
 
 /// Status vocabulary shared by Rust persistence, Tauri events, and the renderer.
 ///
-/// `Done` may be a live agent's short-lived completion signal or a terminal
-/// process outcome. The status tracker keeps those cases distinct internally so
-/// only a live completion settles back to `Idle`.
+/// `Done` and `Error` may describe an agent response while the process remains
+/// open. A session exit record is authoritative for process completion.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ActivityStatus {
@@ -338,6 +337,10 @@ impl ActivityRecord {
 
     pub fn is_clearable(&self) -> bool {
         !self.status.is_live()
+            && self
+                .session
+                .as_ref()
+                .is_none_or(|session| session.exit.is_some())
     }
 
     /// Migrate records written before title provenance existed. Known built-in

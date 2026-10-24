@@ -169,4 +169,15 @@ describe('main tabs', () => {
     expect(w.emitted('close')).toEqual([['agent']])
   })
 
+  it.each(['done', 'error'])('keeps the Stop action for a live CLI reporting %s', async status => {
+    const w = render()
+    const current = tabs.map(tab => tab.id === 'agent'
+      ? { ...tab, status, session: { runId: 'pi-run', exit: null } } : tab)
+    await w.setProps({ tabs: current })
+    expect(w.get('[data-main-tab="agent"] .tab-close').attributes('title')).toBe('Stop and archive')
+    await w.setProps({ tabs: current.map(tab => tab.id === 'agent'
+      ? { ...tab, session: { ...tab.session, exit: { reason: 'completed' } } } : tab) })
+    expect(w.get('[data-main-tab="agent"] .tab-close').attributes('title')).toBe('Archive')
+  })
+
 })

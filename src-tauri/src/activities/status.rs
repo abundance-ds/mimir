@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::model::{ActivityStatus, SessionExitRecord};
+use super::program_status::parse_root_status;
 
 const BEL: u8 = 0x07;
 const ESC: u8 = 0x1b;
@@ -72,6 +73,7 @@ pub struct AgentStatusTracker {
     osc_buffer: Vec<u8>,
     has_tui_signals: bool,
     has_status_signal: bool,
+    has_program_status: bool,
     needs_input_is_blocking: bool,
     last_title_spinner: bool,
     last_title_requires_action: bool,
@@ -92,6 +94,7 @@ impl AgentStatusTracker {
             osc_buffer: Vec::new(),
             has_tui_signals: false,
             has_status_signal: false,
+            has_program_status: false,
             needs_input_is_blocking: false,
             last_title_spinner: false,
             last_title_requires_action: false,
@@ -151,7 +154,7 @@ impl AgentStatusTracker {
             ParserState::Text => {
                 if byte == ESC {
                     self.parser_state = ParserState::Escape;
-                } else if byte == BEL {
+                } else if byte == BEL && !self.has_program_status {
                     self.has_status_signal = true;
                     self.set_status(ActivityStatus::NeedsInput, now_ms);
                 } else {
@@ -166,7 +169,9 @@ impl AgentStatusTracker {
                     }
                 }
             }
-            ParserState::Escape => self.dispatch_escape(byte),
+            ParserState::Escape => {
+                self.dispatch_escape(byte, now_ms);
+            }
             ParserState::Csi => {
                 self.parser_state = if is_csi_final_byte(byte) {
                     ParserState::Text
@@ -187,8 +192,12 @@ impl AgentStatusTracker {
                 if byte == b'\\' {
                     self.commit_osc(now_ms);
                 } else {
-                    self.commit_osc(now_ms);
-                    self.dispatch_escape(byte);
+                    if self.osc_buffer.starts_with(b"7501;") {
+                        self.osc_buffer.clear();
+                    } else {
+                        self.commit_osc(now_ms);
+                    }
+                    self.dispatch_escape(byte, now_ms);
                 }
             }
             ParserState::OscDiscard => {
@@ -206,7 +215,7 @@ impl AgentStatusTracker {
                 if byte == b'\\' {
                     self.parser_state = ParserState::Text;
                 } else {
-                    self.dispatch_escape(byte);
+                    self.dispatch_escape(byte, now_ms);
                 }
             }
             ParserState::ControlString => {
@@ -228,7 +237,18 @@ impl AgentStatusTracker {
         }
     }
 
-    fn dispatch_escape(&mut self, byte: u8) {
+    fn dispatch_escape(&mut self, byte: u8, now_ms: u64) {
+        if byte == b'c' && self.has_program_status {
+            // RIS clears program status, including after an interrupted OSC.
+            // Screen switches, redraws, and soft resets do not end a Pi run.
+            self.has_program_status = false;
+            self.has_tui_signals = false;
+            self.has_status_signal = false;
+            self.has_seen_title = false;
+            self.last_title_spinner = false;
+            self.last_title_requires_action = false;
+            self.set_status(ActivityStatus::Idle, now_ms);
+        }
         self.parser_state = match byte {
             b'[' => ParserState::Csi,
             b']' => {
@@ -261,6 +281,22 @@ impl AgentStatusTracker {
         let Some((code, payload)) = sequence.split_once(';') else {
             return;
         };
+
+        if code == "7501" {
+            if let Some(status) = parse_root_status(payload) {
+                self.has_program_status = true;
+                self.has_tui_signals = true;
+                self.has_status_signal = true;
+                self.needs_input_is_blocking = status == ActivityStatus::NeedsInput;
+                self.set_status(status, now_ms);
+            }
+            return;
+        }
+        // Pi can emit legacy progress clears between retry/compaction phases.
+        // Only program reports or process exit may replace its explicit state.
+        if self.has_program_status {
+            return;
+        }
 
         if matches!(code, "0" | "1" | "2") {
             self.handle_title(payload, now_ms);
@@ -343,7 +379,7 @@ impl AgentStatusTracker {
     }
 
     fn effective_status(&self, now_ms: u64) -> ActivityStatus {
-        if self.finished {
+        if self.finished || self.has_program_status {
             return self.status;
         }
 
@@ -556,6 +592,109 @@ mod tests {
             status.feed(b"3;\x07", 1).unwrap().status,
             ActivityStatus::Working
         );
+    }
+
+    #[test]
+    fn pi_program_reports_keep_each_run_state_until_replaced() {
+        let mut status = tracker(0);
+        status.feed(b"\x1b]0;pi - project\x07", 0);
+        for (index, (state, expected)) in [
+            ("working", ActivityStatus::Working),
+            ("blocked", ActivityStatus::NeedsInput),
+            ("working", ActivityStatus::Working),
+            ("done", ActivityStatus::Done),
+            ("working", ActivityStatus::Working),
+            ("error", ActivityStatus::Error),
+            ("working", ActivityStatus::Working),
+            ("idle", ActivityStatus::Idle),
+            ("working", ActivityStatus::Working),
+            ("clear", ActivityStatus::Idle),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let now = index as u64 * 100_000 + 1;
+            let report = format!("\x1b]7501;state={state}:app=pi\x1b\\");
+            assert_eq!(status.feed(report, now).unwrap().status, expected);
+            assert_eq!(status.poll(now + 99_999), None);
+            assert_eq!(status.snapshot(now + 99_999).status, expected);
+            assert_eq!(
+                status.snapshot(now).needs_input_is_blocking,
+                state == "blocked"
+            );
+        }
+    }
+
+    #[test]
+    fn program_status_wins_over_progress_titles_bells_and_redraws() {
+        let mut status = tracker(0);
+        status.feed(b"\x1b]7501;state=working:app=pi\x07", 1);
+        for bytes in [
+            b"\x1b]9;4;0\x07".as_slice(),
+            b"\x1b]0;pi - project\x07",
+            b"\x07",
+            b"\x1b]777;notify;message\x07",
+            b"\x1b]133;A\x07redraw",
+            b"\x1b[?1049l\x1b[?1049h\x1b[!p",
+        ] {
+            assert_eq!(status.feed(bytes, 2), None);
+            assert_eq!(status.snapshot(2).status, ActivityStatus::Working);
+        }
+        status.feed(b"\x1b]7501;state=blocked:kind=question:app=pi\x07", 3);
+        assert_eq!(status.feed(b"\x1b]9;4;3\x07", 4), None);
+        assert!(status.snapshot(100_000).needs_input_is_blocking);
+        status.feed(b"\x1b]7501;state=clear\x07", 100_001);
+        assert_eq!(status.feed(b"\x1b]9;4;3\x07", 100_002), None);
+        assert_eq!(status.snapshot(100_002).status, ActivityStatus::Idle);
+        status.feed(b"\x1bc", 100_003);
+        assert_eq!(
+            status.feed(b"\x1b]9;4;3\x07", 100_004).unwrap().status,
+            ActivityStatus::Working
+        );
+        status.feed(b"\x1b]7501;state=working\x07", 100_005);
+        assert_eq!(
+            status
+                .feed(b"\x1b]7501;unfinished\x1bc", 100_006)
+                .unwrap()
+                .status,
+            ActivityStatus::Idle
+        );
+    }
+
+    #[test]
+    fn program_reports_accept_both_terminators_and_every_chunk_boundary() {
+        for end in ["\x07", "\x1b\\"] {
+            let report = format!("\x1b]7501;state=blocked:app=pi:kind=question:msg=SGVsbG8={end}");
+            for split in 0..=report.len() {
+                let mut status = tracker(0);
+                status.feed(&report.as_bytes()[..split], 1);
+                status.feed(&report.as_bytes()[split..], 1);
+                assert_eq!(status.snapshot(1).status, ActivityStatus::NeedsInput);
+                assert!(status.snapshot(1).needs_input_is_blocking);
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_program_reports_do_not_take_status_authority() {
+        let mut status = tracker(0);
+        for payload in [
+            "?",
+            "state=working:id=child",
+            "state=invalid",
+            "state=working:msg=A",
+        ] {
+            assert_eq!(status.feed(format!("\x1b]7501;{payload}\x07"), 1), None);
+        }
+        assert_eq!(status.feed(b"\x1b]7501;state=working\x1b[0m", 2), None);
+        assert_eq!(
+            status.feed(b"\x1b]9;4;3\x07", 3).unwrap().status,
+            ActivityStatus::Working
+        );
+        status.feed(b"\x1b]7501;state=working\x07", 4);
+        status.finish(&exit(SessionExitReason::Stopped), 5);
+        assert_eq!(status.feed(b"\x1b]7501;state=working\x07", 6), None);
+        assert_eq!(status.snapshot(100_000).status, ActivityStatus::Stopped);
     }
 
     #[test]

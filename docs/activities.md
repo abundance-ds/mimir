@@ -29,6 +29,23 @@ states (Starting, Working, Thinking, Waiting, Ready, Action Required) even with
 redraws never replace an explicit CLI status signal. Already running processes
 need a new launch or resume to receive the override.
 
+Pi launches and resumes set `PI_PROGRAM_STATUS=1` in the process environment.
+This is a Mimir-owned launch override; Pi's settings file is not changed.
+Native `program_status.rs` validates OSC 7501 root reports. Child records and
+unsupported or malformed reports cannot replace the Activity state. Mimir
+does not negotiate general protocol support; Pi emits reports without a
+renderer handshake.
+
+A valid program report takes priority over titles, bells, and legacy progress
+signals until a terminal full reset or a new process. `working`, `done`,
+`error`, and `idle` map directly; `blocked` maps to blocking `needs-input`;
+`clear` removes the signal and shows `idle`. Program states survive silence,
+screen changes, and redraws. Actual process exit remains authoritative.
+
+`done` and `error` can describe a response while the CLI remains open. Native
+process ownership and `session.exit` determine liveness, terminal attachment,
+and stop/archive actions. They must not be inferred from those status words.
+
 ## Terminal links
 
 Terminal hyperlinks (OSC 8) retain the complete target when a CLI draws the

@@ -963,7 +963,7 @@ impl ActivitySupervisor {
         if let Some(current) = lease.as_mut() {
             current.minimum_sequence = restore.base_sequence;
         }
-        let live = lock(&activity.command_tx).is_some() && record.status.is_live();
+        let live = lock(&activity.command_tx).is_some();
         Ok(ActivityTerminalAttachment {
             record,
             live,
@@ -1201,7 +1201,7 @@ impl ActivitySupervisor {
             if record.retention != ActivityRetention::Durable && !promotes_terminal {
                 return Err(SupervisorError::NotDurable(activity_id.to_string()));
             }
-            if !record.is_clearable() {
+            if lock(&activity.command_tx).is_some() || !record.is_clearable() {
                 return Err(SupervisorError::NotEnded {
                     activity_id: activity_id.to_string(),
                     operation: "archived",
@@ -1457,7 +1457,7 @@ impl ActivitySupervisor {
     ) -> ActivitySnapshot {
         let record = lock(&activity.record).clone();
         let scrollback = lock(&activity.scrollback).replay_after(after_sequence);
-        let live = lock(&activity.command_tx).is_some() && record.status.is_live();
+        let live = lock(&activity.command_tx).is_some();
         let process_id = match activity.process_id.load(Ordering::Acquire) {
             0 => None,
             process_id => Some(process_id),
@@ -1805,10 +1805,11 @@ impl SupervisorInner {
         {
             let dispatch = lock(&self.dispatch);
             let mut record = lock(&activity.record);
-            let live_completion_settled = record.status == ActivityStatus::Done
-                && change.status == ActivityStatus::Idle
-                && lock(&activity.command_tx).is_some();
-            if record.status.is_ended() && !live_completion_settled {
+            if record
+                .session
+                .as_ref()
+                .is_some_and(|session| session.exit.is_some())
+            {
                 return;
             }
             let scrollback = lock(&activity.scrollback);
@@ -2075,6 +2076,9 @@ fn agent_status_poll_loop(inner: Arc<SupervisorInner>, activity: Arc<ManagedActi
         if lock(&activity.command_tx).is_none() {
             return;
         }
+        // Keep timer-driven updates ordered with parsed PTY reports. A stale
+        // legacy idle update must not overwrite a newer explicit Pi state.
+        let _terminal_order = lock(&activity.terminal_order);
         let change = {
             let mut tracker = lock(&activity.tracker);
             tracker
@@ -2578,7 +2582,12 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
             let snapshot = supervisor.snapshot(id, None).unwrap();
-            if snapshot.record.status.is_ended() {
+            if snapshot
+                .record
+                .session
+                .as_ref()
+                .is_some_and(|session| session.exit.is_some())
+            {
                 return snapshot;
             }
             assert!(Instant::now() < deadline, "activity {id} did not exit");
@@ -3215,6 +3224,118 @@ mod tests {
 
         supervisor.stop("live-completion").unwrap();
         wait_for_end(&supervisor, "live-completion");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pi_program_status_tracks_live_pty_without_a_renderer() {
+        let temp = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let running = durable_record("pi-status", "/bin/sh", vec!["-c".into(),
+            "printf '\\033]0;pi - project\\007'; for state in idle working blocked working done error working clear; do printf '\\033]7501;state=%s:app=pi\\033\\\\' \"$state\"; read next; done".into()]);
+        exercise_pi_status_pty(&supervisor, running);
+    }
+
+    #[cfg(unix)]
+    fn exercise_pi_status_pty(supervisor: &ActivitySupervisor, running: ActivityRecord) {
+        let id = running.id.clone();
+        let (event_tx, event_rx) = mpsc::channel();
+        supervisor.subscribe(Arc::new(event_tx));
+        supervisor
+            .spawn(SpawnActivityRequest::new(running, 80, 24))
+            .unwrap();
+        for (index, expected) in [
+            ActivityStatus::Idle,
+            ActivityStatus::Working,
+            ActivityStatus::NeedsInput,
+            ActivityStatus::Working,
+            ActivityStatus::Done,
+            ActivityStatus::Error,
+            ActivityStatus::Working,
+            ActivityStatus::Idle,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if index > 0 {
+                supervisor.write(&id, b"next\n").unwrap();
+            }
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let snapshot = supervisor.snapshot(&id, None).unwrap();
+                if snapshot.record.status == expected
+                    && replay_bytes(&snapshot).windows(5).any(|w| w == b"7501;")
+                {
+                    assert!(snapshot.live, "{expected:?} is a live response state");
+                    assert!(!snapshot.record.is_clearable());
+                    assert!(snapshot.record.session.unwrap().exit.is_none());
+                    break;
+                }
+                assert!(Instant::now() < deadline, "missing {expected:?}");
+                thread::sleep(Duration::from_millis(10));
+            }
+            // The configured legacy idle threshold is 100 ms. Program status
+            // must survive silence and a terminal view attaching mid-response.
+            thread::sleep(Duration::from_millis(150));
+            assert_eq!(
+                supervisor.snapshot(&id, None).unwrap().record.status,
+                expected
+            );
+            let attachment = supervisor
+                .terminal_attach(&id, "status-test".into())
+                .unwrap();
+            assert!(attachment.live);
+            assert!(matches!(
+                supervisor.set_archived(&id, true),
+                Err(SupervisorError::NotEnded { .. })
+            ));
+            assert!(matches!(
+                supervisor.clear(&id),
+                Err(SupervisorError::NotEnded { .. })
+            ));
+        }
+        supervisor.write(&id, b"next\n").unwrap();
+        let ended = wait_for_end(supervisor, &id);
+        assert!(!ended.live);
+        assert_eq!(ended.record.status, ActivityStatus::Done);
+        assert!(ended.record.is_clearable());
+        let status_events: Vec<_> = event_rx
+            .try_iter()
+            .filter_map(|event| match event {
+                ActivityEvent::Status {
+                    status,
+                    needs_input_is_blocking,
+                    ..
+                } => Some((status, needs_input_is_blocking)),
+                _ => None,
+            })
+            .collect();
+        assert!(status_events.contains(&(ActivityStatus::NeedsInput, true)));
+        assert!(status_events.contains(&(ActivityStatus::Working, false)));
+        supervisor.set_archived(&id, true).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires Node and MIMIR_PI_PACKAGE_DIR pointing to an installed Pi package"]
+    fn installed_pi_program_status_tracks_live_pty() {
+        let temp = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let mut running = durable_record(
+            "installed-pi-status",
+            "node",
+            vec![Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../scripts/fixtures/pi-status.mjs")
+                .to_string_lossy()
+                .into_owned()],
+        );
+        let env = &mut running.launch.as_mut().unwrap().env;
+        env.insert("PI_PROGRAM_STATUS".into(), "1".into());
+        env.insert(
+            "MIMIR_PI_PACKAGE_DIR".into(),
+            std::env::var("MIMIR_PI_PACKAGE_DIR").expect("set MIMIR_PI_PACKAGE_DIR"),
+        );
+        exercise_pi_status_pty(&supervisor, running);
     }
 
     #[cfg(unix)]

@@ -19,7 +19,7 @@ export function useActivityLifecycle({
   const finalizingClosures = new Set()
 
   const stopStatusWatch = watch(
-    () => activities.records.map(activity => `${activity.id}:${activity.status}`).join('|'),
+    () => activities.records.map(activity => `${activity.id}:${activity.status}:${Boolean(activity.session?.exit)}`).join('|'),
     () => {
       for (const id of closingActivityIds.value) {
         const activity = activities.byId(id)
@@ -256,8 +256,10 @@ export function useActivityLifecycle({
 }
 
 export function isLiveActivity(activity) {
-  return activity?.host?.type === 'pty'
-    && ['ready', 'starting', 'working', 'needs-input', 'idle'].includes(activity?.status)
+  if (activity?.host?.type !== 'pty' || ['stopped', 'interrupted'].includes(activity.status)) return false
+  // Done/error can describe one response while the interactive CLI stays open.
+  if (activity.session) return !activity.session.exit
+  return ['ready', 'starting', 'working', 'needs-input', 'idle'].includes(activity.status)
 }
 
 export function isArchivableActivity(activity) {
