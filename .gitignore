@@ -40,3 +40,7 @@ plan-*.md
 TODO.md
 
 workflows-tbd/
+
+# Local agent tasks and scratch output
+.pi/
+output/
