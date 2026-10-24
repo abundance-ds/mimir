@@ -8,7 +8,7 @@
 use super::runtime::MeetingSnapshot;
 use super::runtime::{
     MeetingDeleteMode, MeetingLibraryCursor, MeetingLibrarySearchHit, MeetingRuntime,
-    MeetingUpdatePatch, MeetingView,
+    MeetingUpdatePatch, MeetingView, PrepareMeetingRequest,
 };
 use crate::tool_registry::{
     ToolCallContext, ToolDescriptor, ToolError, ToolErrorCode, ToolOwner, ToolRegistration,
@@ -61,6 +61,16 @@ pub(crate) fn register_native_tools(
 
 fn execute(runtime: &MeetingRuntime, action: &str, input: Value) -> Result<Value, ToolError> {
     match action {
+        "meetings.prepare" => {
+            let (meeting_id, _) = runtime
+                .prepare_with_id(PrepareMeetingRequest {
+                    title: optional_string(&input, "title")?,
+                    workspace_path: optional_string(&input, "workspace_path")?,
+                })
+                .map_err(runtime_error)?;
+            let meeting = runtime.meeting(&meeting_id).map_err(runtime_error)?;
+            get_projection(runtime, &meeting, &meeting_id, 0, Some(0))
+        }
         "meetings.list" => {
             let before = optional_library_cursor(&input)?;
             let limit = bounded_limit(
@@ -571,6 +581,18 @@ fn invalid_input(message: impl Into<String>) -> ToolError {
 fn definitions() -> Vec<(&'static str, &'static str, &'static str, Value)> {
     vec![
         (
+            "meetings.prepare",
+            "meetings_prepare",
+            "Create a prepared meeting without recording or Graph filing. Use its id and notesRevision with meetings_update to write an agenda.",
+            object_schema(
+                json!({
+                    "title": { "type": "string", "maxLength": 512 },
+                    "workspace_path": { "type": "string" }
+                }),
+                &[],
+            ),
+        ),
+        (
             "meetings.list",
             "meetings_list",
             "List meetings.",
@@ -626,7 +648,7 @@ fn definitions() -> Vec<(&'static str, &'static str, &'static str, Value)> {
                     "title": { "type": "string" },
                     "summary": { "type": "string" },
                     "notes": { "type": "string", "description": "Replace Markdown; empty clears. Requires expected_notes_revision." },
-                    "expected_notes_revision": { "type": "string", "description": "notesRevision from meetings_get." },
+                    "expected_notes_revision": { "type": "string", "description": "notesRevision from meetings_get or meetings_prepare." },
                     "tags": { "type": "array", "items": { "type": "string" } }
                 }),
                 &["meeting_id"],
@@ -836,7 +858,7 @@ mod tests {
     #[test]
     fn public_projection_has_no_recording_control() {
         let definitions = definitions();
-        assert_eq!(definitions.len(), 5);
+        assert_eq!(definitions.len(), 6);
         assert!(definitions
             .iter()
             .any(|definition| definition.0 == "meetings.delete"));
@@ -863,15 +885,15 @@ mod tests {
             .unwrap()
         };
         let runtime = make_runtime();
-        let prepared = runtime
-            .prepare(super::super::runtime::PrepareMeetingRequest {
-                title: Some("Planning".into()),
-                ..Default::default()
-            })
-            .unwrap();
-        let id = &prepared.meetings[0].id;
+        let prepared = execute(&runtime, "meetings.prepare", json!({"title": "Planning"})).unwrap();
+        let id = &prepared["id"].as_str().unwrap().to_string();
+        assert_eq!(prepared["title"], "Planning");
+        assert_eq!(prepared["lifecycle"], "arming");
+        assert!(runtime.snapshot().unwrap().active_meeting_id.is_none());
+        assert!(runtime.meeting(id).unwrap().graph_node_id.is_none());
         let get = || execute(&runtime, "meetings.get", json!({"meeting_id": id})).unwrap();
         let initial = get();
+        assert_eq!(initial, prepared);
         assert_eq!(initial.as_object().unwrap().len(), 5);
         assert_eq!(initial["notes"], "");
         assert_eq!(
@@ -893,7 +915,11 @@ mod tests {
             json!({"meeting_id": id, "notes": "Unchecked"})
         )
         .is_err());
-        let receipt = update("## Agenda\n- Delivery", &initial["notesRevision"]).unwrap();
+        // A second preparation must return its own identity even at the same timestamp.
+        let second = execute(&runtime, "meetings.prepare", json!({})).unwrap();
+        assert_ne!(second["id"], prepared["id"]);
+        assert_eq!(second["title"], "Untitled meeting");
+        let receipt = update("## Agenda\n- Delivery", &prepared["notesRevision"]).unwrap();
         assert_eq!(receipt.as_object().unwrap().len(), 2);
         assert_eq!(get()["notes"], "## Agenda\n- Delivery");
         assert!(update("Stale", &initial["notesRevision"])

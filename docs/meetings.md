@@ -20,8 +20,9 @@ or prepared start can bind the sole non-excluded candidate present at start;
 no candidate or several candidates leave Stop manual. The binding belongs to
 one recording run and never follows unrelated microphone users. After observing
 the bound app active, five seconds of healthy, fresh observations without its
-microphone input invoke the normal durable Stop path. Returning input resets
-the delay. Silence and Scribe's Mute control are not end signals. An app that
+microphone input invoke the normal durable Stop path. Only returning input from
+the same bound app resets the delay; input from another app does not. Silence
+and Scribe's Mute control are not end signals. An app that
 releases its input stream on mute can still cause automatic stop.
 
 Excluding the bound app or disabling detection disarms automatic stop for that
@@ -170,12 +171,17 @@ to the `THEM` list; multiple names identify the group, not each voice.
 
 ## Agent and data boundaries
 
-Public tools are `meetings_list`, `meetings_get`, `meetings_search`,
+Public tools are `meetings_prepare`, `meetings_list`, `meetings_get`, `meetings_search`,
 `meetings_update`, and `meetings_delete`. List/get include prepared meetings;
 search covers stopped meetings. Live meetings are read-only. Agents
 cannot start, mute, stop, grant permission, manage credentials or models,
 export, or mutate Graph. Permanent deletion requires the exact id, current
 reviewed title, and explicit audio or meeting scope.
+
+`meetings_prepare` accepts optional `title` and `workspace_path`. It uses the
+same preparation path as the UI and creates no recording or Graph node.
+Pass its `id` and `notesRevision` to `meetings_update` as `meeting_id` and
+`expected_notes_revision` to write agenda Markdown in `notes`.
 
 Notes are Markdown in `~/.mimir/meetings/.content/<id>.json`. The UI and
 agents replace notes with a checked hash (`notesRevision` /

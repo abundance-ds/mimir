@@ -126,6 +126,26 @@ fn call_end_returning_input_and_helper_process_cancel_pending_stop() {
 }
 
 #[test]
+fn call_end_another_meeting_app_cannot_cancel_pending_stop() {
+    let fixture = call_end_fixture();
+    let base = std::time::Instant::now();
+    observe_call(&fixture, base, 0, &["us.zoom.xos"]);
+    observe_call(&fixture, base, 1, &[]);
+    for second in 2..6 {
+        observe_call(&fixture, base, second, &["com.microsoft.teams2"]);
+        assert!(fixture.capture.stops.lock().unwrap().is_empty());
+    }
+    observe_call(&fixture, base, 6, &["com.microsoft.teams2"]);
+    assert_eq!(fixture.capture.stops.lock().unwrap().len(), 1);
+    assert!(fixture
+        .runtime
+        .snapshot()
+        .unwrap()
+        .active_meeting_id
+        .is_none());
+}
+
+#[test]
 fn call_end_excluding_tracked_app_or_disabling_detection_disarms_the_run() {
     for disable in [false, true] {
         let fixture = call_end_fixture();

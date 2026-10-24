@@ -40,7 +40,7 @@ pub(crate) struct AgentToolSpec {
     pub connection: Option<&'static str>,
 }
 
-pub(crate) const AGENT_TOOLS: [AgentToolSpec; 52] = [
+pub(crate) const AGENT_TOOLS: [AgentToolSpec; 53] = [
     AgentToolSpec {
         canonical_name: "connections.list",
         public_name: "connections_list",
@@ -283,6 +283,15 @@ pub(crate) const AGENT_TOOLS: [AgentToolSpec; 52] = [
         public_name: "graph_resource_add",
         description: "Copy a local file into a Team Resource.",
         group: "graph",
+        effect: "write",
+        direct: false,
+        connection: None,
+    },
+    AgentToolSpec {
+        canonical_name: "meetings.prepare",
+        public_name: "meetings_prepare",
+        description: "Create a prepared meeting without recording or Graph filing.",
+        group: "meetings",
         effect: "write",
         direct: false,
         connection: None,
@@ -1675,7 +1684,7 @@ mod tests {
 
     #[test]
     fn agent_catalog_is_small_unique_and_progressively_disclosed() {
-        assert_eq!(AGENT_TOOLS.len(), 52);
+        assert_eq!(AGENT_TOOLS.len(), 53);
 
         let canonical_names: HashSet<_> =
             AGENT_TOOLS.iter().map(|spec| spec.canonical_name).collect();

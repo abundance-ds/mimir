@@ -154,6 +154,13 @@ impl MeetingRuntime {
         &self,
         request: PrepareMeetingRequest,
     ) -> Result<MeetingSnapshot, MeetingRuntimeError> {
+        self.prepare_with_id(request).map(|(_, snapshot)| snapshot)
+    }
+
+    pub(crate) fn prepare_with_id(
+        &self,
+        request: PrepareMeetingRequest,
+    ) -> Result<(String, MeetingSnapshot), MeetingRuntimeError> {
         let _operation = self.operation()?;
         if let Some(active) = self.active()?.as_ref() {
             return Err(MeetingRuntimeError::ActiveMeeting {
@@ -190,7 +197,8 @@ impl MeetingRuntime {
             },
             &observed_at,
         )?;
-        self.publish_unlocked("meeting-prepared", Some(meeting_id), None)
+        let snapshot = self.publish_unlocked("meeting-prepared", Some(meeting_id.clone()), None)?;
+        Ok((meeting_id, snapshot))
     }
 
     pub fn start(
