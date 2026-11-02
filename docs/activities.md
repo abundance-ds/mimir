@@ -88,6 +88,11 @@ another workspace opens that workspace first. Activities do not add folders to
 the project switcher. Each workspace remembers its selected Activity and visible Editor tab for the app
 session only.
 
+`ActivityHost.vue` mounts surfaces on first visit and keeps their DOM order
+stable across record updates. Moving an existing surface can remove keyboard
+focus even when its component remains mounted. The host reads current records
+by ID; Activity recency and navigation order must not move mounted surfaces.
+
 ## Workspace moves
 
 Local Codex agent Activities can move to an existing workspace. Preparation

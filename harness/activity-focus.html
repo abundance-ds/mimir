@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Activity focus check</title>
+  <style>
+    body { margin: 0; }
+    #app { width: 900px; height: 550px; }
+    .relative { position: relative; }
+    .absolute { position: absolute; }
+    .inset-0 { inset: 0; }
+    .h-full { height: 100%; }
+    .w-full { width: 100%; }
+    .invisible { visibility: hidden; }
+    .pointer-events-none { pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module">
+    import { createApp, defineComponent, h, nextTick, onMounted, onUnmounted, ref } from 'vue'
+    import { createPinia } from 'pinia'
+    import { Terminal } from '@xterm/xterm'
+    import '@xterm/xterm/css/xterm.css'
+    import ActivityHost from '/src/mimir/components/ActivityHost.vue'
+    import { useActivitiesStore } from '/src/stores/activities.js'
+
+    const ids = ['agent:one', 'agent:two', 'agent:three']
+    const fixture = window.fixture = { ids, received: [], terminals: {} }
+    let revision = 0
+    const timestamp = () => new Date(Date.UTC(2026, 0, 1) + revision++ * 1000).toISOString()
+    const TerminalSurface = defineComponent({
+      props: { id: String },
+      setup(props) {
+        const root = ref(null)
+        const terminal = new Terminal({ cols: 80, rows: 24 })
+        onMounted(() => {
+          terminal.open(root.value)
+          fixture.terminals[props.id] = terminal
+          terminal.onData(value => {
+            fixture.received.push({ id: props.id, value })
+            terminal.write(value)
+          })
+        })
+        onUnmounted(() => terminal.dispose())
+        return () => h('div', { ref: root })
+      },
+    })
+    const Root = defineComponent({
+      setup() {
+        const store = useActivitiesStore()
+        const activeId = ref(ids[0])
+        ids.forEach((id, index) => store.upsert({
+          id, title: id, kind: 'agent', status: 'idle', retention: 'durable',
+          workspacePath: `/project-${index}`, createdAt: timestamp(), updatedAt: timestamp(),
+        }))
+        fixture.switchTo = async id => { activeId.value = id; await nextTick() }
+        fixture.update = async (id, type) => {
+          // Controlled native-event equivalents; no PTY or model request.
+          if (type === 'status') store.reconcileStatus(id, 'working', timestamp())
+          else store.upsert({ id, title: `Updated ${id}`, updatedAt: timestamp() })
+          await nextTick()
+        }
+        return () => h(ActivityHost, { activities: store.visibleActivities, activeId: activeId.value },
+          Object.fromEntries(ids.map(id => [
+            `activity-${id}`, () => h(TerminalSurface, { id }),
+          ])))
+      },
+    })
+    createApp(Root).use(createPinia()).mount('#app')
+    for (const id of [ids[1], ids[2], ids[0]]) await fixture.switchTo(id)
+    fixture.surfaces = [...document.querySelectorAll('[data-activity-surface]')]
+    fixture.ready = true
+  </script>
+</body>
+</html>

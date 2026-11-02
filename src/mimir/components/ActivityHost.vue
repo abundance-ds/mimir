@@ -87,8 +87,10 @@ watch(
   { immediate: true },
 )
 const mountedActivities = computed(() => {
-  const mounted = new Set(mountedIds.value)
-  return props.activities.filter((activity) => mounted.has(activity.id))
+  // Record updates can reorder activities. Keep the mounted DOM order stable:
+  // moving a keyed surface can blur its terminal even without a remount.
+  const available = new Map(props.activities.map((activity) => [activity.id, activity]))
+  return mountedIds.value.map((id) => available.get(id)).filter(Boolean)
 })
 
 function collectionHas(collection, id) {

@@ -1,6 +1,8 @@
 import { defineComponent, h } from 'vue'
+import { createPinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { useActivitiesStore } from '../../stores/activities.js'
 import ActivityHost from './ActivityHost.vue'
 
 const StatefulActivity = defineComponent({
@@ -55,6 +57,60 @@ describe('ActivityHost', () => {
 
     expect(wrapper.findAll('[data-activity-surface]')).toHaveLength(1)
     expect(wrapper.get('[data-activity-surface="terminal:42"]').exists()).toBe(true)
+  })
+
+  it('keeps mounted surfaces in place when a returning project receives a status update', async () => {
+    const store = useActivitiesStore(createPinia())
+    const ids = ['agent:one', 'agent:two', 'agent:three']
+    ids.forEach((id, index) => store.upsert({
+      id, kind: 'agent', title: id, status: 'idle', retention: 'durable',
+      workspacePath: `/project-${index}`,
+      createdAt: '2026-07-25T10:00:00Z',
+      updatedAt: `2026-07-25T1${index}:00:00Z`,
+    }))
+    const wrapper = mount(ActivityHost, {
+      attachTo: document.body,
+      props: { activities: store.visibleActivities, activeId: ids[0] },
+      slots: Object.fromEntries(ids.map((id) => [
+        `activity-${id}`,
+        ({ activity }) => h('div', { 'data-status': activity.status }, [
+          h(StatefulActivity, { label: activity.id }),
+        ]),
+      ])),
+    })
+
+    try {
+      for (const activeId of [ids[1], ids[2], ids[0]]) {
+        await wrapper.setProps({ activeId })
+      }
+      const surfaces = wrapper.findAll('[data-activity-surface]').map((item) => item.element)
+      const input = wrapper.get('[data-stateful-activity="agent:one"]')
+      await input.setValue('draft')
+      input.element.focus()
+
+      store.reconcileStatus(ids[0], 'working', '2026-07-25T13:00:00Z')
+      expect(store.visibleActivities[0].id).toBe(ids[0])
+      await wrapper.setProps({ activities: store.visibleActivities })
+
+      // Moving a keyed ancestor can blur its input in a real browser, even
+      // when Vue retains the component. Check order as well as node identity.
+      expect(wrapper.findAll('[data-activity-surface]')).toHaveLength(surfaces.length)
+      wrapper.findAll('[data-activity-surface]').forEach((item, index) => {
+        expect(item.element).toBe(surfaces[index])
+      })
+      expect(document.activeElement).toBe(input.element)
+      expect(input.element.value).toBe('draft')
+      expect(wrapper.get('[data-activity-surface="agent:one"] [data-status]')
+        .attributes('data-status')).toBe('working')
+
+      store.setArchived(ids[1], true)
+      await wrapper.setProps({ activities: store.visibleActivities })
+      expect(wrapper.find('[data-activity-surface="agent:two"]').exists()).toBe(false)
+      expect(wrapper.get('[data-stateful-activity="agent:one"]').element).toBe(input.element)
+      expect(document.activeElement).toBe(input.element)
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('renders an actionable missing state for an unknown selection', () => {

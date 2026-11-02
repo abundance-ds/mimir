@@ -5,6 +5,12 @@ task scope.
 
 ## Open
 
+- Activity focus: verify the rebuilt macOS app after repeated project switches,
+  Editor-to-Main clicks, and return from another app. The first two characters
+  must arrive without another click, including during status and background
+  session updates. The browser check is in [testing.md](testing.md); the
+  mounted-surface constraint belongs to [Activities](activities.md#workspace-projection).
+
 - Rust dependency audit: `bun run check:advisories` reports 15 vulnerabilities
   in the locked `quinn-proto`, `rustls`, `rustls-webpki`, `webpki-root-certs`,
   `webpki-roots`, and `zip` versions. The same findings exist before the Gmail

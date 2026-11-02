@@ -39,6 +39,11 @@ include Pi's full-screen renderer, mouse selection, navigation, and small
 trackpad deltas before and after checkpoint restore. This runs
 the real renderer in a browser harness, not the native macOS application.
 
+Activity focus changes also use `node scripts/check-activity-focus.mjs` with
+the same Chrome/Puppeteer options. It mounts the real Activity host, store,
+and xterm, then supplies status and background record updates between keyboard
+events. It does not exercise native project restoration or WKWebView focus.
+
 Pi status has an optional check with the installed reporter and terminal
 transport through the native PTY supervisor. It uses scripted lifecycle
 events and creates no model request or user session:
