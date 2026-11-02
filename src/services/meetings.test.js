@@ -3,6 +3,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import {
   checkMeetingAudio,
+  pickMeetingIgnoredApp,
   decideMeetingKgProposal,
   dismissMeetingCandidate,
   fileMeetingToGraph,
@@ -570,4 +571,12 @@ describe('meetings service', () => {
       limit: 250,
     })
   })
+})
+
+it('returns the selected app identity or cancellation from the native picker', async () => {
+  const app = { appId: 'com.example.dictate', appName: 'Dictation' }
+  vi.mocked(invoke).mockResolvedValueOnce(app).mockResolvedValueOnce(null)
+  expect(await pickMeetingIgnoredApp()).toEqual(app)
+  expect(invoke).toHaveBeenLastCalledWith('meetings_pick_ignored_app')
+  expect(await pickMeetingIgnoredApp()).toBeNull()
 })

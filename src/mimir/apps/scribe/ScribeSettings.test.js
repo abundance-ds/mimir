@@ -1,7 +1,10 @@
-import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ScribeSettings from './ScribeSettings.vue'
 import { summaryPromptFor } from './summaryRecipes.js'
+
+vi.mock('../../../services/meetings.js', () => ({ pickMeetingIgnoredApp: vi.fn() }))
+import { pickMeetingIgnoredApp } from '../../../services/meetings.js'
 
 const config = {
   ignoredApps: [{ appId: 'com.example.dictate', appName: 'Example Dictation' }],
@@ -19,6 +22,51 @@ const config = {
 }
 
 describe('ScribeSettings', () => {
+  beforeEach(() => { vi.mocked(pickMeetingIgnoredApp).mockReset() })
+
+  it('adds an app without a live detection candidate and keeps existing exclusions', async () => {
+    const app = { appId: 'com.example.other', appName: 'Other Dictation' }
+    vi.mocked(pickMeetingIgnoredApp).mockResolvedValue(app)
+    const wrapper = mount(ScribeSettings, { props: { config, permissions: {} } })
+    await wrapper.get('[data-scribe-ignore-app]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('save')).toEqual([[{ ignoredApps: [...config.ignoredApps, app] }]])
+  })
+
+  it('offers the picker with no exclusions and saves nothing on cancellation', async () => {
+    vi.mocked(pickMeetingIgnoredApp).mockResolvedValue(null)
+    const wrapper = mount(ScribeSettings, { props: { config: { ...config, ignoredApps: [] }, permissions: {} } })
+    await wrapper.get('[data-scribe-ignore-app]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('save')).toBeUndefined()
+  })
+
+  it('does not add duplicate bundle IDs with different casing', async () => {
+    vi.mocked(pickMeetingIgnoredApp).mockResolvedValue({ appId: 'COM.EXAMPLE.DICTATE', appName: 'Dictation' })
+    const wrapper = mount(ScribeSettings, { props: { config, permissions: {} } })
+    await wrapper.get('[data-scribe-ignore-app]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('save')).toBeUndefined()
+  })
+
+  it('blocks repeated picker requests and shows errors without changing exclusions', async () => {
+    let rejectPicker
+    vi.mocked(pickMeetingIgnoredApp).mockReturnValue(new Promise((_, reject) => { rejectPicker = reject }))
+    const wrapper = mount(ScribeSettings, { props: { config, permissions: {} } })
+    const button = wrapper.get('[data-scribe-ignore-app]')
+    await button.trigger('click')
+    expect(button.element.disabled).toBe(true)
+    await button.trigger('click')
+    expect(pickMeetingIgnoredApp).toHaveBeenCalledTimes(1)
+    rejectPicker(new Error('Cannot read the selected application'))
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Cannot read the selected application')
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(button.element.disabled).toBe(false)
+    await wrapper.setProps({ pending: { config: true } })
+    expect(button.element.disabled).toBe(true)
+  })
+
   const small = { id: 'whisper-small', title: 'Whisper Small', bytes: 487601967, status: 'installed' }
   const turbo = { id: 'whisper-large-v3-turbo-q5_0', title: 'Whisper Large v3 Turbo (Q5)', bytes: 574041195, status: 'available' }
   const permissions = { microphone: 'granted', systemAudio: 'granted' }

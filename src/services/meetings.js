@@ -10,6 +10,10 @@ const MAX_MEETING_TAGS = 64
 const MAX_MEETING_TAG_CHARS = 80
 const MAX_MEETING_TAG_BYTES = 160
 
+export async function pickMeetingIgnoredApp() {
+  return invoke('meetings_pick_ignored_app')
+}
+
 export async function loadMeetingSnapshot() {
   return normalizeMeetingSnapshot(await invoke('meetings_snapshot'))
 }

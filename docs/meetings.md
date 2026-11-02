@@ -14,7 +14,9 @@ enabled, replaces listeners after microphone device changes, retries failed
 registration, and clears errors after recovery. Detection end, dismissal,
 disabling, and shutdown remove the owned notification, including a late delivery.
 
-Scribe saves app exclusions by bundle ID in native configuration.
+Scribe saves app exclusions by bundle ID in native configuration. Settings can
+add an exclusion through the native `.app` picker without microphone activity.
+The picker reads bundle metadata; it does not scan or launch installed apps.
 Automatic stop watches the app selected by the recording suggestion. A manual
 or prepared start can bind the sole non-excluded candidate present at start;
 no candidate or several candidates leave Stop manual. The binding belongs to

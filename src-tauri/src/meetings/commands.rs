@@ -1284,6 +1284,74 @@ pub async fn meetings_export(
 }
 
 #[tauri::command]
+pub async fn meetings_pick_ignored_app(
+    app: tauri::AppHandle,
+) -> Result<Option<super::runtime::MeetingIgnoredApp>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        run_blocking("meeting app picker", move || {
+            let Some(path) = app
+                .dialog()
+                .file()
+                .set_title("Ignore app in Scribe")
+                .set_directory("/Applications")
+                .add_filter("Applications", &["app"])
+                .blocking_pick_file()
+            else {
+                return Ok(None);
+            };
+            let path = path.into_path().map_err(|error| error.to_string())?;
+            ignored_app_from_bundle(&path).map(Some)
+        })
+        .await
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        Err("App selection is available on macOS only".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn ignored_app_from_bundle(
+    path: &std::path::Path,
+) -> Result<super::runtime::MeetingIgnoredApp, String> {
+    use objc2_foundation::{NSBundle, NSString};
+    if path.extension().and_then(|value| value.to_str()) != Some("app") || !path.is_dir() {
+        return Err("Select an application (.app)".into());
+    }
+    let bundle = NSBundle::bundleWithPath(&NSString::from_str(&path.to_string_lossy()))
+        .ok_or("Cannot read the selected application")?;
+    let app_id = bundle
+        .bundleIdentifier()
+        .ok_or("The selected application has no bundle ID")?
+        .to_string();
+    let app_name = ["CFBundleDisplayName", "CFBundleName"]
+        .into_iter()
+        .find_map(|key| {
+            bundle
+                .objectForInfoDictionaryKey(&NSString::from_str(key))
+                .and_then(|value| {
+                    value
+                        .downcast_ref::<NSString>()
+                        .map(|name| name.to_string())
+                })
+                .filter(|name| !name.trim().is_empty())
+        })
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        });
+    Ok(super::runtime::MeetingIgnoredApp {
+        app_id,
+        app_name: app_name.trim().into(),
+    })
+}
+
+#[tauri::command]
 pub async fn meetings_update_config(
     runtime: tauri::State<'_, MeetingRuntime>,
     patch: MeetingConfigPatch,
@@ -1694,5 +1762,48 @@ mod consent_tests {
             Some("CoreAudio:default")
         );
         assert!(missing.fallback_reason.unwrap().contains("unavailable"));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod app_picker_tests {
+    use super::ignored_app_from_bundle;
+
+    fn bundle(root: &std::path::Path, name: &str, metadata: &str) -> std::path::PathBuf {
+        let path = root.join(format!("{name}.app"));
+        std::fs::create_dir_all(path.join("Contents")).unwrap();
+        std::fs::write(path.join("Contents/Info.plist"), format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>{metadata}</dict></plist>"
+        )).unwrap();
+        path
+    }
+
+    #[test]
+    fn reads_app_identity_and_name_without_running_it() {
+        let root = tempfile::tempdir().unwrap();
+        for (name, extra, expected) in [
+            ("Display", "<key>CFBundleDisplayName</key><string>Dictation</string><key>CFBundleName</key><string>Internal</string>", "Dictation"),
+            ("Named", "<key>CFBundleName</key><string>Dictation</string>", "Dictation"),
+            ("Fallback", "", "Fallback"),
+        ] {
+            let path = bundle(root.path(), name, &format!("<key>CFBundleIdentifier</key><string>com.example.{name}</string>{extra}"));
+            let app = ignored_app_from_bundle(&path).unwrap();
+            assert_eq!(app.app_id, format!("com.example.{name}"));
+            assert_eq!(app.app_name, expected);
+        }
+    }
+
+    #[test]
+    fn rejects_non_apps_and_apps_without_identity() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(ignored_app_from_bundle(root.path()).is_err());
+        let path = bundle(
+            root.path(),
+            "MissingID",
+            "<key>CFBundleName</key><string>Dictation</string>",
+        );
+        assert!(ignored_app_from_bundle(&path)
+            .unwrap_err()
+            .contains("bundle ID"));
     }
 }

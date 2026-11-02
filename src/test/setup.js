@@ -93,7 +93,7 @@ const VALID_TAURI_COMMANDS = new Set([
   'meetings_issue_start_consent',
   'meetings_start', 'meetings_signal_stop', 'meetings_stop', 'meetings_set_mic_muted',
   'meetings_update', 'meetings_decide_kg', 'meetings_retry_job', 'meetings_run_summary', 'meetings_follow_up_context', 'meetings_retranscribe', 'meetings_delete',
-  'meetings_export', 'meetings_file_to_graph', 'meetings_update_config', 'meetings_set_api_key',
+  'meetings_export', 'meetings_file_to_graph', 'meetings_update_config', 'meetings_pick_ignored_app', 'meetings_set_api_key',
   'meetings_clear_api_key', 'meetings_install_model', 'meetings_delete_model',
   // first-party Tracker
   'tracker_status', 'tracker_config_update', 'tracker_set_enabled', 'tracker_set_armed',

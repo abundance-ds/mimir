@@ -1351,6 +1351,7 @@ pub fn run() {
             meetings::commands::meetings_delete,
             meetings::commands::meetings_export,
             meetings::commands::meetings_update_config,
+            meetings::commands::meetings_pick_ignored_app,
             meetings::commands::meetings_set_api_key,
             meetings::commands::meetings_clear_api_key,
             meetings::commands::meetings_install_model,

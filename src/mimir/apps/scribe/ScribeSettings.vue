@@ -45,8 +45,18 @@
             @change="save({ detectionEnabled: $event.target.checked })"
           />
         </label>
-        <div v-if="config.ignoredApps?.length" data-scribe-ignored-apps class="mt-3 border-t border-rule-light pt-3">
-          <span class="scribe-settings-label">Ignored apps</span>
+        <div data-scribe-ignored-apps class="mt-3 border-t border-rule-light pt-3">
+          <div class="flex items-center justify-between gap-3">
+            <span class="scribe-settings-label">Ignored apps</span>
+            <button
+              type="button"
+              data-scribe-ignore-app
+              class="scribe-settings-button shrink-0"
+              :disabled="configPending || pickingApp"
+              @click="ignoreApp"
+            >Ignore app…</button>
+          </div>
+          <p v-if="appPickerError" class="mt-2 text-[10px] text-rem" role="alert">{{ appPickerError }}</p>
           <div v-for="app in config.ignoredApps" :key="app.appId" class="flex items-center gap-3 py-2 text-[10px]">
             <span class="min-w-0 flex-1 truncate">{{ app.appName }}</span>
             <button
@@ -521,6 +531,7 @@
 import { computed, ref, watch } from 'vue'
 import { IconX } from '@tabler/icons-vue'
 import ScribeSelect from './ScribeSelect.vue'
+import { pickMeetingIgnoredApp } from '../../../services/meetings.js'
 import {
   SUMMARY_TEMPLATE_OPTIONS,
   summaryAgentOptions as buildSummaryAgentOptions,
@@ -555,6 +566,26 @@ const emit = defineEmits([
   'openSystemAudioSettings',
   'checkAudio',
 ])
+
+const pickingApp = ref(false)
+const appPickerError = ref('')
+
+async function ignoreApp() {
+  if (configPending.value || pickingApp.value) return
+  pickingApp.value = true
+  appPickerError.value = ''
+  try {
+    const app = await pickMeetingIgnoredApp()
+    const ignoredApps = props.config.ignoredApps || []
+    if (app && !ignoredApps.some(item => item.appId.toLowerCase() === app.appId.toLowerCase())) {
+      save({ ignoredApps: [...ignoredApps, app] })
+    }
+  } catch (error) {
+    appPickerError.value = String(error?.message || error)
+  } finally {
+    pickingApp.value = false
+  }
+}
 
 const settingsRoot = ref(null)
 const customUrl = ref(props.config.customUrl)
