@@ -7,6 +7,12 @@ const MAX_ATTACHMENT_BYTES: usize = 50 * 1024 * 1024;
 // Full messages can contain embedded attachment data. Bound the encoded response too.
 const MAX_MESSAGE_BYTES: usize = MAX_ATTACHMENT_BYTES * 4 / 3 + 1024 * 1024;
 
+#[derive(Clone, Copy)]
+enum PartUse {
+    MessageText,
+    Attachment,
+}
+
 impl ConnectionRuntime {
     async fn gmail_json(&self, input: &Value, path: &str) -> Result<Value, String> {
         let response = self
@@ -55,7 +61,9 @@ impl ConnectionRuntime {
         let mut text_sections = Vec::new();
         for part in body_parts {
             let id = required_json_string(message, "id")?;
-            let bytes = self.gmail_part_bytes(input, &id, part).await?;
+            let bytes = self
+                .gmail_part_bytes(input, &id, part, PartUse::MessageText)
+                .await?;
             let text = text::body_text(part, &bytes);
             if !text.is_empty() {
                 text_sections.push(text);
@@ -107,7 +115,9 @@ impl ConnectionRuntime {
         let file = if let Some(file) = target.cached(Some(size), None)? {
             file
         } else {
-            let bytes = self.gmail_part_bytes(input, &id, part).await?;
+            let bytes = self
+                .gmail_part_bytes(input, &id, part, PartUse::Attachment)
+                .await?;
             target.save(&bytes)?
         };
         Ok(json!({"messageId": id, "partId": part_id, "attachment": file}))
@@ -118,8 +128,17 @@ impl ConnectionRuntime {
         input: &Value,
         id: &str,
         part: &Value,
+        usage: PartUse,
     ) -> Result<Vec<u8>, String> {
-        let expected_size = part_size(part)?;
+        let context = |error| {
+            let kind = match usage {
+                PartUse::MessageText => "text",
+                PartUse::Attachment => "attachment",
+            };
+            let part_id = part["partId"].as_str().unwrap_or("unknown");
+            format!("Gmail message {id}, {kind} part {part_id:?}: {error}")
+        };
+        let expected_size = part_size(part).map_err(&context)?;
         let external;
         let body = if let Some(attachment_id) =
             part.pointer("/body/attachmentId").and_then(Value::as_str)
@@ -144,7 +163,7 @@ impl ConnectionRuntime {
         } else {
             part.get("body").ok_or("Gmail part body is missing.")?
         };
-        decode_part(body, expected_size)
+        decode_part(body, expected_size, usage).map_err(context)
     }
 }
 
@@ -154,26 +173,35 @@ fn part_size(part: &Value) -> Result<u64, String> {
         .and_then(Value::as_u64)
         .ok_or("Gmail part size is missing.")?;
     if size > MAX_ATTACHMENT_BYTES as u64 {
-        return Err("Gmail attachment exceeds the 50 MiB limit.".into());
+        return Err("Gmail part exceeds the 50 MiB limit.".into());
     }
     Ok(size)
 }
 
-fn decode_part(body: &Value, expected_size: u64) -> Result<Vec<u8>, String> {
+fn decode_part(body: &Value, expected_size: u64, usage: PartUse) -> Result<Vec<u8>, String> {
     let data = body
         .get("data")
         .and_then(Value::as_str)
         .ok_or("Gmail part data is missing.")?;
     if data.len() > MAX_MESSAGE_BYTES || expected_size > MAX_ATTACHMENT_BYTES as u64 {
-        return Err("Gmail attachment exceeds the 50 MiB limit.".into());
+        return Err("Gmail part exceeds the 50 MiB limit.".into());
     }
     let bytes = URL_SAFE_NO_PAD
         .decode(data.trim_end_matches('='))
-        .map_err(|_| "Gmail attachment has invalid base64url data.".to_string())?;
-    if bytes.len() as u64 != expected_size
-        || body.get("size").and_then(Value::as_u64) != Some(expected_size)
+        .map_err(|_| "Gmail part has invalid base64url data.".to_string())?;
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err("Gmail part exceeds the 50 MiB limit.".into());
+    }
+    // Gmail can convert text to UTF-8 while retaining the original MIME size.
+    // Downloads must still match their metadata before entering the file cache.
+    if matches!(usage, PartUse::Attachment)
+        && (bytes.len() as u64 != expected_size
+            || body.get("size").and_then(Value::as_u64) != Some(expected_size))
     {
-        return Err("Gmail attachment size does not match its metadata.".into());
+        return Err(format!(
+            "Gmail attachment size does not match its metadata: expected {expected_size} bytes, received {} bytes, response size {}.",
+            bytes.len(), body.get("size").unwrap_or(&Value::Null)
+        ));
     }
     Ok(bytes)
 }

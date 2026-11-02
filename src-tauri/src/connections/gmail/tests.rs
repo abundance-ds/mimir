@@ -14,8 +14,34 @@ fn encoded_body(mime: &str, content_type: &str, bytes: &[u8]) -> Value {
     part
 }
 
+fn converted_body(mime: &str, content_type: &str, text: &str, original_size: usize) -> Value {
+    let mut part = encoded_body(mime, content_type, text.as_bytes());
+    part["body"]["size"] = json!(original_size);
+    part
+}
+
 #[test]
-fn mail_text_decodes_legacy_charsets_and_quoted_mime_parameters() {
+fn converted_mail_keeps_utf8_despite_original_charset_and_size() {
+    for (charset, text, original_size) in [
+        ("iso-8859-1", "Grüße", 5),
+        ("windows-1252", "“10 €”", 6),
+        ("shift_jis", "日本", 4),
+        ("unknown", "café", 4),
+    ] {
+        let part = converted_body(
+            "text/plain",
+            &format!("text/plain; charset={charset}"),
+            text,
+            original_size,
+        );
+        let bytes = decode_part(&part["body"], original_size as u64, PartUse::MessageText).unwrap();
+        assert_eq!(text::body_text(&part, &bytes), text, "{charset}");
+        assert!(decode_part(&part["body"], original_size as u64, PartUse::Attachment).is_err());
+    }
+}
+
+#[test]
+fn mail_text_fallback_decodes_legacy_charsets_and_quoted_mime_parameters() {
     for (header, bytes, expected) in [
         (
             "text/plain; charset=iso-8859-1",
@@ -123,12 +149,12 @@ fn html_mail_repairs_unclosed_tags_and_keeps_literal_angle_brackets() {
 }
 
 #[tokio::test]
-async fn read_decodes_each_text_part_with_its_own_charset() {
+async fn read_preserves_converted_text_with_original_charset_and_size() {
     let message = json!({"id":"m1", "payload":{
         "mimeType":"multipart/mixed", "headers":[{"name":"Content-Type", "value":"multipart/mixed; charset=utf-8"}],
         "parts":[
-            encoded_body("text/plain", "text/plain; charset=iso-8859-1", b"Gr\xfc\xdfe"),
-            encoded_body("TEXT/HTML", "text/html; charset=windows-1252", b"<style>noise</style><p>10 \x80 &amp; tax</p>")
+            converted_body("text/plain", "text/plain; charset=iso-8859-1", "Grüße", 5),
+            converted_body("TEXT/HTML", "text/html; charset=windows-1252", "<style>noise</style><p>10 € &amp; tax</p>", b"<style>noise</style><p>10 \x80 &amp; tax</p>".len())
         ]
     }});
     let (root, server) = google_responses(vec![(200, serde_json::to_vec(&message).unwrap())]).await;
@@ -225,16 +251,17 @@ async fn read_keeps_body_separate_from_attachments_and_preserves_compact_labels(
 
 #[tokio::test]
 async fn thread_read_fetches_external_body_without_downloading_attachments() {
-    let thread = json!({"id":"t1", "messages":[{"id":"m1", "payload": {
+    let thread = json!({"id":"t1", "messages":[
+        {"id":"plain", "payload":body("text/plain", b"First")},
+        {"id":"m1", "payload": {
         "partId":"", "mimeType":"text/plain", "body":{"attachmentId":"body-id","size":5},
         "headers":[{"name":"Content-Type", "value":"text/plain; charset=iso-8859-1"}]
-    }}]});
+    }}, {"id":"last", "payload":body("text/plain", b"Last")} ]});
     let (root, server) = google_responses(vec![
         (200, serde_json::to_vec(&thread).unwrap()),
         (
             200,
-            serde_json::to_vec(&json!({"size":5,"data":URL_SAFE_NO_PAD.encode(b"Gr\xfc\xdfe")}))
-                .unwrap(),
+            serde_json::to_vec(&json!({"size":7,"data":URL_SAFE_NO_PAD.encode("Grüße")})).unwrap(),
         ),
     ])
     .await;
@@ -243,8 +270,10 @@ async fn thread_read_fetches_external_body_without_downloading_attachments() {
             .execute("gmail.read", json!({"thread_id":"t1"}))
             .await
             .unwrap();
-        assert_eq!(result["messages"][0]["body"], "Grüße");
-        assert_eq!(result["messages"][0]["attachments"], json!([]));
+        assert_eq!(result["messages"][0]["body"], "First");
+        assert_eq!(result["messages"][1]["body"], "Grüße");
+        assert_eq!(result["messages"][1]["attachments"], json!([]));
+        assert_eq!(result["messages"][2]["body"], "Last");
     })
     .await;
     let requests = server.await.unwrap();
@@ -407,11 +436,42 @@ fn contains_file(path: &std::path::Path) -> bool {
 
 #[test]
 fn decoding_checks_sizes_and_accepts_empty_and_padded_data() {
-    assert_eq!(decode_part(&json!({"size":0,"data":""}), 0).unwrap(), b"");
     assert_eq!(
-        decode_part(&json!({"size":1,"data":"YQ=="}), 1).unwrap(),
+        decode_part(&json!({"size":0,"data":""}), 0, PartUse::Attachment).unwrap(),
+        b""
+    );
+    assert_eq!(
+        decode_part(&json!({"size":1,"data":"YQ=="}), 1, PartUse::Attachment).unwrap(),
         b"a"
     );
     assert!(part_size(&json!({"body":{"size":MAX_ATTACHMENT_BYTES+1}})).is_err());
-    assert!(decode_part(&json!({"size":1,"data":"YQ"}), 2).is_err());
+    assert!(decode_part(&json!({"size":1,"data":"YQ"}), 2, PartUse::Attachment).is_err());
+}
+
+#[test]
+fn text_size_tolerance_does_not_accept_bad_base64_or_oversized_bytes() {
+    assert!(decode_part(&json!({"size":1,"data":"!"}), 1, PartUse::MessageText).is_err());
+    assert!(decode_part(
+        &json!({"size":1,"data":"YQ"}),
+        MAX_ATTACHMENT_BYTES as u64 + 1,
+        PartUse::MessageText
+    )
+    .is_err());
+    let data = URL_SAFE_NO_PAD.encode(vec![b'a'; MAX_ATTACHMENT_BYTES + 1]);
+    let error = decode_part(&json!({"size":1,"data":data}), 1, PartUse::MessageText).unwrap_err();
+    assert!(error.contains("50 MiB"));
+}
+
+#[tokio::test]
+async fn text_read_errors_identify_message_and_part() {
+    let message = json!({"id":"bad-message", "payload":{
+        "partId":"0.1", "mimeType":"text/plain", "body":{"size":1,"data":"!"}
+    }});
+    let error = runtime()
+        .gmail_message(&json!({}), &message)
+        .await
+        .unwrap_err();
+    assert!(error.contains("message bad-message, text part \"0.1\""));
+    assert!(error.contains("invalid base64url"));
+    assert!(!error.contains("attachment"));
 }

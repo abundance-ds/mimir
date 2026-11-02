@@ -156,10 +156,14 @@ type, size, and inline status. Use `gmail_download {message_id, part_id}` to
 save one attachment; an empty `part_id` selects a root attachment. The tool
 handles embedded data and separate attachment bodies. Mail text excludes
 attachments, preserves mixed text sections, and selects one alternative with
-plain text preferred. It can load a separately stored body. Each text part uses
-its MIME character set; a Unicode byte-order mark takes priority. Missing or
-unknown character sets use UTF-8. Invalid byte sequences become replacement
-characters. HTML text conversion decodes entities, removes `head`, `style`,
+plain text preferred. It can load a separately stored body. Gmail can convert
+text to UTF-8 while retaining the original MIME charset and byte count. Reads
+preserve valid UTF-8 and permit text-size differences. Non-UTF-8 text falls back
+to its declared charset, with a Unicode byte-order mark taking priority; missing
+or unknown charsets use UTF-8. Invalid byte sequences become replacement
+characters. Attachment downloads still require exact size matches. Both paths
+enforce the actual 50 MiB byte limit. HTML text conversion decodes entities,
+removes `head`, `style`,
 `script`, `template`, and `noscript` content, and keeps paragraph and line breaks.
 It does not load remote content. Attachment downloads keep the original bytes.
 The attachment limit is 50 MiB; full message and thread responses also have a
