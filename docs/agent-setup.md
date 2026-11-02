@@ -25,6 +25,11 @@ connection while preserving unrelated client configuration:
 A conflicting unrelated entry with the same name is an error. Resume uses the
 exact recorded session and launch policy, never an implicit “latest” session.
 
+The Pi extension adds `/clear` as an alias for `/new`. It calls Pi's
+`ctx.newSession()` without options, so Pi owns cancellation, active-response
+abort, and session replacement. The old Pi session remains available; this
+command does not delete files or clear Mimir Activity history.
+
 Antigravity inherits the Activity URL through its proxy process environment.
 Its separate configuration preserves unrelated entries and refuses a conflicting
 or disabled `mimir_workbench` entry. The shared Scratchpad directory is added

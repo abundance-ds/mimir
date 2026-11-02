@@ -97,6 +97,13 @@ export default function mimirTools(pi: ExtensionAPI) {
     await discover();
   });
 
+  pi.registerCommand("clear", {
+    description: "Start a new session (same as /new).",
+    async handler(_args, ctx) {
+      await ctx.newSession();
+    },
+  });
+
   pi.registerCommand("mimir-refresh", {
     description: "Discover tools currently exposed by the attached Mimir workbench.",
     async handler(_args, ctx) {
