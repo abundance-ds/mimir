@@ -125,7 +125,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useSettingsStore } from '../../../stores/settings.js'
 import { getAiKeyStatus, setAiApiKey, getModelRegistry } from '../../../services/ai/client.js'
-import { ghostModels, modelDisplayName, providerConfigured, resolveGhostDefault } from '../../../services/ai/modelControls.js'
+import { ghostModels, modelDisplayName, normalizeModelId, providerConfigured, resolveGhostDefault } from '../../../services/ai/modelControls.js'
 import { IconChevronDown, IconCheck, IconInfoCircle } from '@tabler/icons-vue'
 import IconProviderAnthropic from '../../icons/IconProviderAnthropic.vue'
 import IconProviderOpenAI from '../../icons/IconProviderOpenAI.vue'
@@ -252,10 +252,13 @@ onMounted(async () => {
 
 function ensureGhostModelSelected() {
   if (!registry.value) return
-  const current = settings.aiGhostModel
+  const current = normalizeModelId(settings.aiGhostModel, registry.value)
   const currentOk = current && current !== 'auto'
     && providerConfigured(keyStatuses.value, ghostModels(registry.value).find(m => m.id === current)?.provider)
-  if (currentOk) return
+  if (currentOk) {
+    if (current !== settings.aiGhostModel) settings.set('aiGhostModel', current)
+    return
+  }
   const best = resolveGhostDefault(registry.value, keyStatuses.value)
   settings.set('aiGhostModel', best?.id || 'auto')
 }

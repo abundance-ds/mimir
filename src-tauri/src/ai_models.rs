@@ -16,7 +16,7 @@ pub struct ModelRegistry {
     pub providers: HashMap<String, AiProviderConfig>,
     #[serde(default, alias = "autoOrder")]
     pub defaults: ModelDefaults,
-    #[serde(default)]
+    #[serde(default, rename = "legacyIds", alias = "legacy_ids")]
     pub legacy_ids: HashMap<String, String>,
 }
 
@@ -49,6 +49,8 @@ pub struct AiModelConfig {
     pub model: String,
     #[serde(default = "default_context_window")]
     pub context_window: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_output_tokens: Option<u32>,
     #[serde(default)]
     pub capabilities: AiModelCapabilities,
     #[serde(default)]
@@ -60,6 +62,8 @@ pub struct AiModelConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AiModelCapabilities {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temperature: Option<bool>,
     #[serde(default)]
     pub text: bool,
     #[serde(default)]
@@ -241,6 +245,11 @@ pub fn resolve_model(
     model_id: Option<&str>,
 ) -> Result<AiModelConfig, String> {
     if let Some(id) = model_id.filter(|id| !id.trim().is_empty() && id != &"auto") {
+        let id = registry
+            .legacy_ids
+            .get(id)
+            .map(String::as_str)
+            .unwrap_or(id);
         return registry
             .models
             .iter()
@@ -288,6 +297,78 @@ fn parse_default_registry() -> Result<ModelRegistry, serde_json::Error> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn catalog_aliases_resolve_for_native_and_renderer_requests() {
+        let registry = parse_default_registry().unwrap();
+        assert!(!registry.legacy_ids.is_empty());
+        for (old_id, current_id) in &registry.legacy_ids {
+            for feature in ["rewrite", "ghost"] {
+                let model = resolve_model(&registry, feature, Some(old_id)).unwrap();
+                assert_eq!(&model.id, current_id);
+            }
+        }
+
+        let serialized = serde_json::to_value(&registry).unwrap();
+        assert_eq!(serialized["legacyIds"]["gpt-5.4-nano"], "gpt-6-luna");
+        assert!(serialized.get("legacy_ids").is_none());
+        let old: ModelRegistry = serde_json::from_value(serde_json::json!({
+            "version": 7, "models": [], "providers": {},
+            "legacy_ids": {"old": "new"}
+        }))
+        .unwrap();
+        assert_eq!(old.legacy_ids["old"], "new");
+    }
+
+    #[test]
+    fn catalog_upgrade_replaces_old_models_and_keeps_custom_models() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("models.json");
+        let defaults = parse_default_registry().unwrap();
+        let mut old = defaults.clone();
+        old.version = 7;
+        old.models = defaults
+            .legacy_ids
+            .keys()
+            .map(|id| {
+                let mut model = defaults.models[0].clone();
+                model.id = id.clone();
+                model.model = id.clone();
+                model
+            })
+            .collect();
+        let mut custom = defaults.models[0].clone();
+        custom.id = "custom-model".to_string();
+        custom.model = "custom-provider-model".to_string();
+        old.models.push(custom);
+        write_json_atomic(&path, &old).unwrap();
+
+        let migrated = load_registry_at(&path).unwrap();
+        assert_eq!(migrated.version, defaults.version);
+        assert_eq!(migrated.models.len(), defaults.models.len() + 1);
+        assert!(migrated
+            .models
+            .iter()
+            .all(|model| !defaults.legacy_ids.contains_key(&model.id)));
+        assert_eq!(
+            resolve_model(&migrated, "ghost", Some("gpt-5.4-nano"))
+                .unwrap()
+                .id,
+            "gpt-6-luna"
+        );
+        assert_eq!(
+            resolve_model(&migrated, "rewrite", Some("custom-model"))
+                .unwrap()
+                .model,
+            "custom-provider-model"
+        );
+        // A second load must preserve the migrated catalog and request constraints.
+        let reloaded = load_registry_at(&path).unwrap();
+        assert_eq!(
+            serde_json::to_value(migrated).unwrap(),
+            serde_json::to_value(reloaded).unwrap()
+        );
+    }
 
     #[test]
     fn missing_registry_materializes_atomically() {

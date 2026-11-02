@@ -1,6 +1,6 @@
 import { getModelRegistry } from './client'
 import { createAiBridgeFetch } from './bridgeFetch'
-import { controlForModel, resolveFeatureDefault } from './modelControls'
+import { controlForModel, findModel, resolveFeatureDefault } from './modelControls'
 
 const DUMMY_KEY = 'mimir-local-key'
 
@@ -37,7 +37,7 @@ export async function createSdkModel({
     throw new Error(`Missing provider config for ${modelConfig.provider}`)
   }
 
-  const fetch = createAiBridgeFetch({
+  const bridgeFetch = createAiBridgeFetch({
     feature,
     provider: modelConfig.provider,
     modelId: modelConfig.id,
@@ -45,6 +45,17 @@ export async function createSdkModel({
     correlationPrefix,
   })
   const baseURL = providerBaseUrl(modelConfig.provider, providerConfig.url)
+
+  // The Anthropic SDK omits thinking:disabled. New Haiku defaults to thinking
+  // when it is absent. Restore the explicit choice for models that allow None.
+  const fetch = modelConfig.provider === 'anthropic'
+    && modelConfig.control?.options?.some(option => option.id === 'none')
+    ? (url, init) => {
+      const body = JSON.parse(init.body)
+      body.thinking ??= { type: 'disabled' }
+      return bridgeFetch(url, { ...init, body: JSON.stringify(body) })
+    }
+    : bridgeFetch
 
   const createFn = await loadProvider(modelConfig.provider)
   return {
@@ -55,8 +66,8 @@ export async function createSdkModel({
 }
 
 export function resolveModel(registry, feature = 'chat', modelId = null) {
-  if (modelId) {
-    const model = registry.models?.find((item) => item.id === modelId)
+  if (modelId && modelId !== 'auto') {
+    const model = findModel(registry, modelId)
     if (!model) throw new Error(`Unknown AI model id: ${modelId}`)
     return model
   }
@@ -105,13 +116,15 @@ export function buildProviderOptions(modelConfig, controlId = null) {
     }
   }
 
-  if (modelConfig?.provider === 'openai' && modelConfig?.capabilities?.reasoning) {
-    options.openai = {
-      reasoningEffort: selected?.providerValue || selectedId || 'medium',
-      store: false,
-    }
-    if ((selected?.providerValue || selectedId) !== 'none') {
-      options.openai.reasoningSummary = 'auto'
+  if (modelConfig?.provider === 'openai') {
+    options.openai = { store: false }
+    if (modelConfig.capabilities?.reasoning) {
+      // Use catalog capabilities for models released after this SDK version.
+      options.openai.forceReasoning = true
+      options.openai.reasoningEffort = selected?.providerValue || selectedId || 'medium'
+      if (options.openai.reasoningEffort !== 'none') {
+        options.openai.reasoningSummary = 'auto'
+      }
     }
   }
 

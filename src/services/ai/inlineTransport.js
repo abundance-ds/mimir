@@ -65,8 +65,8 @@ export function createInlineAITransport(getConfig) {
         instructions: config.system,
         tools,
         stopWhen: stepCountIs(config.maxSteps || 4),
-        maxOutputTokens: config.maxOutputTokens || 2000,
-        temperature: config.temperature ?? 0.3,
+        maxOutputTokens: Math.max(config.maxOutputTokens || 2000, modelConfig.minOutputTokens || 0),
+        temperature: modelConfig.capabilities?.temperature === false ? undefined : config.temperature ?? 0.3,
         providerOptions: buildProviderOptions(modelConfig, config.controlId),
         onStepFinish(event) {
           if (event.usage) config.onUsage?.(normalizeSdkUsage(event.usage, modelConfig), modelConfig)

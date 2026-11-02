@@ -194,6 +194,23 @@ describe('AISection', () => {
     expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Fast')
   })
 
+  it('migrates a saved ghost choice before applying the default order', async () => {
+    getModelRegistry.mockResolvedValue({
+      ...registry,
+      legacyIds: { 'old-claude-fast': 'claude-fast' },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useSettingsStore()
+    store.set('aiGhostModel', 'old-claude-fast')
+
+    const wrapper = mount(AISection, { global: { plugins: [pinia] } })
+    await flushPromises()
+
+    expect(store.aiGhostModel).toBe('claude-fast')
+    expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Fast')
+  })
+
   it('lists ghost models, disables unconfigured providers, and applies a selection', async () => {
     const { wrapper, store } = await render()
 

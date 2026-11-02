@@ -24,10 +24,20 @@ pub fn build_provider_request(
     provider: &AiProviderConfig,
     api_key: &str,
 ) -> Result<ProviderRequest, String> {
+    let mut request = request.clone();
+    request.max_output_tokens = Some(
+        request
+            .max_output_tokens
+            .unwrap_or(1200)
+            .max(model.min_output_tokens.unwrap_or(0)),
+    );
+    if model.capabilities.temperature == Some(false) {
+        request.temperature = None;
+    }
     match model.provider.as_str() {
-        "anthropic" => build_anthropic_request(request, model, provider, api_key),
-        "openai" => build_openai_request(request, model, provider, api_key),
-        "google" => build_google_request(request, model, provider, api_key),
+        "anthropic" => build_anthropic_request(&request, model, provider, api_key),
+        "openai" => build_openai_request(&request, model, provider, api_key),
+        "google" => build_google_request(&request, model, provider, api_key),
         other => Err(format!("Unsupported AI provider: {}", other)),
     }
 }
@@ -163,8 +173,13 @@ fn build_openai_request(
             }
         }
     }
-    if let Some(temperature) = request.temperature {
-        body["temperature"] = json!(temperature);
+    if body["reasoning"]["effort"]
+        .as_str()
+        .is_none_or(|effort| effort == "none")
+    {
+        if let Some(temperature) = request.temperature {
+            body["temperature"] = json!(temperature);
+        }
     }
     if request.response_format.as_deref() == Some("json") {
         body["text"] = json!({ "format": { "type": "json_object" } });
@@ -520,6 +535,96 @@ mod tests {
             "provider": "anthropic",
             "model": "claude-test-1"
         }))
+    }
+
+    #[test]
+    fn current_ghost_models_keep_small_json_requests_and_low_reasoning() {
+        let registry: crate::ai_models::ModelRegistry =
+            serde_json::from_str(include_str!("../resources/ai-models.json")).unwrap();
+        let mut req = request(vec![message("user", "Return a JSON suggestion.")]);
+        req.feature = "ghost".to_string();
+        req.response_format = Some("json".to_string());
+        req.max_output_tokens = Some(700);
+        req.temperature = Some(0.35);
+        for id in &registry.defaults.ghost {
+            let model = crate::ai_models::resolve_model(&registry, "ghost", Some(id)).unwrap();
+            let built =
+                build_provider_request(&req, &model, &registry.providers[&model.provider], "KEY")
+                    .unwrap();
+            match model.provider.as_str() {
+                "anthropic" => {
+                    assert_eq!(built.body["model"], "claude-haiku-5-5");
+                    assert_eq!(built.body["max_tokens"], 700);
+                    assert_eq!(built.body["thinking"]["type"], "disabled");
+                    // Current Haiku rejects temperature even with thinking disabled.
+                    assert!(built.body.get("temperature").is_none());
+                }
+                "openai" => {
+                    assert_eq!(built.body["model"], "gpt-6-luna");
+                    assert_eq!(built.body["max_output_tokens"], 700);
+                    assert_eq!(built.body["reasoning"]["effort"], "none");
+                    assert_eq!(built.body["text"]["format"]["type"], "json_object");
+                }
+                "google" => {
+                    assert!(built.url.contains(&format!("/{}:generateContent", id)));
+                    assert_eq!(built.body["generationConfig"]["maxOutputTokens"], 700);
+                    assert_eq!(
+                        built.body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+                        "minimal"
+                    );
+                    assert_eq!(
+                        built.body["generationConfig"]["responseMimeType"],
+                        "application/json"
+                    );
+                }
+                provider => panic!("Unexpected ghost provider: {provider}"),
+            }
+        }
+    }
+
+    #[test]
+    fn current_models_apply_request_constraints_for_each_control() {
+        let registry: crate::ai_models::ModelRegistry =
+            serde_json::from_str(include_str!("../resources/ai-models.json")).unwrap();
+        let mut req = request(vec![message("user", "Edit this.")]);
+        req.max_output_tokens = Some(2000);
+        req.temperature = Some(0.3);
+        for model in &registry.models {
+            for option in model.control.iter().flat_map(|control| &control.options) {
+                req.provider_options = Some(json!({"controlId": option.id}));
+                let built = build_provider_request(
+                    &req,
+                    model,
+                    &registry.providers[&model.provider],
+                    "KEY",
+                )
+                .unwrap();
+                match model.provider.as_str() {
+                    "anthropic" => {
+                        assert!(built.body.get("temperature").is_none(), "{}", model.id);
+                        if option.id != "none" {
+                            assert_eq!(built.body["thinking"]["type"], "adaptive");
+                            assert_eq!(built.body["output_config"]["effort"], option.id);
+                        }
+                    }
+                    "openai" => {
+                        assert_eq!(built.body["reasoning"]["effort"], option.id);
+                        assert_eq!(built.body.get("temperature").is_some(), option.id == "none");
+                    }
+                    "google" => {
+                        assert_eq!(
+                            built.body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+                            option.id
+                        );
+                        if model.id == "gemini-4-argon" {
+                            assert_eq!(built.body["generationConfig"]["maxOutputTokens"], 32768);
+                            assert!(built.body["generationConfig"].get("temperature").is_none());
+                        }
+                    }
+                    provider => panic!("Unexpected provider: {provider}"),
+                }
+            }
+        }
     }
 
     #[test]
