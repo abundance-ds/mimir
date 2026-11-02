@@ -184,18 +184,7 @@ file loading. Run `cargo run --manifest-path src-tauri/Cargo.toml --example
 html_preview_smoke` on macOS to check the real Tauri protocol, local assets,
 scripts, and sandbox isolation in WKWebView. The native probe uses temporary
 files and does not start Mimir's normal services. It does not cover the full
-Workbench.
-
-To check tab shortcuts with a focused input in the isolated page:
-
-```bash
-bun build harness/html-preview-keyboard-native.js --target=browser --outfile=/tmp/mimir-html-keyboard-smoke.js
-MIMIR_HTML_PREVIEW_KEYBOARD_SCRIPT=/tmp/mimir-html-keyboard-smoke.js cargo run --manifest-path src-tauri/Cargo.toml --example html_preview_smoke
-```
-
-This mode uses the real native menu and focused-panel router. Cocoa key
-equivalents exercise the menu without global key injection or Accessibility
-permission. It also checks page-state retention and modal guards.
+Workbench or native keyboard routing.
 
 ## Proposal and Git review
 
