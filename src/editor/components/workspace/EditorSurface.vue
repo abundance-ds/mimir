@@ -94,6 +94,18 @@ defineExpose({
       changes: { from, to, insert: text },
     })
   },
+  replaceContent(text) {
+    if (!view.value) return false
+    const content = String(text).replace(/\r\n?/g, '\n')
+    if (content === view.value.state.doc.toString()) return false
+    view.value.dispatch({
+      changes: { from: 0, to: view.value.state.doc.length, insert: content },
+      selection: { anchor: 0 },
+      filter: false,
+      annotations: isolateHistory.of('full'),
+    })
+    return true
+  },
   getCursor() {
     if (!view.value) return null
     const sel = view.value.state.selection.main

@@ -294,6 +294,32 @@
             <span v-if="htmlAction === 'render' && browserOpenError" class="sr-only" role="alert">{{ browserOpenError }}</span>
         </div>
 
+        <div
+            v-if="agentsDefaultAction"
+            class="no-drag flex shrink-0 items-center"
+            :class="embedded ? 'mr-1 border-r border-rule pr-1' : ''"
+        >
+            <button
+                type="button"
+                data-editor-action="agents-default"
+                class="pane-icon-button sidebar-toggle"
+                :class="{ 'has-error': agentsDefaultError }"
+                :title="agentsDefaultError || agentsDefaultAction"
+                :aria-label="agentsDefaultAction"
+                :aria-busy="agentsDefaultBusy"
+                :disabled="agentsDefaultBusy"
+                @mousedown.prevent
+                @click="emit('agents-default')"
+            >
+                <component
+                    :is="agentsDefaultAction === 'Insert default' ? IconPlus : IconRestore"
+                    :size="15"
+                    :stroke-width="1.8"
+                    aria-hidden="true"
+                />
+            </button>
+        </div>
+
         <PaneSizeControls v-if="embedded" pane="editor" />
 
     </PaneBand>
@@ -316,7 +342,9 @@ import {
     IconDeviceFloppy,
     IconExternalLink,
     IconPlayerPlay,
+    IconPlus,
     IconRefresh,
+    IconRestore,
     IconFileDownload,
     IconFilePlus,
     IconFileText,
@@ -344,6 +372,9 @@ const props = defineProps({
     htmlError: { type: String, default: '' },
     browserOpening: { type: Boolean, default: false },
     browserOpenError: { type: String, default: '' },
+    agentsDefaultAction: { type: String, default: '' },
+    agentsDefaultBusy: { type: Boolean, default: false },
+    agentsDefaultError: { type: String, default: '' },
 });
 const emit = defineEmits([
     "new-file",
@@ -362,6 +393,7 @@ const emit = defineEmits([
     "reorder-tab",
     "html-action",
     "open-in-browser",
+    "agents-default",
 ]);
 
 const headerRef = ref(null);

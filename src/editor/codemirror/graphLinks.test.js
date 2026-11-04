@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import corpus from '../../../src-tauri/tests/fixtures/graph_links.json'
 import { graphLinkId, graphLinkMarkdown, graphMentionAt, graphReferencesIn, referenceSelection } from './graphLinkSyntax.js'
 import { createGraphCompletionSource, graphLinks } from './graphLinks.js'
+import { createEditorState } from './core.js'
 
 const views = []
 function stateFor(doc, extensions = []) {
@@ -169,6 +170,28 @@ describe('graph mention completion', () => {
     expect(completionStatus(view.state)).toBeNull()
   })
 
+  it.each(['@jo', '- @jo', '> @jo', '1. @jo'])('accepts a suggestion from the full Editor keyboard in %s', async doc => {
+    const links = graphLinks({
+      lookup: async () => [{ id: 'jolo', title: 'Jolo', kind: 'company' }, { id: 'jon', title: 'Jon', kind: 'person' }],
+      resolve: async () => [],
+    })
+    const view = new EditorView({
+      state: createEditorState({ doc, path: 'AGENTS.md', extensions: [links.extension] }),
+      parent: document.body,
+    })
+    views.push(view)
+    view.dispatch({ selection: { anchor: doc.length } })
+    view.focus()
+    startCompletion(view)
+    await vi.waitFor(() => expect(currentCompletions(view.state)).toHaveLength(2))
+    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowDown', 'Enter']) {
+      view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    }
+    expect(view.state.doc.toString()).toBe(doc.replace('@jo', '[Jon](mimir://graph/jon)'))
+    expect(view.hasFocus).toBe(true)
+    expect(completionStatus(view.state)).toBeNull()
+  })
+
   it('keeps the menu open when an autosave changes the graph revision', async () => {
     const { view, links } = makeView('@jo', { lookup: async () => [{ id: 'jon', title: 'Jon', kind: 'person' }] })
     view.dispatch({ selection: { anchor: 3 } })
@@ -201,6 +224,20 @@ describe('graph mention completion', () => {
 })
 
 describe('graph link rendering and source navigation', () => {
+  it('resolves links after the same extension is attached to a new document state', async () => {
+    const resolve = vi.fn(async ids => ids.map(id => ({ id, title: 'Current title', status: 'resolved' })))
+    const open = vi.fn()
+    const { view, links } = makeView('[Old title](mimir://graph/jon)', { resolve, open })
+    await settle()
+    view.setState(stateFor('Read [Old title](mimir://graph/jon)', [links.extension]))
+    await settle()
+    expect(resolve).toHaveBeenCalledTimes(2)
+    const link = view.dom.querySelector('[data-graph-target="jon"]')
+    expect(link.textContent).toBe('Current title')
+    link.click()
+    expect(open).toHaveBeenCalledWith('jon')
+  })
+
   it('leaves source frontmatter links visible and resolves only body links', async () => {
     const doc = '---\nsummary: "[Hidden](mimir://graph/hidden)"\n---\n\n[Visible](mimir://graph/visible)'
     const resolve = vi.fn(async () => [{ id: 'visible', status: 'resolved', title: 'Current title' }])

@@ -7,3 +7,10 @@ export function ensureWorkspaceAgentInstructions(workspace, template) {
     template: normalizeAgentsTemplate(template),
   })
 }
+
+export function renderWorkspaceAgentInstructions(workspace, template) {
+  return invoke('workspace_agents_render', {
+    workspace,
+    template: normalizeAgentsTemplate(template),
+  })
+}

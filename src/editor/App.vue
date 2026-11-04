@@ -18,6 +18,9 @@
       :html-error="htmlPreviews.active.value?.error || ''"
       :browser-opening="browserOpening"
       :browser-open-error="browserOpenError"
+      :agents-default-action="agentsDefaultAction"
+      :agents-default-busy="agentsDefaultBusy"
+      :agents-default-error="agentsDefaultError"
       @new-file="createBlankFile"
       @open-file="onOpenDialog"
       @save="onSave"
@@ -34,7 +37,10 @@
       @reorder-tab="onReorderTab"
       @html-action="onHtmlAction"
       @open-in-browser="onOpenInBrowser"
+      @agents-default="onAgentsDefault"
     />
+
+    <div v-if="agentsDefaultAction && agentsDefaultError" class="object-conflict" role="alert">{{ agentsDefaultError }}</div>
 
     <div v-if="scratchpadPending" class="pane-subbar flex items-center gap-2 px-3 text-xs text-ink-2" role="status">
       Scratchpad updated
@@ -105,7 +111,7 @@
           </div>
           <span class="graph-source-kind">{{ currentFile.graph.node?.kind || 'Graph entry' }}</span>
         </div>
-        <div v-if="currentFile?.graph && (graphViewError || (!isGraphDetails && currentFile.saveError))" class="object-conflict" role="alert">{{ graphViewError || currentFile.saveError }}</div>
+        <div v-if="(currentFile?.graph || isInstructionSource) && (graphViewError || (!isGraphDetails && currentFile.saveError))" class="object-conflict" role="alert">{{ graphViewError || currentFile.saveError }}</div>
         <div v-if="currentFile?.graph && !isGraphDetails && !currentFile.graph.node" class="graph-source-help" role="status">Fix the entry’s metadata in Source to use Details.</div>
         <EditorToolbar
           v-if="editorToolbarVisible && !gitReviewVisible && !scratchpadActive"
@@ -372,6 +378,7 @@ import { useDocumentBridge } from './composables/useDocumentBridge.js'
 import { isTauriRuntime, platformKind } from '../shared/platform.js'
 import { relativeTime } from '../shared/time.js'
 import { basename, parentPath } from '../shared/utils/path.js'
+import { renderWorkspaceAgentInstructions } from '../services/agentInstructions.js'
 import { readFile, openHtmlInBrowser } from '../services/fileSystem.js'
 import { useHtmlPreviews, isHtmlPath } from './composables/useHtmlPreviews.js'
 import HtmlPreview from './components/workspace/HtmlPreview.vue'
@@ -503,6 +510,8 @@ const textSurfaceRef = ref(null)
 const graphEditorTabRef = ref(null)
 const isGraphDetails = computed(() => currentFile.value?.kind === 'graph')
 const isGraphSource = computed(() => currentFile.value?.kind === 'text' && Boolean(currentFile.value?.graph) && !currentFile.value.graph.unavailable)
+const isInstructionSource = computed(() => currentFile.value?.kind === 'text'
+  && ['agents.md', 'agent.md', 'skill.md'].includes(basename(currentFile.value.path).toLowerCase()))
 const editorSurfaceRef = computed(() => isGraphDetails.value || htmlPreviewVisible.value ? null : textSurfaceRef.value)
 const graphViewError = ref('')
 const graphViewBusy = ref(false)
@@ -846,12 +855,12 @@ function openMarkdownUrlLink(target) {
 
 const sourceGraphLinks = computed(() => {
   const file = currentFile.value
-  if (!isGraphSource.value || !file) return null
+  if (!file || (!isGraphSource.value && !isInstructionSource.value)) return null
   return graphLinks({
     lookup: lookupGraph,
     resolve: graphLinkTargets,
     scopeIds: () => graph.activeScopeIds,
-    bodyStart: graphSourceBodyStart,
+    bodyStart: isGraphSource.value ? graphSourceBodyStart : () => 0,
     open: id => { void mimirOpenGraph(id).catch(showDiagnosticError) },
     onError: message => { graphViewError.value = message },
   })
@@ -905,7 +914,7 @@ const editorExtensions = computed(() => [
     onOpenFile: openMarkdownFileLink,
     onOpenUrl: openMarkdownUrlLink,
     onOpenGraph: id => {
-      if (isGraphSource.value) sourceGraphLinks.value?.openTarget(id)
+      sourceGraphLinks.value?.openTarget(id)
     },
   }),
   ...taskCheckboxExtension(() => editorSettings.editorLivePreview && isMarkdownPath(currentFile.value?.path)),
@@ -917,6 +926,44 @@ const textSurfaceVisible = computed(() => (
   && !isResourcePreview.value && !isNewTabPage.value
   && (!visibleDiffActive.value || (diffStore.isBatch && !reviewTabActive.value && !diffStore.isBatchFileFocused))
 ))
+
+const agentsDefaultAction = computed(() => {
+  if (!textSurfaceVisible.value || currentFile.value?.kind !== 'text'
+    || basename(currentFile.value?.path).toLowerCase() !== 'agents.md') return ''
+  return currentFile.value.content.trim() ? 'Reset to default' : 'Insert default'
+})
+const agentsDefaultBusy = ref(false)
+const agentsDefaultError = ref('')
+watch(() => currentFile.value?.id, () => { agentsDefaultError.value = '' })
+
+async function onAgentsDefault() {
+  if (!agentsDefaultAction.value || agentsDefaultBusy.value) return
+  const file = currentFile.value
+  const path = file.path
+  const content = file.content
+  const template = editorSettings.agentsTemplate
+  const workspace = file.workspacePath || parentPath(path)
+  agentsDefaultBusy.value = true
+  agentsDefaultError.value = ''
+  try {
+    const rendered = await renderWorkspaceAgentInstructions(workspace, template)
+    // A lookup must not replace a newer draft or act on a newly selected tab.
+    if (currentFile.value !== file || file.path !== path || !agentsDefaultAction.value) return
+    if (file.content !== content || editorSettings.agentsTemplate !== template) {
+      throw new Error('The document or template changed. Try again.')
+    }
+    if (typeof rendered !== 'string') throw new Error('The default text could not be loaded.')
+    inlineAIState.value = null
+    editorSurfaceRef.value?.replaceContent(rendered)
+    editorSurfaceRef.value?.focus()
+  } catch (cause) {
+    const detail = cause instanceof Error ? cause.message : String(cause)
+    if (currentFile.value === file) agentsDefaultError.value = detail
+    emit('diagnostic', `AGENTS.md could not use the default text: ${detail}`)
+  } finally {
+    agentsDefaultBusy.value = false
+  }
+}
 
 // Details owns its draft. Retain the last Source projection and undo state
 // without parsing or updating an unseen document on each Graph selection.

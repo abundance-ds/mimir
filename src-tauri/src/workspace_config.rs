@@ -114,7 +114,7 @@ fn registry_path() -> Result<PathBuf, String> {
     Ok(app_config_dir()?.join(REGISTRY_FILE))
 }
 
-fn load_descriptor_at(workspace: &Path) -> Result<Option<WorkspaceConfig>, String> {
+pub(crate) fn load_descriptor_at(workspace: &Path) -> Result<Option<WorkspaceConfig>, String> {
     let path = descriptor_path(workspace);
     let raw = match fs::read_to_string(&path) {
         Ok(raw) => raw,

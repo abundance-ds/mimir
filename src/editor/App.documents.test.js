@@ -17,11 +17,13 @@ import AppHeader from './components/shell/AppHeader.vue'
 import { openHtmlPreview } from '../services/htmlPreview.js'
 import { openHtmlInBrowser } from '../services/fileSystem.js'
 import { installNativeEditorMenu } from './nativeMenu.js'
+import { renderWorkspaceAgentInstructions } from '../services/agentInstructions.js'
 
 const io = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }))
 vi.mock('../services/session.js', () => ({ loadSession: vi.fn(async () => null), saveSession: vi.fn(async () => {}) }))
 vi.mock('../services/fileSystem.js', () => ({ readFile: io.read, saveFile: io.save, openFileDialog: vi.fn(), saveFileDialog: vi.fn(), openHtmlInBrowser: vi.fn(), readBinaryFile: vi.fn() }))
 vi.mock('./nativeMenu.js', () => ({ installNativeEditorMenu: vi.fn(async () => true), shouldInstallNativeEditorMenu: () => false }))
+vi.mock('../services/agentInstructions.js', () => ({ renderWorkspaceAgentInstructions: vi.fn() }))
 vi.mock('../services/htmlPreview.js', () => ({
   openHtmlPreview: vi.fn(async () => ({ id: 'test-preview', url: 'html-preview://test.localhost/index.html' })),
   closeHtmlPreview: vi.fn(async () => {}),
@@ -33,6 +35,7 @@ beforeEach(() => {
   io.save.mockReset().mockResolvedValue(undefined)
   openHtmlInBrowser.mockReset().mockResolvedValue(undefined)
   useSettingsStore().editorAutoSave = false
+  renderWorkspaceAgentInstructions.mockReset().mockResolvedValue('# Default\n')
 })
 
 async function setup({ embedded = true, attachTo } = {}) {
@@ -50,6 +53,97 @@ async function setup({ embedded = true, attachTo } = {}) {
 }
 
 describe('document lifecycle with the real editor', () => {
+  it.each(['\n', '\r\n'])('resets AGENTS.md as one undo step with unsaved text and %j endings', async ending => {
+    const original = `# Local rules${ending}`
+    io.read.mockResolvedValue(original)
+    const { files, wrapper, surface, open, type } = await setup({ attachTo: document.body })
+    await open('/work/AGENTS.md')
+    const file = files.currentFile
+    type(`Unsaved text${ending}`)
+    const before = file.content
+    surface.vm.getView().dispatch({ selection: { anchor: 5 } })
+    const header = wrapper.findComponent(AppHeader)
+    expect(header.props('agentsDefaultAction')).toBe('Reset to default')
+    useSettingsStore().agentsTemplate = '# Custom default\n'
+    header.vm.$emit('agents-default')
+    await flushPromises()
+    expect(renderWorkspaceAgentInstructions).toHaveBeenCalledWith('/work', '# Custom default\n')
+    expect(file.content).toBe(`# Default${ending}`)
+    expect(file.dirty).toBe(true)
+    expect(surface.vm.getView().hasFocus).toBe(true)
+    expect(io.save).not.toHaveBeenCalled()
+    type('After reset ')
+    expect(undo(surface.vm.getView())).toBe(true)
+    expect(file.content).toBe(`# Default${ending}`)
+    expect(undo(surface.vm.getView())).toBe(true)
+    expect(file.content).toBe(before)
+    expect(surface.vm.getView().state.selection.main.head).toBe(5)
+    expect(undo(surface.vm.getView())).toBe(true)
+    expect(file.content).toBe(original)
+    expect(file.dirty).toBe(false)
+    expect(redo(surface.vm.getView())).toBe(true)
+    expect(redo(surface.vm.getView())).toBe(true)
+    expect(file.content).toBe(`# Default${ending}`)
+  })
+
+  it('inserts into an empty AGENTS.md and follows normal autosave and undo', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    io.read.mockResolvedValue('')
+    const { files, wrapper, surface, open } = await setup()
+    await open('/work/AGENTS.md')
+    const file = files.currentFile
+    const header = wrapper.findComponent(AppHeader)
+    expect(header.props('agentsDefaultAction')).toBe('Insert default')
+    useSettingsStore().editorAutoSave = true
+    header.vm.$emit('agents-default')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(io.save).toHaveBeenCalledWith('/work/AGENTS.md', '# Default\n')
+    expect(undo(surface.vm.getView())).toBe(true)
+    expect(file.content).toBe('')
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(io.save).toHaveBeenLastCalledWith('/work/AGENTS.md', '')
+  })
+
+  it.each(['edit', 'tab', 'rename', 'failure'])('preserves the working text when default rendering has a %s race or failure', async change => {
+    const { files, wrapper, open, type } = await setup()
+    await open('/work/AGENTS.md')
+    const file = files.currentFile
+    const before = file.content
+    let resolve, reject
+    renderWorkspaceAgentInstructions.mockImplementationOnce(() => new Promise((done, fail) => { resolve = done; reject = fail }))
+    const header = wrapper.findComponent(AppHeader)
+    header.vm.$emit('agents-default')
+    await nextTick()
+    expect(header.props('agentsDefaultBusy')).toBe(true)
+    if (change === 'edit') type('New edit ')
+    if (change === 'tab') await open('/work/other.md')
+    if (change === 'rename') file.path = '/work/renamed.md'
+    if (change === 'failure') reject(new Error('Cannot read template.'))
+    else resolve('# New default\n')
+    await flushPromises()
+    expect(file.content).toBe(change === 'edit' ? `New edit ${before}` : before)
+    expect(header.props('agentsDefaultBusy')).toBe(false)
+    if (change === 'failure') {
+      expect(header.props('agentsDefaultError')).toBe('Cannot read template.')
+      expect(wrapper.findAll('[role="alert"]').some(alert => alert.text().includes('Cannot read template.'))).toBe(true)
+    }
+  })
+
+  it('offers the default only in an editable AGENTS.md source tab', async () => {
+    const { wrapper, open } = await setup()
+    const header = wrapper.findComponent(AppHeader)
+    for (const name of ['README.md', 'AGENT.md', 'SKILL.md', 'AGENTS.md.bak']) {
+      await open(`/work/${name}`)
+      expect(header.props('agentsDefaultAction')).toBe('')
+    }
+    await open('/work/AGENTS.md')
+    expect(header.props('agentsDefaultAction')).toBe('Reset to default')
+    wrapper.vm.mimirReviewProposal({ id: 'agents-review', targetText: 'Text', replacement: 'Updated' })
+    await flushPromises()
+    expect(header.props('agentsDefaultAction')).toBe('')
+  })
+
   it('cycles through rendered tabs from native and standalone keyboard commands without reloading', async () => {
     const { wrapper, files, open, surface } = await setup({ embedded: false, attachTo: document.body })
     await open('/work/index.html')

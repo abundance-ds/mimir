@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import { EditorView } from '@codemirror/view'
 import { undo } from '@codemirror/commands'
-import { startCompletion } from '@codemirror/autocomplete'
+import { acceptCompletion, currentCompletions, startCompletion } from '@codemirror/autocomplete'
 import App from './App.vue'
 import EditorSurface from './components/workspace/EditorSurface.vue'
 import GraphEditorTab from './components/workspace/GraphEditorTab.vue'
@@ -57,8 +57,9 @@ beforeEach(() => {
   graph.nodes = [{ id: 'jon', kind: 'person', title: disk.node.title, scopeId: 'team:main', sourceRevision: 'r1' }]
 })
 
-async function editor(props = {}) {
+async function editor(props = {}, attachTo) {
   const wrapper = mount(App, {
+    attachTo,
     props: { embedded: true, ...props },
     global: { stubs: { AppHeader: true, AppFooter: true, SettingsDialog: true, NewTabPage: true, InlineAI: true, GitDiffView: true } },
   })
@@ -496,5 +497,104 @@ describe('Graph entry Editor tabs', () => {
     const view = wrapper.findComponent(EditorSurface).vm.getView()
     expect(view.dom.querySelectorAll('[data-graph-target="jolo"]')).toHaveLength(1)
     expect(view.dom.querySelectorAll('.cm-lp-link')).toHaveLength(0)
+  })
+
+  it.each([
+    '/work/AGENTS.md',
+    '/work/agents/review/AGENT.md',
+    '/private/skills/writing/SKILL.md',
+  ])('inserts and resolves Graph links in %s while saving only the instruction file', async instructionPath => {
+    const wrapper = await editor()
+    vi.mocked(invoke).mockClear()
+    const files = useFileStore()
+    await files.openFile(instructionPath, 'Read @jo')
+    await flushPromises()
+    const file = files.currentFile
+    const view = wrapper.findComponent(EditorSurface).vm.getView()
+    view.dispatch({ selection: { anchor: view.state.doc.length } })
+    view.focus()
+    startCompletion(view)
+    await vi.waitFor(() => expect(currentCompletions(view.state).map(option => option.label)).toEqual(['Jolo']))
+    expect(invoke).toHaveBeenCalledWith('graph_lookup', { query: 'jo', scopeIds: ['team:main'], limit: 12 })
+    expect(acceptCompletion(view)).toBe(true)
+    await flushPromises()
+    expect(file.content).toBe('Read [Jolo](mimir://graph/jolo)')
+    expect(file.kind).toBe('text')
+    expect(file.graph).toBeUndefined()
+    expect(invoke).toHaveBeenCalledWith('graph_link_targets', { ids: ['jolo'], scopeIds: ['team:main'] })
+    const tauri = window.__TAURI_INTERNALS__
+    window.__TAURI_INTERNALS__ = {}
+    try {
+      await files.save(file)
+    } finally {
+      window.__TAURI_INTERNALS__ = tauri
+    }
+    expect(invoke).toHaveBeenCalledWith('write_text_file', { path: instructionPath, content: 'Read [Jolo](mimir://graph/jolo)' })
+    expect(vi.mocked(invoke).mock.calls.some(([command]) => ['graph_create', 'graph_update', 'graph_source_save'].includes(command))).toBe(false)
+    expect(undo(view)).toBe(true)
+    expect(view.state.doc.toString()).toBe('Read @jo')
+  })
+
+  it('keeps instruction-file suggestions active while typing and accepts Return from the editor', async () => {
+    const wrapper = await editor({}, document.body)
+    const files = useFileStore()
+    await files.openFile('/work/AGENTS.md', '- Read ')
+    await flushPromises()
+    const view = wrapper.findComponent(EditorSurface).vm.getView()
+    view.focus()
+    for (const character of '@jo') {
+      const from = view.state.doc.length
+      view.dispatch({ changes: { from, insert: character }, selection: { anchor: from + 1 }, userEvent: 'input.type' })
+      await vi.waitFor(() => expect(currentCompletions(view.state).map(option => option.label)).toEqual(['Jolo']))
+      await flushPromises()
+    }
+    view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(files.currentFile.content).toBe('- Read [Jolo](mimir://graph/jolo)')
+    expect(view.hasFocus).toBe(true)
+  })
+
+  it.each(['AGENTS.md', 'AGENT.md', 'SKILL.md'])('opens resolved links in %s and keeps unavailable links readable without changing the stored label', async name => {
+    const wrapper = await editor()
+    const normalInvoke = vi.mocked(invoke).getMockImplementation()
+    vi.mocked(invoke).mockImplementation((command, args) => command === 'graph_link_targets'
+      ? args.ids.map(id => id === 'jon'
+        ? { id, title: 'Jon Minton', status: 'resolved' }
+        : { id, status: 'unavailable' })
+      : normalInvoke(command, args))
+    const content = 'Read [Old title](mimir://graph/jon) and [Missing](mimir://graph/gone).'
+    await useFileStore().openFile(`/work/${name}`, content)
+    await flushPromises()
+    const file = useFileStore().currentFile
+    const view = wrapper.findComponent(EditorSurface).vm.getView()
+    expect(view.dom.querySelector('[data-graph-target="jon"]').textContent).toBe('Jon Minton')
+    const missing = view.dom.querySelector('[data-graph-target="gone"]')
+    expect(missing.textContent).toBe('Missing (Unavailable)')
+    missing.click()
+    await flushPromises()
+    expect(useFileStore().currentFile).toBe(file)
+    expect(file.content).toBe(content)
+    expect(file.dirty).toBe(false)
+    view.dom.querySelector('[data-graph-target="jon"]').click()
+    await flushPromises()
+    expect(useFileStore().currentFile.graph.nodeId).toBe('jon')
+    expect(file.content).toBe(content)
+  })
+
+  it('removes instruction Graph lookup and resolution after a rename to ordinary Markdown', async () => {
+    const wrapper = await editor()
+    const files = useFileStore()
+    await files.openFile('/work/AGENTS.md', 'Read [Jolo](mimir://graph/jolo)')
+    await flushPromises()
+    const view = wrapper.findComponent(EditorSurface).vm.getView()
+    expect(view.dom.querySelector('[data-graph-target="jolo"]')).not.toBeNull()
+    files.currentFile.path = '/work/notes.md'
+    await flushPromises()
+    vi.mocked(invoke).mockClear()
+    expect(view.dom.querySelector('[data-graph-target="jolo"]')).toBeNull()
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: '@jo' }, selection: { anchor: 3 } })
+    startCompletion(view)
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(vi.mocked(invoke).mock.calls.some(([command]) => ['graph_lookup', 'graph_link_targets'].includes(command))).toBe(false)
   })
 })

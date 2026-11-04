@@ -1262,6 +1262,7 @@ pub fn run() {
             list_dir,
             workspace_config::workspace_config_load,
             agent_instructions::workspace_agents_ensure,
+            agent_instructions::workspace_agents_render,
             workspace_config::workspace_config_save,
             workspace_config::workspace_project_paths,
             workspace_config::workspace_project_file_resolve,

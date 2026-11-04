@@ -1,6 +1,7 @@
 import { EditorSelection, Prec } from '@codemirror/state'
 import { keymap } from '@codemirror/view'
 import { insertNewlineContinueMarkupCommand } from '@codemirror/lang-markdown'
+import { completionStatus } from '@codemirror/autocomplete'
 
 // CodeMirror's markdown keymap keeps CommonMark's tight/loose list distinction
 // alive while typing, which reads as a bug in a notes app: Enter on an empty
@@ -55,5 +56,7 @@ function tightenContinuation(state, transaction) {
 
 // Beats the Prec.high keymap that `markdown()` installs for Enter.
 export const markdownListKeymap = Prec.highest(keymap.of([
-  { key: 'Enter', run: insertNewlineContinueTightList },
+  // The completion keymap also uses highest precedence but is attached after
+  // this extension. Let it accept a visible suggestion before continuing a list.
+  { key: 'Enter', run: view => completionStatus(view.state) === 'active' ? false : insertNewlineContinueTightList(view) },
 ]))

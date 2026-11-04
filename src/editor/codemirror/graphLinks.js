@@ -133,9 +133,12 @@ export function graphLinks({ lookup, resolve, scopeIds = () => [], bodyStart = (
 
   const plugin = ViewPlugin.fromClass(class {
     constructor(view) {
+      // The Editor reuses extensions when it replaces or restores a document
+      // state. A previous plugin instance may already have been destroyed.
+      destroyed = false
       currentView = view
       this.decorations = this.build(view)
-      resolveCurrent(view)
+      resolveCurrent(view, true)
     }
     update(update) {
       if (update.docChanged) resolveCurrent(update.view)
