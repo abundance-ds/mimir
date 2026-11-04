@@ -31,3 +31,10 @@ export async function saveLauncherConfig(presets) {
   if (!window.__TAURI_INTERNALS__) return
   await invoke('launcher_save_config', { presets })
 }
+
+export async function listPiModels({ refresh = false } = {}) {
+  if (!window.__TAURI_INTERNALS__) {
+    return { models: [], diagnostic: null }
+  }
+  return invoke('launcher_list_pi_models', { refresh })
+}

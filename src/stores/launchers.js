@@ -1,10 +1,6 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
-import {
-  detectAgents,
-  loadLauncherConfig,
-  saveLauncherConfig,
-} from '../services/launchers.js'
+import * as launcherService from '../services/launchers.js'
 
 export const useLaunchersStore = defineStore('launchers', () => {
   const agents = ref([])
@@ -14,6 +10,9 @@ export const useLaunchersStore = defineStore('launchers', () => {
   const error = ref('')
   const loading = ref(false)
   const ready = ref(false)
+  const piModels = ref([])
+  const piModelsDiagnostic = ref('')
+  const piModelsLoading = ref(false)
 
   const decoratedPresets = computed(() => presets.value.map((preset) => {
     if (preset.kind !== 'agent') {
@@ -55,8 +54,8 @@ export const useLaunchersStore = defineStore('launchers', () => {
     error.value = ''
     try {
       const [detected, config] = await Promise.all([
-        detectAgents(),
-        loadLauncherConfig(),
+        launcherService.detectAgents(),
+        launcherService.loadLauncherConfig(),
       ])
       agents.value = detected
       presets.value = config.presets || []
@@ -72,8 +71,29 @@ export const useLaunchersStore = defineStore('launchers', () => {
     }
   }
 
+  async function loadPiModels({ refresh = false } = {}) {
+    let listPiModels
+    try {
+      listPiModels = launcherService.listPiModels
+    } catch {
+      return
+    }
+    if (typeof listPiModels !== 'function') return
+    piModelsLoading.value = true
+    try {
+      const catalog = await listPiModels({ refresh })
+      piModels.value = Array.isArray(catalog?.models) ? catalog.models : []
+      piModelsDiagnostic.value = String(catalog?.diagnostic || '')
+    } catch (cause) {
+      piModels.value = []
+      piModelsDiagnostic.value = cause instanceof Error ? cause.message : String(cause)
+    } finally {
+      piModelsLoading.value = false
+    }
+  }
+
   async function save(nextPresets) {
-    await saveLauncherConfig(nextPresets)
+    await launcherService.saveLauncherConfig(nextPresets)
     presets.value = structuredClone(nextPresets)
   }
 
@@ -89,10 +109,14 @@ export const useLaunchersStore = defineStore('launchers', () => {
     error,
     loading,
     ready,
+    piModels,
+    piModelsDiagnostic,
+    piModelsLoading,
     decoratedPresets,
     availablePresets,
     unavailablePresets,
     load,
+    loadPiModels,
     save,
     byId,
   }

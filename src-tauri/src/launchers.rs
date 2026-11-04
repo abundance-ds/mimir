@@ -15,6 +15,7 @@ const CONFIG_VERSION: u32 = 1;
 const DEFAULT_MIMIR_MCP_URL: &str = "http://127.0.0.1:17532/mcp";
 const MIMIR_SERVER_ID: &str = "mimir_workbench";
 static DETECTED_AGENTS: OnceLock<AgentDetectionCache> = OnceLock::new();
+static PI_MODEL_CATALOG: OnceLock<Mutex<Option<PiModelCatalog>>> = OnceLock::new();
 
 #[derive(Default)]
 struct AgentDetectionCache {
@@ -75,6 +76,24 @@ pub struct DetectedAgent {
     pub installed: bool,
     pub binary_path: Option<String>,
     pub version: Option<String>,
+    pub diagnostic: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PiModelEntry {
+    pub provider: String,
+    pub model: String,
+    pub context: String,
+    pub max_out: String,
+    pub thinking: bool,
+    pub images: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PiModelCatalog {
+    pub models: Vec<PiModelEntry>,
     pub diagnostic: Option<String>,
 }
 
@@ -1214,6 +1233,128 @@ fn first_version(value: &str) -> Option<String> {
     })
 }
 
+fn pi_model_catalog_cache() -> &'static Mutex<Option<PiModelCatalog>> {
+    PI_MODEL_CATALOG.get_or_init(|| Mutex::new(None))
+}
+
+pub fn parse_pi_models_output(stdout: &str) -> PiModelCatalog {
+    let mut lines = stdout.lines().map(str::trim).filter(|line| !line.is_empty());
+    let mut found_header = false;
+    let mut first_line = None;
+
+    for line in &mut lines {
+        if first_line.is_none() {
+            first_line = Some(line);
+        }
+        let columns: Vec<&str> = line.split_whitespace().collect();
+        if columns == ["provider", "model", "context", "max-out", "thinking", "images"] {
+            found_header = true;
+            break;
+        }
+    }
+
+    if !found_header {
+        let diagnostic = first_line.map(| _| {
+            "No authenticated Pi models found. Run `pi` and `/login`, or type a model ID.".into()
+        });
+        return PiModelCatalog {
+            models: Vec::new(),
+            diagnostic,
+        };
+    }
+
+    let mut models = Vec::new();
+    for line in lines {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() < 6 {
+            continue;
+        }
+        let thinking_token = tokens[tokens.len() - 2];
+        let images_token = tokens[tokens.len() - 1];
+        if !matches!(thinking_token, "yes" | "no") || !matches!(images_token, "yes" | "no") {
+            continue;
+        }
+        models.push(PiModelEntry {
+            provider: tokens[0].to_string(),
+            model: tokens[1..tokens.len() - 4].join(" "),
+            context: tokens[tokens.len() - 4].to_string(),
+            max_out: tokens[tokens.len() - 3].to_string(),
+            thinking: thinking_token == "yes",
+            images: images_token == "yes",
+        });
+    }
+
+    PiModelCatalog {
+        models,
+        diagnostic: None,
+    }
+}
+
+fn query_pi_models() -> PiModelCatalog {
+    let pi_binary = cached_detect_agents()
+        .into_iter()
+        .find(|agent| agent.definition.id == "pi")
+        .and_then(|agent| agent.binary_path)
+        .or_else(|| detect_binary("pi").ok());
+    let Some(binary_path) = pi_binary else {
+        return PiModelCatalog {
+            models: Vec::new(),
+            diagnostic: Some("Pi is not installed.".into()),
+        };
+    };
+
+    let mut command = Command::new(&binary_path);
+    command.args([
+        "--no-mcp",
+        "--no-skills",
+        "--no-prompt-templates",
+        "--no-themes",
+        "--no-context-files",
+        "--list-models",
+    ]);
+    #[cfg(not(windows))]
+    {
+        let shell = default_shell_path();
+        let inherited = std::env::var_os("PATH");
+        if let Ok(path) = login_shell_path(&shell, inherited.as_deref()) {
+            command.env("PATH", path);
+        }
+    }
+    match command.output() {
+        Ok(output) if output.status.success() => {
+            parse_pi_models_output(&String::from_utf8_lossy(&output.stdout))
+        }
+        Ok(output) => {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            PiModelCatalog {
+                models: Vec::new(),
+                diagnostic: Some(if stderr.is_empty() {
+                    "Could not list Pi models.".into()
+                } else {
+                    format!("Could not list Pi models: {stderr}")
+                }),
+            }
+        }
+        Err(error) => PiModelCatalog {
+            models: Vec::new(),
+            diagnostic: Some(format!("Could not run Pi model discovery: {error}")),
+        },
+    }
+}
+
+pub fn list_pi_models(refresh: bool) -> PiModelCatalog {
+    let cache = pi_model_catalog_cache();
+    if !refresh {
+        let guard = cache.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(catalog) = guard.as_ref() {
+            return catalog.clone();
+        }
+    }
+    let catalog = query_pi_models();
+    *cache.lock().unwrap_or_else(|error| error.into_inner()) = Some(catalog.clone());
+    catalog
+}
+
 #[tauri::command]
 pub async fn launcher_detect_agents() -> Result<Vec<DetectedAgent>, String> {
     // Opening/reloading launcher settings is the explicit refresh boundary, so
@@ -1221,6 +1362,13 @@ pub async fn launcher_detect_agents() -> Result<Vec<DetectedAgent>, String> {
     tauri::async_runtime::spawn_blocking(refresh_detected_agents)
         .await
         .map_err(|error| format!("Agent detection task failed: {error}"))
+}
+
+#[tauri::command]
+pub async fn launcher_list_pi_models(refresh: Option<bool>) -> Result<PiModelCatalog, String> {
+    tauri::async_runtime::spawn_blocking(move || list_pi_models(refresh.unwrap_or(false)))
+        .await
+        .map_err(|error| format!("Pi model discovery task failed: {error}"))
 }
 
 #[tauri::command]
@@ -1275,6 +1423,58 @@ pub(crate) fn default_shell_path() -> PathBuf {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn pi_model_output_parses_table_and_handles_unauthenticated_guidance() {
+        let table = "\
+provider      model                         context  max-out  thinking  images
+google        gemini-3.1-pro-preview        1.0M     65.5K    yes       yes
+openrouter    openai/gpt-5.4                400K     128K     yes       no
+zai           glm-5.3                       1M       131.1K   no        no
+";
+        let parsed = parse_pi_models_output(table);
+        assert_eq!(parsed.diagnostic, None);
+        assert_eq!(
+            parsed.models,
+            vec![
+                PiModelEntry {
+                    provider: "google".into(),
+                    model: "gemini-3.1-pro-preview".into(),
+                    context: "1.0M".into(),
+                    max_out: "65.5K".into(),
+                    thinking: true,
+                    images: true,
+                },
+                PiModelEntry {
+                    provider: "openrouter".into(),
+                    model: "openai/gpt-5.4".into(),
+                    context: "400K".into(),
+                    max_out: "128K".into(),
+                    thinking: true,
+                    images: false,
+                },
+                PiModelEntry {
+                    provider: "zai".into(),
+                    model: "glm-5.3".into(),
+                    context: "1M".into(),
+                    max_out: "131.1K".into(),
+                    thinking: false,
+                    images: false,
+                },
+            ]
+        );
+
+        let unauthenticated = parse_pi_models_output("No models available. Run /login first.\n");
+        assert!(unauthenticated.models.is_empty());
+        assert!(unauthenticated
+            .diagnostic
+            .as_deref()
+            .is_some_and(|message| message.contains("No authenticated Pi models")));
+
+        let empty = parse_pi_models_output("");
+        assert!(empty.models.is_empty());
+        assert_eq!(empty.diagnostic, None);
+    }
 
     #[test]
     fn scratchpad_completion_preserves_explicit_claude_settings_and_user_hook() {
@@ -1782,6 +1982,57 @@ mod tests {
             preset.env.get("PI_PROGRAM_STATUS").map(String::as_str),
             Some("0")
         );
+    }
+
+    #[test]
+    fn named_pi_presets_keep_independent_launch_options_with_one_binary() {
+        let directory = tempdir().unwrap();
+        let presets = [
+            ("review", "provider/review", "high"),
+            ("draft", "provider/draft", "low"),
+        ]
+        .map(|(name, model, thinking)| LauncherPreset {
+            id: format!("pi-{name}"),
+            title: format!("Pi {name}"),
+            kind: LauncherKind::Agent,
+            enabled: true,
+            agent_id: Some("pi".into()),
+            binary: Some("/bin/sh".into()),
+            args: vec![
+                "--model".into(),
+                model.into(),
+                "--thinking".into(),
+                thinking.into(),
+            ],
+            env: BTreeMap::from([("PI_OFFLINE".into(), "1".into())]),
+            cwd: WorkingDirectory::Workspace,
+        });
+        let config_path = directory.path().join("launchers.json");
+        save_config(&config_path, presets.to_vec()).unwrap();
+        let loaded = load_config(&config_path).unwrap();
+        assert_eq!(loaded.presets, presets);
+        let launches = loaded
+            .presets
+            .iter()
+            .map(|preset| {
+                let launch = resolve_launch(
+                    preset,
+                    &[],
+                    Some(directory.path().to_str().unwrap()),
+                    directory.path(),
+                    Path::new("/bin/sh"),
+                    DEFAULT_MIMIR_MCP_URL,
+                )
+                .unwrap();
+                assert!(launch.args.starts_with(&preset.args));
+                assert_eq!(launch.preset_id, preset.id);
+                assert_eq!(launch.title, preset.title);
+                assert_eq!(launch.env.get("PI_OFFLINE").map(String::as_str), Some("1"));
+                launch
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(launches[0].command, launches[1].command);
+        assert_ne!(launches[0].cli_session_id, launches[1].cli_session_id);
     }
 
     #[test]

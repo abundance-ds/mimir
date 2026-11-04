@@ -170,4 +170,36 @@ describe('LauncherGroup', () => {
     await remove.trigger('click')
     expect(wrapper.emitted('remove')).toEqual([['k-codex']])
   })
+
+  it('numbers enabled ready agents for Go to and emits move from buttons or Alt+Shift+Arrow', async () => {
+    const wrapper = render({
+      rows: [
+        makeRow({ key: 'k-codex', id: 'codex', title: 'Codex' }),
+        makeRow({ key: 'k-claude', id: 'claude', agentId: 'claude', title: 'Claude' }),
+        makeRow({ key: 'k-codex-2', id: 'codex-2', title: 'Codex 2' }),
+      ],
+    })
+
+    // Only installed + enabled agents receive Go to chord numbers.
+    expect(wrapper.get('[data-launcher-shortcut="codex"]').text()).toContain('1')
+    expect(wrapper.find('[data-launcher-shortcut="claude"]').exists()).toBe(false)
+    expect(wrapper.get('[data-launcher-shortcut="codex-2"]').text()).toContain('2')
+
+    expect(wrapper.get('[data-launcher-move-up="codex"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-launcher-move-down="codex-2"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.get('[data-launcher-move-down="codex"]').trigger('click')
+    await wrapper.get('[data-launcher-move-up="codex-2"]').trigger('click')
+    await wrapper.findAll('[data-launcher-preset] > div')[2].trigger('keydown', {
+      key: 'ArrowUp',
+      altKey: true,
+      shiftKey: true,
+    })
+
+    expect(wrapper.emitted('move')).toEqual([
+      ['k-codex', 1],
+      ['k-codex-2', -1],
+      ['k-codex-2', -1],
+    ])
+  })
 })

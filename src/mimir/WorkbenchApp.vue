@@ -694,7 +694,7 @@ const mainNavigationTabs = computed(() => {
   return [...ids].map(id => openTabs.get(id)).filter(Boolean)
 })
 
-const newActivityRows = computed(() => orderSidebarRows([
+const newActivityRows = computed(() => [
   ...launchers.decoratedPresets.filter(
     preset => preset.enabled && preset.available,
   ).map((preset) => ({
@@ -707,7 +707,7 @@ const newActivityRows = computed(() => orderSidebarRows([
     unavailableReason: preset.unavailableReason,
   })),
   ...freshActivityApps.value.map(appRow),
-], settings.sidebarNewActivityOrder))
+])
 const activityNewTargetId = computed(() => {
   const activity = activeActivity.value
   if (

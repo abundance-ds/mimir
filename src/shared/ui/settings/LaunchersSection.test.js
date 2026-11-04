@@ -4,12 +4,14 @@ import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('../../../services/launchers.js', () => ({
   detectAgents: vi.fn(),
+  listPiModels: vi.fn(),
   loadLauncherConfig: vi.fn(),
   saveLauncherConfig: vi.fn(),
 }))
 
 import {
   detectAgents,
+  listPiModels,
   loadLauncherConfig,
   saveLauncherConfig,
 } from '../../../services/launchers.js'
@@ -28,6 +30,13 @@ const terminalPreset = {
 describe('CLI tool settings', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    listPiModels.mockResolvedValue({
+      models: [
+        { provider: 'google', model: 'gemini-3.1-pro-preview', context: '1.0M', maxOut: '65.5K', thinking: true, images: true },
+        { provider: 'openai-codex', model: 'gpt-5.4', context: '400K', maxOut: '128K', thinking: true, images: true },
+      ],
+      diagnostic: null,
+    })
     detectAgents.mockResolvedValue([
       {
         id: 'codex',
@@ -206,5 +215,128 @@ describe('CLI tool settings', () => {
         enabled: true, args: ['--effort', 'high'], cwd: { mode: 'workspace' },
       }),
     ]))
+  })
+
+  it('saves two named Pi presets with independent models, thinking, and environment', async () => {
+    const wrapper = render()
+    await flushPromises()
+    async function addPi() {
+      await wrapper.get('[data-launcher-add]').trigger('click')
+      await wrapper.get('[data-launcher-add-menu]').findAll('[data-launcher-add-option]')
+        .find(button => button.text().startsWith('Pi')).trigger('click')
+    }
+    await addPi()
+    await wrapper.get('[data-launcher-name]').setValue('Pi · Review')
+    await wrapper.get('[data-pi-model]').setValue('review-model')
+    await wrapper.get('[data-pi-provider]').setValue('custom-provider')
+    await wrapper.get('[data-pi-thinking]').trigger('click')
+    document.querySelector('[data-graph-select-option="high"]').click()
+    await flushPromises()
+    await openAdvanced(wrapper, 'pi')
+    await wrapper.get('[data-launcher-env]').setValue('PI_OFFLINE=1')
+    await addPi()
+    await wrapper.get('[data-launcher-name]').setValue('Pi · Draft')
+    await wrapper.get('[data-pi-model]').setValue('provider/draft-model')
+    await wrapper.get('[data-launcher-save]').trigger('click')
+    await flushPromises()
+    expect(saveLauncherConfig).toHaveBeenCalledWith(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'pi', title: 'Pi · Review', agentId: 'pi',
+        args: ['--model', 'review-model', '--provider', 'custom-provider', '--thinking', 'high'],
+        env: { PI_OFFLINE: '1' },
+      }),
+      expect.objectContaining({
+        id: 'pi-2', title: 'Pi · Draft', agentId: 'pi',
+        args: ['--model', 'provider/draft-model'], env: {},
+      }),
+    ]))
+    wrapper.unmount()
+  })
+
+  it('keeps existing Pi args and environment when only its name changes', async () => {
+    const args = ['--extension', '/tmp/my extension.ts', '--model', 'custom/model:high', '--verbose', '--', 'a prompt']
+    loadLauncherConfig.mockResolvedValue({ presets: [{
+      ...terminalPreset, id: 'pi', title: 'Pi', kind: 'agent', agentId: 'pi', args,
+      env: { PI_OFFLINE: '1' },
+    }] })
+    const wrapper = render()
+    await flushPromises()
+    await customise(wrapper, 'pi')
+    expect(wrapper.get('[data-pi-model]').element.value).toBe('custom/model:high')
+    await wrapper.get('[data-launcher-name]').setValue('Pi · Work')
+    await wrapper.get('[data-launcher-save]').trigger('click')
+    await flushPromises()
+    expect(saveLauncherConfig).toHaveBeenCalledWith([expect.objectContaining({
+      id: 'pi', title: 'Pi · Work', args, env: { PI_OFFLINE: '1' },
+    })])
+    wrapper.unmount()
+  })
+
+  it('blocks saving a Pi provider without a model', async () => {
+    loadLauncherConfig.mockResolvedValue({ presets: [{
+      ...terminalPreset, id: 'pi', title: 'Pi', kind: 'agent', agentId: 'pi',
+    }] })
+    const wrapper = render()
+    await flushPromises()
+    await customise(wrapper, 'pi')
+    await wrapper.get('[data-pi-provider]').setValue('openai')
+    await wrapper.get('[data-launcher-save]').trigger('click')
+    await flushPromises()
+    expect(saveLauncherConfig).not.toHaveBeenCalled()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Pi needs a model')
+    await wrapper.get('[data-launcher-args]').setValue('--model "unfinished')
+    expect(wrapper.get('[data-pi-model]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-pi-thinking]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('picks discovered Pi providers and models, auto-names new presets, and reorders agents before terminals', async () => {
+    const wrapper = render()
+    await flushPromises()
+
+    await wrapper.get('[data-launcher-add]').trigger('click')
+    await wrapper.get('[data-launcher-add-menu]').findAll('[data-launcher-add-option]')
+      .find(button => button.text().startsWith('Pi')).trigger('click')
+
+    // Selecting a discovered model sets both --provider and --model and auto-names the untouched preset.
+    await wrapper.get('[data-pi-model]').trigger('focus')
+    await wrapper.get('[data-pi-model-option="openai-codex/gpt-5.4"]').trigger('mousedown')
+    expect(wrapper.get('[data-launcher-name]').element.value).toBe('Pi · gpt-5.4')
+    expect(wrapper.get('[data-pi-provider]').element.value).toBe('openai-codex')
+    expect(wrapper.get('[data-pi-model]').element.value).toBe('gpt-5.4')
+    expect(wrapper.get('[data-pi-model-caption]').text()).toContain('400K ctx')
+
+    // Selecting another discovered provider switches to its default model and updates the auto-name.
+    await wrapper.get('[data-pi-provider]').trigger('focus')
+    await wrapper.get('[data-pi-provider-option="google"]').trigger('mousedown')
+    expect(wrapper.get('[data-launcher-name]').element.value).toBe('Pi · gemini-3.1-pro-preview')
+    expect(wrapper.get('[data-pi-provider]').element.value).toBe('google')
+    expect(wrapper.get('[data-pi-model]').element.value).toBe('gemini-3.1-pro-preview')
+
+    // Move the new Pi preset above Codex so it becomes the first agent (Go to chord 1).
+    await wrapper.get('[data-launcher-move-up="pi"]').trigger('click')
+    await wrapper.get('[data-launcher-save]').trigger('click')
+    await flushPromises()
+
+    expect(saveLauncherConfig).toHaveBeenCalledWith([
+      expect.objectContaining({
+        id: 'pi',
+        title: 'Pi · gemini-3.1-pro-preview',
+        kind: 'agent',
+        agentId: 'pi',
+        args: ['--provider', 'google', '--model', 'gemini-3.1-pro-preview'],
+      }),
+      expect.objectContaining({
+        id: 'codex',
+        title: 'Codex',
+        kind: 'agent',
+        agentId: 'codex',
+      }),
+      expect.objectContaining({
+        id: 'terminal',
+        kind: 'terminal',
+      }),
+    ])
+    wrapper.unmount()
   })
 })

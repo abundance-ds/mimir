@@ -4,7 +4,7 @@
       <div>
         <h2 class="section-title mb-0">Coding agents</h2>
         <p class="mt-1 text-[10px] leading-relaxed text-ink-3">
-          Choose what appears in Launch. Custom flags are passed as exact arguments.
+          Choose and order what appears in Go to and New Tab. Custom flags are passed as exact arguments.
         </p>
       </div>
       <div class="relative shrink-0" data-launcher-add-root>
@@ -72,9 +72,14 @@
         :open-id="openId"
         :advanced-id="advancedId"
         :agents="launchers.agents"
+        :pi-models="launchers.piModels"
+        :pi-models-loading="launchers.piModelsLoading"
+        :pi-models-diagnostic="launchers.piModelsDiagnostic"
         @toggle-open="toggleOpen"
         @toggle-advanced="toggleAdvanced"
         @toggle-enabled="toggleEnabled"
+        @move="movePreset"
+        @reorder="reorderGroup('agent', $event)"
         @remove="removePreset"
       />
 
@@ -89,6 +94,8 @@
         @toggle-open="toggleOpen"
         @toggle-advanced="toggleAdvanced"
         @toggle-enabled="toggleEnabled"
+        @move="movePreset"
+        @reorder="reorderGroup('terminal', $event)"
         @remove="removePreset"
       />
 
@@ -172,8 +179,10 @@ import {
 import IconProviderAnthropic from '../../../shared/icons/IconProviderAnthropic.vue'
 import IconProviderGoogle from '../../../shared/icons/IconProviderGoogle.vue'
 import IconProviderOpenAI from '../../../shared/icons/IconProviderOpenAI.vue'
+import { moveActivityId } from '../../../mimir/activityOrdering.js'
 import { useLaunchersStore } from '../../../stores/launchers.js'
 import { formatLauncherFlags, parseLauncherFlags } from './launcherFlags.js'
+import { validatePiLauncherOptions } from './piLauncherOptions.js'
 import LauncherGroup from './LauncherGroup.vue'
 import AgentInstructionsSettings from './AgentInstructionsSettings.vue'
 
@@ -205,6 +214,7 @@ async function reload({ confirmDirty = false } = {}) {
   error.value = ''
   saved.value = false
   try {
+    void launchers.loadPiModels({ refresh: confirmDirty })
     await launchers.load()
     resetDraft(launchers.presets)
   } catch (cause) {
@@ -244,7 +254,9 @@ function addAgentPreset(agent) {
     env: {},
     cwd: { mode: 'workspace' },
   })
-  draft.value.push(row)
+  const firstTerminalIndex = draft.value.findIndex(preset => preset.kind === 'terminal')
+  if (firstTerminalIndex >= 0) draft.value.splice(firstTerminalIndex, 0, row)
+  else draft.value.push(row)
   addMenuOpen.value = false
   openId.value = row.key
 }
@@ -287,8 +299,36 @@ function toggleEnabled(key, enabled) {
   if (preset) preset.enabled = enabled
 }
 
+function movePreset(key, direction) {
+  const target = draft.value.find(candidate => candidate.key === key)
+  if (!target) return
+  const groupKeys = draft.value
+    .filter(candidate => candidate.kind === target.kind)
+    .map(candidate => candidate.key)
+  reorderGroup(target.kind, moveActivityId(groupKeys, key, direction))
+}
+
+function reorderGroup(kind, orderedKeys) {
+  const byKey = new Map(
+    draft.value
+      .filter(candidate => candidate.kind === kind)
+      .map(candidate => [candidate.key, candidate]),
+  )
+  const reordered = orderedKeys.map(key => byKey.get(key)).filter(Boolean)
+  for (const [key, row] of byKey.entries()) {
+    if (!orderedKeys.includes(key)) reordered.push(row)
+  }
+  const agents = kind === 'agent' ? reordered : draft.value.filter(candidate => candidate.kind === 'agent')
+  const terminals = kind === 'terminal' ? reordered : draft.value.filter(candidate => candidate.kind === 'terminal')
+  draft.value = [...agents, ...terminals]
+}
+
 function resetDraft(presets) {
-  draft.value = (presets || []).map(toDraft)
+  const rows = (presets || []).map(toDraft)
+  draft.value = [
+    ...rows.filter(row => row.kind === 'agent'),
+    ...rows.filter(row => row.kind === 'terminal'),
+  ]
   baseline.value = draftSignature(draft.value)
   openId.value = ''
   advancedId.value = ''
@@ -345,6 +385,7 @@ function validatePresets(presets) {
     if (preset.kind === 'agent' && !preset.agentId) {
       throw new Error(`Agent preset '${preset.id}' needs an agent.`)
     }
+    if (preset.kind === 'agent' && preset.agentId === 'pi') validatePiLauncherOptions(preset.args)
     if (preset.cwd.mode === 'custom' && !preset.cwd.path) {
       throw new Error(`Preset '${preset.id}' needs a custom working directory.`)
     }

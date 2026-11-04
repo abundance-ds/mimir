@@ -1381,6 +1381,7 @@ pub fn run() {
             activity_commands::activity_interrupt_all,
             activity_commands::activity_flush,
             launchers::launcher_detect_agents,
+            launchers::launcher_list_pi_models,
             launchers::launcher_load_config,
             launchers::launcher_save_config,
             launchers::launcher_resolve,

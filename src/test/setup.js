@@ -61,7 +61,7 @@ const VALID_TAURI_COMMANDS = new Set([
   'activity_resize', 'activity_stop', 'activity_close', 'activity_interrupt_all', 'activity_flush',
   'activity_rename', 'activity_provisional_title',
   'activity_set_archived', 'activity_clear',
-  'launcher_detect_agents', 'launcher_load_config', 'launcher_save_config', 'launcher_resolve',
+  'launcher_detect_agents', 'launcher_list_pi_models', 'launcher_load_config', 'launcher_save_config', 'launcher_resolve',
   // team chat
   'chat_status', 'chat_config', 'chat_configure', 'chat_update_config', 'chat_reconnect',
   'chat_disconnect', 'chat_set_enabled', 'chat_targets', 'chat_members', 'chat_messages', 'chat_messages_around',
