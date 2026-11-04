@@ -1,6 +1,6 @@
 use crate::{
     ai_keys::{key_status, resolve_api_key, set_api_key, AiKeyStatus},
-    ai_models::{app_config_dir, load_registry, resolve_model, ModelRegistry},
+    ai_models::{app_config_dir, load_registry, resolve_model, AiModelConfig, ModelRegistry},
     ai_providers::{build_provider_request, parse_provider_response},
     ai_transport::post_json,
     ai_usage::NormalizedUsage,
@@ -93,7 +93,12 @@ pub(crate) async fn generate_internal(
     }
 
     let registry = load_registry()?;
-    let model = resolve_model(&registry, &request.feature, request.model_id.as_deref())?;
+    let model_id = request.model_id.as_deref();
+    let model = if model_id.is_none_or(|id| id.trim().is_empty() || id == "auto") {
+        resolve_auto_model(&registry, &request.feature, &key_status(&registry))?
+    } else {
+        resolve_model(&registry, &request.feature, model_id)?
+    };
     let provider = registry
         .providers
         .get(&model.provider)
@@ -125,10 +130,66 @@ pub(crate) async fn generate_internal(
     })
 }
 
+fn resolve_auto_model(
+    registry: &ModelRegistry,
+    feature: &str,
+    statuses: &[AiKeyStatus],
+) -> Result<AiModelConfig, String> {
+    // Filter only Auto requests. An explicit choice must keep its provider.
+    let mut available = registry.clone();
+    available.models.retain(|model| {
+        statuses
+            .iter()
+            .any(|status| status.provider == model.provider && status.configured)
+    });
+    if available.models.is_empty() {
+        return Err("No API key configured for an available AI model".to_string());
+    }
+    resolve_model(&available, feature, None)
+}
+
 fn new_correlation_id() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|value| value.as_millis())
         .unwrap_or_default();
     format!("ai_{}", millis)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_selects_the_feature_default_for_each_configured_provider() {
+        let registry: ModelRegistry =
+            serde_json::from_str(include_str!("../resources/ai-models.json")).unwrap();
+        for provider in ["anthropic", "google", "openai"] {
+            let statuses = vec![AiKeyStatus {
+                provider: provider.to_string(),
+                configured: true,
+                key_env: "TEST_KEY".to_string(),
+                source: None,
+            }];
+            for (feature, defaults) in [
+                ("ghost", &registry.defaults.ghost),
+                ("rewrite", &registry.defaults.rewrite),
+            ] {
+                let selected = resolve_auto_model(&registry, feature, &statuses).unwrap();
+                let expected = defaults
+                    .iter()
+                    .find(|id| {
+                        registry
+                            .models
+                            .iter()
+                            .any(|model| model.id == **id && model.provider == provider)
+                    })
+                    .unwrap();
+                assert_eq!(&selected.id, expected);
+            }
+        }
+        assert!(resolve_auto_model(&registry, "ghost", &[])
+            .unwrap_err()
+            .contains("No API key configured"));
+    }
 }

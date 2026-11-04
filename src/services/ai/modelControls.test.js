@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ghostModels, resolveGhostDefault, providerConfigured } from './modelControls'
+import { findModel, ghostModels, modelMenuItems, resolveConcreteModel, resolveFeatureDefault, resolveGhostDefault, providerConfigured } from './modelControls'
 
 // Minimal registry entries for ghost model tests
 const haiku = { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', shortLabel: 'Haiku 4.5', provider: 'anthropic' }
@@ -13,6 +13,33 @@ const fullRegistry = {
   models: [sonnet, haiku, flashLite, nano],
   defaults: { ghost: ghostOrder },
 }
+
+describe('saved model identity', () => {
+  it('gives an exact saved ID priority over a nickname and a matching API model', () => {
+    const registry = {
+      models: [
+        { id: 'custom', model: 'old', provider: 'openai' },
+        { id: 'old', model: 'exact-api-model', provider: 'openai', hidden: true },
+        { id: 'new', model: 'new-api-model', provider: 'openai' },
+      ],
+      legacyIds: { old: 'new' },
+    }
+    expect(findModel(registry, 'old')?.model).toBe('exact-api-model')
+    expect(resolveConcreteModel(registry, [{ provider: 'openai', configured: true }], 'old')?.model)
+      .toBe('exact-api-model')
+    expect(resolveConcreteModel(registry, [], 'old')).toBeNull()
+  })
+
+  it('excludes hidden entries from menus and all Auto fallbacks', () => {
+    const registry = { models: [{ ...haiku, hidden: true }], defaults: { ghost: [haiku.id], chat: [haiku.id] } }
+    const keys = [{ provider: 'anthropic', configured: true }]
+    expect(modelMenuItems(registry, keys)).toEqual([])
+    expect(ghostModels(registry)).toEqual([])
+    expect(resolveGhostDefault(registry, keys)).toBeNull()
+    expect(resolveConcreteModel(registry, keys, 'auto')).toBeNull()
+    expect(resolveFeatureDefault(registry)).toBeNull()
+  })
+})
 
 describe('ghostModels', () => {
   it('returns only ghost-eligible models from the registry', () => {

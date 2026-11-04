@@ -12,6 +12,7 @@ vi.mock('../../../services/ai/client.js', () => ({
 import { getAiKeyStatus, getModelRegistry, setAiApiKey } from '../../../services/ai/client.js'
 import { useSettingsStore } from '../../../stores/settings.js'
 import AISection from './AISection.vue'
+import catalog from '../../../../src-tauri/resources/ai-models.json'
 
 const registry = {
   defaults: { ghost: ['gpt-mini', 'claude-haiku', 'claude-fast'] },
@@ -91,7 +92,7 @@ describe('AISection', () => {
     expect(rows[1].get('.key-dot').classes()).not.toContain('configured')
 
     // Configured but no masked preview falls back to the plain label.
-    expect(rows[2].text()).toContain('GOOGLE_AI_API_KEY')
+    expect(rows[2].text()).toContain('GOOGLE_API_KEY')
     expect(rows[2].get('.key-preview').text()).toBe('Configured')
     expect(rows[2].get('.key-dot').classes()).toContain('configured')
 
@@ -135,6 +136,26 @@ describe('AISection', () => {
     expect(setAiApiKey).toHaveBeenCalledWith('anthropic', 'sk-ant-new')
   })
 
+  it('resolves Auto after the first provider key is saved without changing the setting', async () => {
+    getAiKeyStatus.mockResolvedValue(statuses({
+      anthropic: { configured: false }, google: { configured: false },
+    }))
+    const { wrapper, store } = await render()
+    expect(store.aiGhostModel).toBe('auto')
+    const row = wrapper.findAll('.key-row')[1]
+    getAiKeyStatus.mockResolvedValue(statuses({
+      anthropic: { configured: false }, google: { configured: false },
+      openai: { configured: true, keyEnv: 'PROVIDER_KEY_FROM_BACKEND' },
+    }))
+    await row.get('.key-input').setValue('test-key')
+    await row.get('.key-save-btn').trigger('click')
+    await flushPromises()
+
+    expect(store.aiGhostModel).toBe('auto')
+    expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Auto · Mini')
+    expect(row.get('.key-envvar').text()).toBe('PROVIDER_KEY_FROM_BACKEND')
+  })
+
   it('removes a configured key and refreshes provider availability', async () => {
     const { wrapper } = await render()
     const row = wrapper.findAll('.key-row')[0]
@@ -173,12 +194,12 @@ describe('AISection', () => {
     expect(row.get('.key-message').text()).toContain('Failed to save key.')
   })
 
-  it('auto-selects the first ghost model whose provider has a key', async () => {
+  it('shows the Auto default without changing the saved setting', async () => {
     const { wrapper, store } = await render()
 
     // gpt-mini is first in the registry order but openai has no key.
-    expect(store.aiGhostModel).toBe('claude-haiku')
-    expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Haiku')
+    expect(store.aiGhostModel).toBe('auto')
+    expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Auto · Haiku')
   })
 
   it('keeps an explicit ghost model choice that is still usable', async () => {
@@ -194,7 +215,7 @@ describe('AISection', () => {
     expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Fast')
   })
 
-  it('migrates a saved ghost choice before applying the default order', async () => {
+  it('resolves an old app nickname without rewriting the saved choice', async () => {
     getModelRegistry.mockResolvedValue({
       ...registry,
       legacyIds: { 'old-claude-fast': 'claude-fast' },
@@ -207,7 +228,7 @@ describe('AISection', () => {
     const wrapper = mount(AISection, { global: { plugins: [pinia] } })
     await flushPromises()
 
-    expect(store.aiGhostModel).toBe('claude-fast')
+    expect(store.aiGhostModel).toBe('old-claude-fast')
     expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Fast')
   })
 
@@ -219,17 +240,63 @@ describe('AISection', () => {
     expect(options).toHaveLength(3)
     expect(options[0].text()).toContain('Mini')
     expect(options[0].attributes('disabled')).toBeDefined()
-    expect(options[1].classes()).toContain('selected')
+    expect(options[1].classes()).not.toContain('selected')
     expect(options[2].attributes('disabled')).toBeUndefined()
 
     await options[0].trigger('click')
-    expect(store.aiGhostModel).toBe('claude-haiku') // disabled option is inert
+    expect(store.aiGhostModel).toBe('auto') // disabled option is inert
     expect(wrapper.find('.ghost-picker-dropdown').exists()).toBe(true)
 
     await options[2].trigger('click')
     expect(store.aiGhostModel).toBe('claude-fast')
     expect(wrapper.find('.ghost-picker-dropdown').exists()).toBe(false)
     expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Fast')
+  })
+
+  it.each([
+    ['claude-haiku-4-5-20251001', 'anthropic', 'Haiku 4.5'],
+    ['gemini-3.1-flash-lite', 'google', 'Flash-Lite'],
+    ['gpt-5.4-nano', 'openai', 'GPT-5.4 nano'],
+  ])('keeps and displays the saved %s until the user selects another model', async (id, provider, label) => {
+    getModelRegistry.mockResolvedValue(catalog)
+    getAiKeyStatus.mockResolvedValue(statuses({ openai: { configured: true } }))
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useSettingsStore()
+    store.set('aiGhostModel', id)
+    const wrapper = mount(AISection, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(store.aiGhostModel).toBe(id)
+    expect(wrapper.get('.ghost-picker-trigger').text()).toContain(label)
+
+    // Removing a key must not select a model from another provider.
+    getAiKeyStatus.mockResolvedValue(statuses({ [provider]: { configured: false } }))
+    const row = wrapper.findAll('.key-row')[['anthropic', 'openai', 'google'].indexOf(provider)]
+    await row.get('[data-ai-remove-key]').trigger('click')
+    await flushPromises()
+    expect(store.aiGhostModel).toBe(id)
+    expect(wrapper.get('.ghost-picker-trigger').text()).toContain(`${label} · No key configured`)
+
+    await wrapper.get('.ghost-picker-trigger').trigger('click')
+    const options = wrapper.findAll('.ghost-picker-option')
+    expect(options.some(option => option.text() === label)).toBe(false)
+    const available = options.find(option => option.attributes('disabled') === undefined)
+    await available.trigger('click')
+    expect(store.aiGhostModel).not.toBe(id)
+    expect(catalog.models.find(model => model.id === store.aiGhostModel)?.hidden).not.toBe(true)
+    wrapper.unmount()
+  })
+
+  it('keeps an unknown saved model and reports it as unavailable', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useSettingsStore()
+    store.set('aiGhostModel', 'unknown-model')
+    const wrapper = mount(AISection, { global: { plugins: [pinia] } })
+    await flushPromises()
+    expect(store.aiGhostModel).toBe('unknown-model')
+    expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Saved model unavailable')
+    wrapper.unmount()
   })
 
   it('closes the ghost model dropdown on an outside pointerdown', async () => {

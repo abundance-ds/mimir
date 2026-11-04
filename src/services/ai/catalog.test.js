@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import registry from '../../../src-tauri/resources/ai-models.json'
 import { createInlineAITransport } from './inlineTransport'
 import { createSdkModel, buildProviderOptions, resolveModel } from './sdkAdapter'
-import { resolveConcreteModel, ghostModels } from './modelControls'
+import { resolveConcreteModel, ghostModels, modelMenuItems } from './modelControls'
+import previousRegistry from '../../../src-tauri/tests/fixtures/mimir-home/v0.1.0/models.json'
 
 const { bridgeFetch } = vi.hoisted(() => ({ bridgeFetch: vi.fn() }))
 vi.mock('./bridgeFetch', () => ({ createAiBridgeFetch: () => bridgeFetch }))
@@ -11,7 +12,7 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   // Stop at the HTTP boundary: use the installed SDKs without paid API calls.
   bridgeFetch.mockReset().mockResolvedValue(new Response(
-    JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Request captured' } }),
+    JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', code: 400, status: 'INVALID_ARGUMENT', message: 'Request captured' } }),
     { status: 400, headers: { 'content-type': 'application/json' } },
   ))
 })
@@ -46,7 +47,39 @@ describe('embedded AI catalog', () => {
     expect(resolveModel(registry, 'rewrite', 'auto').id).toBe(registry.defaults.rewrite[0])
   })
 
-  it.each(registry.models)('builds a Cmd+K tool request for $id with the installed SDK', async (model) => {
+  it('keeps saved models available while menus offer current choices', () => {
+    const keys = ['anthropic', 'google', 'openai'].map(provider => ({ provider, configured: true }))
+    const menu = modelMenuItems(registry, keys)
+    expect(menu.some(model => model.hidden || model.id === 'chat-latest')).toBe(false)
+    for (const old of previousRegistry.models) {
+      for (const feature of ['rewrite', 'ghost']) {
+        const selected = resolveConcreteModel(registry, keys, old.id, feature)
+        expect(selected).toMatchObject({ id: old.id, model: old.model, provider: old.provider, hidden: true })
+      }
+      expect(menu.some(model => model.id === old.id)).toBe(false)
+      expect(ghostModels(registry).some(model => model.id === old.id)).toBe(false)
+    }
+    expect(resolveConcreteModel(registry, keys, 'unknown-model', 'rewrite')).toBeNull()
+    expect(() => resolveModel(registry, 'rewrite', 'unknown-model')).toThrow('Unknown AI model')
+  })
+
+  it.each(registry.models.filter(model => model.hidden))('sends the exact saved API model for $id', async (modelConfig) => {
+    const { model } = await createSdkModel({ registry, modelId: modelConfig.id })
+    await expect(model.doStream({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Edit this.' }] }],
+      maxOutputTokens: 2000,
+      providerOptions: buildProviderOptions(modelConfig),
+    })).rejects.toThrow('Request captured')
+    expect(bridgeFetch).toHaveBeenCalledTimes(1)
+    const [url, init] = bridgeFetch.mock.calls[0]
+    if (modelConfig.provider === 'google') {
+      expect(url).toContain(`/models/${modelConfig.model}:streamGenerateContent`)
+    } else {
+      expect(JSON.parse(init.body).model).toBe(modelConfig.model)
+    }
+  })
+
+  it.each(registry.models.filter(model => !model.hidden))('builds a Cmd+K tool request for $id with the installed SDK', async (model) => {
     const transport = createInlineAITransport(() => ({
       registry,
       modelId: model.id,

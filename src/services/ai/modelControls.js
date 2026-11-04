@@ -1,5 +1,5 @@
 export function chatModels(registry) {
-  const models = registry?.models || []
+  const models = (registry?.models || []).filter((model) => !model.hidden)
   const filtered = models.filter((model) => model.capabilities?.streaming && model.capabilities?.tools)
   return filtered.length ? filtered : models
 }
@@ -10,7 +10,7 @@ export function ghostModels(registry) {
   return ghostOrder
     .map((id) => {
       const model = models.find((m) => m.id === id)
-      return model ? { ...model, shortLabel: model.shortLabel || model.displayName || model.name } : null
+      return model && !model.hidden ? { ...model, shortLabel: model.shortLabel || model.displayName || model.name } : null
     })
     .filter(Boolean)
 }
@@ -39,6 +39,7 @@ export function providerConfigured(keyStatuses, provider) {
 
 export function normalizeModelId(modelId, registry) {
   if (!modelId || modelId === 'auto') return null
+  if (registry?.models?.some((model) => model.id === modelId)) return modelId
   const legacyIds = registry?.legacyIds || {}
   return legacyIds[modelId] || modelId
 }
@@ -56,7 +57,7 @@ export function resolveDefaultModel(registry, keyStatuses, feature = 'chat') {
   const order = registry?.defaults?.[feature] || []
   for (const id of order) {
     const model = findModel(registry, id) || models.find((item) => item.model === id)
-    if (model && providerConfigured(keyStatuses, model.provider)) return model
+    if (model && !model.hidden && providerConfigured(keyStatuses, model.provider)) return model
   }
   return models.find((model) => providerConfigured(keyStatuses, model.provider)) || null
 }
@@ -64,7 +65,7 @@ export function resolveDefaultModel(registry, keyStatuses, feature = 'chat') {
 export function resolveConcreteModel(registry, keyStatuses, modelId, feature = 'chat') {
   const normalized = normalizeModelId(modelId, registry)
   if (!normalized) return resolveDefaultModel(registry, keyStatuses, feature)
-  const model = findModel(registry, normalized) || resolveDefaultModel(registry, keyStatuses, feature)
+  const model = findModel(registry, normalized)
   if (!model) return null
   return providerConfigured(keyStatuses, model.provider) ? model : null
 }
@@ -73,16 +74,17 @@ export function findModel(registry, modelId) {
   if (!modelId) return null
   const normalized = normalizeModelId(modelId, registry)
   if (!normalized) return null
-  return registry?.models?.find((model) => model.id === normalized || model.model === normalized) || null
+  return registry?.models?.find((model) => model.id === normalized)
+    || registry?.models?.find((model) => model.model === normalized) || null
 }
 
 export function resolveFeatureDefault(registry, feature = 'chat') {
   const order = registry?.defaults?.[feature] || []
   for (const id of order) {
     const model = findModel(registry, id)
-    if (model) return model
+    if (model && !model.hidden) return model
   }
-  return registry?.models?.[0] || null
+  return registry?.models?.find((model) => !model.hidden) || null
 }
 
 export function controlForModel(model, controlId = null) {

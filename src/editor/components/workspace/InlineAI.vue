@@ -31,6 +31,7 @@
         v-if="modelList.length"
         class="iai-model-picker"
         :modelId="currentModelId"
+        :selectedModel="selectedModel"
         :models="modelList"
         @update:modelId="onModelChange"
       />
@@ -99,7 +100,7 @@ import { Chat } from '@ai-sdk/vue'
 import { lastAssistantMessageIsCompleteWithToolCalls } from 'ai'
 import { useSettingsStore } from '../../../stores/settings.js'
 import { getModelRegistry, getAiKeyStatus } from '../../../services/ai/client.js'
-import { modelMenuItems, resolveConcreteModel } from '../../../services/ai/modelControls.js'
+import { findModel, modelMenuItems, resolveConcreteModel } from '../../../services/ai/modelControls.js'
 import { createInlineAITransport, buildInlineSystemPrompt } from '../../../services/ai/inlineTransport.js'
 import ModelPicker from '../../../shared/ui/ModelPicker.vue'
 import { inlineAIKeyAction } from './inlineAIKeys.js'
@@ -152,8 +153,14 @@ const currentModelId = computed(() => (
   resolvedModel.value?.id || settings.aiInlineModel || 'auto'
 ))
 
+const selectedModel = computed(() => findModel(registry.value, settings.aiInlineModel) || resolvedModel.value)
+
 const modelStateMessage = computed(() => {
   if (!modelsReady.value) return modelLoadError.value || 'Loading configured AI models…'
+  if (modelLoadError.value) return modelLoadError.value
+  if (settings.aiInlineModel && settings.aiInlineModel !== 'auto' && !selectedModel.value) {
+    return 'The saved model is not available. Select another model.'
+  }
   if (!resolvedModel.value) return 'Configure an AI provider key to use inline rewrite.'
   return ''
 })

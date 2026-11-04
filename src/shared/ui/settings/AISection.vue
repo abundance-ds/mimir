@@ -17,7 +17,7 @@
               :class="{ configured: keyStatus[prov.id]?.configured }"
             ></span>
             <span class="key-name">{{ prov.label }}</span>
-            <span class="key-envvar">{{ prov.envVar }}</span>
+            <span class="key-envvar">{{ keyStatus[prov.id]?.keyEnv || prov.envVar }}</span>
           </div>
           <span class="key-preview">
             <template v-if="keyStatus[prov.id]?.maskedPreview">
@@ -125,7 +125,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
 import { useSettingsStore } from '../../../stores/settings.js'
 import { getAiKeyStatus, setAiApiKey, getModelRegistry } from '../../../services/ai/client.js'
-import { ghostModels, modelDisplayName, normalizeModelId, providerConfigured, resolveGhostDefault } from '../../../services/ai/modelControls.js'
+import { findModel, ghostModels, modelDisplayName, providerConfigured, resolveGhostDefault } from '../../../services/ai/modelControls.js'
 import { IconChevronDown, IconCheck, IconInfoCircle } from '@tabler/icons-vue'
 import IconProviderAnthropic from '../../icons/IconProviderAnthropic.vue'
 import IconProviderOpenAI from '../../icons/IconProviderOpenAI.vue'
@@ -145,7 +145,7 @@ const isTauri = typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__
 const providers = [
   { id: 'anthropic', label: 'Anthropic', placeholder: 'sk-ant-...', envVar: 'ANTHROPIC_API_KEY' },
   { id: 'openai',    label: 'OpenAI',    placeholder: 'sk-...',     envVar: 'OPENAI_API_KEY' },
-  { id: 'google',    label: 'Google',    placeholder: 'AIza...',    envVar: 'GOOGLE_AI_API_KEY' },
+  { id: 'google',    label: 'Google',    placeholder: 'AIza...',    envVar: 'GOOGLE_API_KEY' },
 ]
 
 const keyStatus = reactive({})
@@ -170,7 +170,6 @@ async function clearKey(providerId) {
     await setAiApiKey(providerId, '')
     messages[providerId] = { type: 'success', text: 'Key removed.' }
     await loadKeyStatus()
-    ensureGhostModelSelected()
   } catch (err) {
     messages[providerId] = { type: 'error', text: err?.message || 'Failed to remove key.' }
   } finally {
@@ -214,16 +213,22 @@ const flatGhostModels = computed(() => {
   }))
 })
 
+const ghostIsAuto = computed(() => !settings.aiGhostModel || settings.aiGhostModel === 'auto')
+const selectedGhostModel = computed(() => ghostIsAuto.value
+  ? resolveGhostDefault(registry.value, keyStatuses.value)
+  : findModel(registry.value, settings.aiGhostModel))
+
 const ghostModelLabel = computed(() => {
-  const model = flatGhostModels.value.find(m => m.id === settings.aiGhostModel)
-  if (model) return model.displayName
-  if (!registry.value) return settings.aiGhostModel
-  return 'No key configured'
+  const model = selectedGhostModel.value
+  if (!registry.value) return 'Loading models…'
+  if (!model) return ghostIsAuto.value ? 'Auto · No key configured' : 'Saved model unavailable'
+  const name = model.shortLabel || modelDisplayName(model)
+  if (ghostIsAuto.value) return `Auto · ${name}`
+  return providerConfigured(keyStatuses.value, model.provider) ? name : `${name} · No key configured`
 })
 
 const ghostProviderIcon = computed(() => {
-  const model = flatGhostModels.value.find(m => m.id === settings.aiGhostModel)
-  return model?.icon || null
+  return providerIconMap[selectedGhostModel.value?.provider] || null
 })
 
 function selectGhostModel(id) {
@@ -246,22 +251,8 @@ onMounted(async () => {
     registry.value = reg
     keyStatuses.value = keys
     for (const s of keys) keyStatus[s.provider] = s
-    ensureGhostModelSelected()
   }
 })
-
-function ensureGhostModelSelected() {
-  if (!registry.value) return
-  const current = normalizeModelId(settings.aiGhostModel, registry.value)
-  const currentOk = current && current !== 'auto'
-    && providerConfigured(keyStatuses.value, ghostModels(registry.value).find(m => m.id === current)?.provider)
-  if (currentOk) {
-    if (current !== settings.aiGhostModel) settings.set('aiGhostModel', current)
-    return
-  }
-  const best = resolveGhostDefault(registry.value, keyStatuses.value)
-  settings.set('aiGhostModel', best?.id || 'auto')
-}
 
 onUnmounted(() => {
   document.removeEventListener('pointerdown', onClickOutside)

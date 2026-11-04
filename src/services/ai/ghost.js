@@ -48,7 +48,7 @@ Rules:
     return { suggestions: fallback, result }
   } catch (error) {
     const mapped = mapAiError(error)
-    if (mapped.kind === 'auth') {
+    if (mapped.kind === 'auth' || mapped.kind === 'model') {
       return { suggestions: [], error: mapped.message }
     }
     return { suggestions: fallback, error }

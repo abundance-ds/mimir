@@ -2,13 +2,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Mock generateAiText before importing the module under test
 const mockGenerateAiText = vi.fn()
+const settings = { aiGhostModel: 'auto' }
 
 vi.mock('./client', () => ({
   generateAiText: (...args) => mockGenerateAiText(...args),
 }))
 
 vi.mock('../../stores/settings.js', () => ({
-  useSettingsStore: () => ({ aiGhostModel: 'auto' }),
+  useSettingsStore: () => settings,
 }))
 
 const { requestGhostSuggestions } = await import('./ghost.js')
@@ -16,6 +17,26 @@ const { requestGhostSuggestions } = await import('./ghost.js')
 describe('requestGhostSuggestions', () => {
   beforeEach(() => {
     mockGenerateAiText.mockReset()
+    settings.aiGhostModel = 'auto'
+  })
+
+  it('sends the saved model ID unchanged', async () => {
+    settings.aiGhostModel = 'gpt-5.4-nano'
+    mockGenerateAiText.mockResolvedValue({ json: { suggestions: [' next'] } })
+    await requestGhostSuggestions({ before: 'Test', after: '' })
+    expect(mockGenerateAiText).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'gpt-5.4-nano' }))
+    expect(settings.aiGhostModel).toBe('gpt-5.4-nano')
+  })
+
+  it.each([
+    'Unknown AI model id: old-model',
+    'AI provider returned 404 Not Found: model unavailable',
+    'AI provider returned 400: model old-model is no longer supported',
+  ])('shows an unavailable model error without fallback: %s', async (message) => {
+    mockGenerateAiText.mockRejectedValue(new Error(message))
+    const result = await requestGhostSuggestions({ before: 'Test', after: '', fallback: ['fallback'] })
+    expect(result).toEqual({ suggestions: [], error: 'The selected AI model is unavailable. Select another model.' })
+    expect(mockGenerateAiText).toHaveBeenCalledTimes(1)
   })
 
   describe('auth error handling', () => {

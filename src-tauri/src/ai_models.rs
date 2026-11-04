@@ -47,6 +47,8 @@ pub struct AiModelConfig {
     pub provider_label: Option<String>,
     pub provider: String,
     pub model: String,
+    #[serde(default)]
+    pub hidden: bool,
     #[serde(default = "default_context_window")]
     pub context_window: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -197,16 +199,21 @@ fn migrate_registry(registry: &mut ModelRegistry, defaults: &ModelRegistry) -> b
     registry.defaults = defaults.defaults.clone();
     registry.legacy_ids = defaults.legacy_ids.clone();
 
-    // Replace all known default models, keep user-added custom models
+    // Refresh metadata without changing the provider or API model of a saved ID.
+    // Hidden entries remain usable by existing settings, but are not new choices.
     let mut models = defaults.models.clone();
     for existing in &registry.models {
-        let is_known_default = defaults.models.iter().any(|model| {
-            model.id == existing.id
-                || (model.provider == existing.provider && model.model == existing.model)
-        });
-        let is_legacy = defaults.legacy_ids.contains_key(&existing.id);
-        if !is_known_default && !is_legacy {
-            models.push(existing.clone());
+        if let Some(model) = models.iter_mut().find(|model| model.id == existing.id) {
+            if model.hidden || model.provider != existing.provider || model.model != existing.model
+            {
+                let hidden = model.hidden;
+                *model = existing.clone();
+                model.hidden |= hidden;
+            }
+        } else {
+            let mut model = existing.clone();
+            model.hidden |= defaults.legacy_ids.contains_key(&model.id);
+            models.push(model);
         }
     }
     registry.models = models;
@@ -245,15 +252,14 @@ pub fn resolve_model(
     model_id: Option<&str>,
 ) -> Result<AiModelConfig, String> {
     if let Some(id) = model_id.filter(|id| !id.trim().is_empty() && id != &"auto") {
-        let id = registry
-            .legacy_ids
-            .get(id)
-            .map(String::as_str)
-            .unwrap_or(id);
         return registry
             .models
             .iter()
             .find(|model| model.id == id)
+            .or_else(|| {
+                let alias = registry.legacy_ids.get(id)?;
+                registry.models.iter().find(|model| &model.id == alias)
+            })
             .cloned()
             .ok_or_else(|| format!("Unknown AI model id: {}", id));
     }
@@ -268,14 +274,19 @@ pub fn resolve_model(
     };
 
     for default_id in order {
-        if let Some(model) = registry.models.iter().find(|m| m.id == *default_id) {
+        if let Some(model) = registry
+            .models
+            .iter()
+            .find(|m| m.id == *default_id && !m.hidden)
+        {
             return Ok(model.clone());
         }
     }
 
     registry
         .models
-        .first()
+        .iter()
+        .find(|model| !model.hidden)
         .cloned()
         .ok_or_else(|| "No AI models configured".to_string())
 }
@@ -310,7 +321,7 @@ mod tests {
         }
 
         let serialized = serde_json::to_value(&registry).unwrap();
-        assert_eq!(serialized["legacyIds"]["gpt-5.4-nano"], "gpt-6-luna");
+        assert_eq!(serialized["legacyIds"]["gpt-main"], "gpt-5.4");
         assert!(serialized.get("legacy_ids").is_none());
         let old: ModelRegistry = serde_json::from_value(serde_json::json!({
             "version": 7, "models": [], "providers": {},
@@ -321,22 +332,13 @@ mod tests {
     }
 
     #[test]
-    fn catalog_upgrade_replaces_old_models_and_keeps_custom_models() {
+    fn catalog_upgrade_restores_missing_old_entries_and_keeps_custom_models() {
         let directory = tempdir().unwrap();
         let path = directory.path().join("models.json");
         let defaults = parse_default_registry().unwrap();
         let mut old = defaults.clone();
-        old.version = 7;
-        old.models = defaults
-            .legacy_ids
-            .keys()
-            .map(|id| {
-                let mut model = defaults.models[0].clone();
-                model.id = id.clone();
-                model.model = id.clone();
-                model
-            })
-            .collect();
+        old.version = 10;
+        old.models.retain(|model| !model.hidden);
         let mut custom = defaults.models[0].clone();
         custom.id = "custom-model".to_string();
         custom.model = "custom-provider-model".to_string();
@@ -346,15 +348,11 @@ mod tests {
         let migrated = load_registry_at(&path).unwrap();
         assert_eq!(migrated.version, defaults.version);
         assert_eq!(migrated.models.len(), defaults.models.len() + 1);
-        assert!(migrated
-            .models
-            .iter()
-            .all(|model| !defaults.legacy_ids.contains_key(&model.id)));
         assert_eq!(
             resolve_model(&migrated, "ghost", Some("gpt-5.4-nano"))
                 .unwrap()
-                .id,
-            "gpt-6-luna"
+                .model,
+            "gpt-5.4-nano"
         );
         assert_eq!(
             resolve_model(&migrated, "rewrite", Some("custom-model"))
@@ -368,6 +366,132 @@ mod tests {
             serde_json::to_value(migrated).unwrap(),
             serde_json::to_value(reloaded).unwrap()
         );
+    }
+
+    #[test]
+    fn custom_name_for_a_builtin_provider_model_survives_upgrade() {
+        let defaults = parse_default_registry().unwrap();
+        let mut custom = defaults.models[0].clone();
+        custom.id = "my-writing-model".to_string();
+        custom.name = "My writing model".to_string();
+        let mut previous = defaults.clone();
+        previous.version -= 1;
+        previous.models.push(custom.clone());
+
+        assert!(migrate_registry(&mut previous, &defaults));
+        let selected = resolve_model(&previous, "rewrite", Some(&custom.id)).unwrap();
+        assert_eq!(selected.name, custom.name);
+        assert_eq!(selected.model, custom.model);
+        assert_eq!(previous.models.len(), defaults.models.len() + 1);
+    }
+
+    #[test]
+    fn shipped_registry_fixture_preserves_every_saved_model_choice() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("models.json");
+        let previous: ModelRegistry = serde_json::from_str(include_str!(
+            "../tests/fixtures/mimir-home/v0.1.0/models.json"
+        ))
+        .unwrap();
+        write_json_atomic(&path, &previous).unwrap();
+
+        let loaded = load_registry_at(&path).unwrap();
+        for old in &previous.models {
+            for feature in ["rewrite", "ghost"] {
+                let selected = resolve_model(&loaded, feature, Some(&old.id)).unwrap();
+                assert_eq!(selected.id, old.id);
+                assert_eq!(selected.model, old.model);
+                assert_eq!(selected.provider, old.provider);
+                assert!(selected.hidden);
+            }
+        }
+        for id in previous.defaults.ghost {
+            let selected = resolve_model(&loaded, "ghost", Some(&id)).unwrap();
+            assert_eq!(selected.model, id);
+            assert!(!loaded.defaults.ghost.contains(&selected.id));
+        }
+    }
+
+    #[test]
+    fn version_nine_upgrade_hides_chat_latest_without_changing_its_identity() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("models.json");
+        let mut previous = parse_default_registry().unwrap();
+        previous.version = 9;
+        previous
+            .models
+            .iter_mut()
+            .find(|model| model.id == "chat-latest")
+            .unwrap()
+            .hidden = false;
+        write_json_atomic(&path, &previous).unwrap();
+
+        let loaded = load_registry_at(&path).unwrap();
+        assert!(
+            loaded
+                .models
+                .iter()
+                .find(|model| model.id == "chat-latest")
+                .unwrap()
+                .hidden
+        );
+        assert_eq!(
+            resolve_model(&loaded, "rewrite", Some("chat-latest"))
+                .unwrap()
+                .model,
+            "chat-latest"
+        );
+        let persisted: ModelRegistry =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(
+            persisted
+                .models
+                .iter()
+                .find(|model| model.id == "chat-latest")
+                .unwrap()
+                .hidden
+        );
+    }
+
+    #[test]
+    fn saved_entry_takes_priority_over_an_app_nickname() {
+        let defaults = parse_default_registry().unwrap();
+        let mut previous = defaults.clone();
+        previous.version -= 1;
+        let mut custom = defaults.models[0].clone();
+        custom.id = "gpt-main".to_string();
+        custom.provider = "openai".to_string();
+        custom.model = "gpt-4.1".to_string();
+        previous.models.push(custom.clone());
+        migrate_registry(&mut previous, &defaults);
+        let selected = resolve_model(&previous, "rewrite", Some("gpt-main")).unwrap();
+        assert_eq!(selected.model, custom.model);
+        assert_eq!(selected.provider, custom.provider);
+        assert!(selected.hidden);
+    }
+
+    #[test]
+    fn upgrade_preserves_a_custom_endpoint_under_a_builtin_id() {
+        let defaults = parse_default_registry().unwrap();
+        let mut previous = defaults.clone();
+        previous.version -= 1;
+        previous.models[0].provider = "openai".to_string();
+        previous.models[0].model = "custom-endpoint".to_string();
+        migrate_registry(&mut previous, &defaults);
+        let selected = resolve_model(&previous, "rewrite", Some(&defaults.models[0].id)).unwrap();
+        assert_eq!(selected.provider, "openai");
+        assert_eq!(selected.model, "custom-endpoint");
+    }
+
+    #[test]
+    fn auto_skips_hidden_models_and_unknown_choices_do_not_fall_back() {
+        let mut registry = parse_default_registry().unwrap();
+        assert!(resolve_model(&registry, "ghost", Some("unknown-model")).is_err());
+        registry.models.retain(|model| model.hidden);
+        assert!(resolve_model(&registry, "ghost", None).is_err());
+        // Even an old entry left in a default list must not be selected by Auto.
+        registry.defaults.ghost = vec![registry.models[0].id.clone()];
+        assert!(resolve_model(&registry, "ghost", None).is_err());
     }
 
     #[test]

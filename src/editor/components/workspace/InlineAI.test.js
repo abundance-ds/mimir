@@ -4,6 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, nextTick, ref } from 'vue'
 import { useSettingsStore } from '../../../stores/settings.js'
 import InlineAI from './InlineAI.vue'
+import ModelPicker from '../../../shared/ui/ModelPicker.vue'
+import catalog from '../../../../src-tauri/resources/ai-models.json'
 
 const mocks = vi.hoisted(() => ({
   registry: null,
@@ -46,7 +48,7 @@ vi.mock('@ai-sdk/vue', () => ({
 }))
 
 const ModelPickerStub = defineComponent({
-  props: ['modelId', 'models'],
+  props: ['modelId', 'models', 'selectedModel'],
   emits: ['update:modelId'],
   template: '<button data-model-picker :data-model-id="modelId" @click="$emit(\'update:modelId\', models[0]?.id)">{{ modelId }}</button>',
 })
@@ -61,7 +63,7 @@ function registry() {
   }
 }
 
-function render(props = {}) {
+function render(props = {}, modelPicker = ModelPickerStub) {
   const pinia = createPinia()
   setActivePinia(pinia)
   return mount(InlineAI, {
@@ -77,7 +79,7 @@ function render(props = {}) {
     },
     global: {
       plugins: [pinia],
-      stubs: { ModelPicker: ModelPickerStub },
+      stubs: { ModelPicker: modelPicker },
     },
   })
 }
@@ -130,6 +132,47 @@ describe('InlineAI', () => {
     await configure.trigger('click')
     expect(wrapper.emitted('configure-models')).toHaveLength(1)
     expect(mocks.chats).toHaveLength(0)
+  })
+
+  it('accepts an old saved ID while the picker offers only current catalog IDs', async () => {
+    mocks.registry = catalog
+    mocks.statuses = ['anthropic', 'google', 'openai'].map(provider => ({ provider, configured: true }))
+    const wrapper = render({}, false)
+    const settings = useSettingsStore()
+    settings.set('aiInlineModel', 'gpt-5.4')
+    await flushPromises()
+
+    const picker = wrapper.findComponent(ModelPicker)
+    expect(picker.props('modelId')).toBe('gpt-5.4')
+    expect(picker.props('selectedModel').displayName).toBe('GPT-5.4')
+    expect(picker.props('models').some(model => model.hidden || model.id === 'gpt-5.4')).toBe(false)
+    expect(picker.get('.picker-label').text()).toBe('GPT-5.4')
+    await enterInstruction(wrapper)
+    expect(mocks.getConfig().modelId).toBe('gpt-5.4')
+    expect(settings.aiInlineModel).toBe('gpt-5.4')
+
+    await picker.get('.picker-trigger').trigger('click')
+    const options = picker.findAll('.picker-option')
+    expect(options.some(option => option.text() === 'GPT-5.4')).toBe(false)
+    const nextModel = catalog.models.find(model => model.id === 'gemini-flash-latest')
+    await options.find(option => option.text() === nextModel.displayName).trigger('click')
+    await nextTick()
+    expect(settings.aiInlineModel).toBe('gemini-flash-latest')
+    expect(mocks.getConfig().modelId).toBe('gemini-flash-latest')
+    wrapper.unmount()
+  })
+
+  it('does not replace an unknown saved model with the default', async () => {
+    const wrapper = render()
+    const settings = useSettingsStore()
+    settings.set('aiInlineModel', 'unknown-model')
+    await flushPromises()
+    await wrapper.get('textarea').setValue('Rewrite')
+    expect(wrapper.get('button[type="submit"]').attributes()).toHaveProperty('disabled')
+    expect(wrapper.text()).toContain('The saved model is not available. Select another model.')
+    expect(settings.aiInlineModel).toBe('unknown-model')
+    expect(mocks.chats).toHaveLength(0)
+    wrapper.unmount()
   })
 
   it('keeps accept/reject controls visible when a tool proposes an edit without prose', async () => {

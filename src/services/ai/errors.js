@@ -2,6 +2,7 @@ const patterns = [
   { re: /no api key configured/i, message: 'API key missing. Open Settings → AI to add your key.', kind: 'auth' },
   { re: /not in allowlist/i, message: 'AI provider URL blocked. Check your allowed providers in Settings → AI.', kind: 'auth' },
   { re: /401|403|unauthorized|forbidden/i, message: 'API key rejected. Open Settings → AI to update your key.', kind: 'auth' },
+  { re: /unknown ai model|model[_ -]not[_ -]found|\b404\b|model.*(?:not found|not available|unavailable|not supported|does not exist|no longer|retired|decommissioned)/i, message: 'The selected AI model is unavailable. Select another model.', kind: 'model' },
   { re: /429|rate limit|quota/i, message: 'Rate limit reached. Wait a moment and try again.', kind: 'limit' },
   { re: /budget|spending limit/i, message: 'Monthly budget limit reached. Adjust your budget in Settings → Usage.', kind: 'limit' },
   { re: /context.?length|too many tokens|max_tokens|maximum.?context/i, message: 'Message too long for this model\'s context window. Try a shorter message or clear the conversation.', kind: 'limit' },

@@ -38,6 +38,7 @@ const providerIconMap = {
 
 const props = defineProps({
   modelId: String,
+  selectedModel: { type: Object, default: null },
   models: { type: Array, default: () => [] },
   disabled: Boolean,
 })
@@ -45,14 +46,12 @@ const emit = defineEmits(['update:modelId'])
 
 const { referenceRef, floatingRef, floatingStyles, isOpen, toggle, close } = usePopover()
 
-const currentLabel = computed(() => {
-  const model = props.models.find((item) => item.id === props.modelId)
-  return model?.displayName || model?.name || props.modelId || 'Model'
-})
+const currentModel = computed(() => props.selectedModel || props.models.find((item) => item.id === props.modelId))
+
+const currentLabel = computed(() => currentModel.value?.displayName || currentModel.value?.name || props.modelId || 'Model')
 
 const currentProviderIcon = computed(() => {
-  const model = props.models.find((item) => item.id === props.modelId)
-  return providerIconMap[model?.provider] || null
+  return providerIconMap[currentModel.value?.provider] || null
 })
 
 const flatModels = computed(() => {

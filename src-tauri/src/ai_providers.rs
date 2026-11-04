@@ -589,7 +589,7 @@ mod tests {
         let mut req = request(vec![message("user", "Edit this.")]);
         req.max_output_tokens = Some(2000);
         req.temperature = Some(0.3);
-        for model in &registry.models {
+        for model in registry.models.iter().filter(|model| !model.hidden) {
             for option in model.control.iter().flat_map(|control| &control.options) {
                 req.provider_options = Some(json!({"controlId": option.id}));
                 let built = build_provider_request(
@@ -623,6 +623,36 @@ mod tests {
                     }
                     provider => panic!("Unexpected provider: {provider}"),
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn saved_hidden_models_reach_the_native_provider_unchanged() {
+        let registry: crate::ai_models::ModelRegistry =
+            serde_json::from_str(include_str!("../resources/ai-models.json")).unwrap();
+        let mut req = request(vec![message("user", "Return a JSON suggestion.")]);
+        req.feature = "ghost".to_string();
+        req.response_format = Some("json".to_string());
+        req.max_output_tokens = Some(700);
+        for saved in registry.models.iter().filter(|model| model.hidden) {
+            req.model_id = Some(saved.id.clone());
+            let selected =
+                crate::ai_models::resolve_model(&registry, "ghost", req.model_id.as_deref())
+                    .unwrap();
+            let built = build_provider_request(
+                &req,
+                &selected,
+                &registry.providers[&selected.provider],
+                "KEY",
+            )
+            .unwrap();
+            if selected.provider == "google" {
+                assert!(built
+                    .url
+                    .contains(&format!("/{}:generateContent", saved.model)));
+            } else {
+                assert_eq!(built.body["model"], saved.model);
             }
         }
     }
