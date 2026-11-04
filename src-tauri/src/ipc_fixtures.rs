@@ -443,6 +443,7 @@ fn graph_query() -> GraphQueryResult {
                 created_at: "2026-07-20T08:00:00Z".into(),
                 updated_at: "2026-07-26T09:15:00Z".into(),
                 scope_id: "project:mimir".into(),
+                source_path: "/Users/me/work/mimir/graph/sidebar-ordering.md".into(),
                 source_revision: "4f6a2c88".into(),
             },
             GraphNodeSummary {
@@ -468,6 +469,7 @@ fn graph_query() -> GraphQueryResult {
                 created_at: "2026-07-01T08:00:00Z".into(),
                 updated_at: "2026-07-20T08:00:00Z".into(),
                 scope_id: "private".into(),
+                source_path: "/Users/me/.mimir/private/graph/person-paul.md".into(),
                 source_revision: "1a2b3c4d".into(),
             },
         ],

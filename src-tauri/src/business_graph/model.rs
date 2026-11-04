@@ -225,6 +225,7 @@ impl GraphNode {
             created_at: self.created_at.clone(),
             updated_at: self.updated_at.clone(),
             scope_id: self.provenance.scope_id.clone(),
+            source_path: self.provenance.source_path.clone(),
             source_revision: self.provenance.source_revision.clone(),
         }
     }
@@ -270,6 +271,7 @@ pub struct GraphNodeSummary {
     pub created_at: String,
     pub updated_at: String,
     pub scope_id: String,
+    pub source_path: String,
     pub source_revision: String,
 }
 

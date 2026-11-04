@@ -378,6 +378,123 @@ fn definitions_are_accepted_by_the_canonical_registry() {
     assert_eq!(registry.list().len(), 40);
 }
 
+#[tokio::test]
+async fn pi_graph_completion_uses_native_mcp_data() {
+    let (_root, runtime) = fixture();
+    let runtime = std::sync::Arc::new(runtime);
+    let registry = ToolRegistry::new();
+    for (name, alias, description, schema) in native_tool_definitions()
+        .into_iter()
+        .filter(|(name, _, _, _)| matches!(*name, "graph.find" | "graph.get" | "graph.context"))
+    {
+        let runtime = runtime.clone();
+        registry
+            .register(ToolRegistration::new(
+                ToolDescriptor::new(
+                    name,
+                    alias,
+                    description,
+                    schema,
+                    ToolOwner::Core,
+                    ToolSource::Native,
+                ),
+                move |_context, input| {
+                    let runtime = runtime.clone();
+                    async move {
+                        execute_native_tool(&runtime, name, input)
+                            .map(|result| ToolResult::new(result.value))
+                    }
+                },
+            ))
+            .unwrap();
+    }
+    keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+    let (shutdown, task, port) =
+        crate::tool_server::start_server(registry, 0, "pi-graph-test".into())
+            .await
+            .unwrap();
+    let output = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("node")
+            .arg(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../scripts/check-pi-graph-native.mjs"),
+            )
+            .env("MIMIR_MCP_URL", format!("http://127.0.0.1:{port}/mcp"))
+            .env("MIMIR_PI_PTY_DRIVER", std::env::current_exe().unwrap())
+            .output()
+            .expect("Node is required for the Pi Graph contract test")
+    })
+    .await
+    .unwrap();
+    let _ = shutdown.send(true);
+    task.await.unwrap();
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    println!("{}", String::from_utf8_lossy(&output.stdout));
+}
+
+// Child driver for the Node contract test. Use the same portable PTY library
+// as Activities, with real terminal dimensions and argv boundaries.
+#[test]
+#[ignore = "started by the Pi Graph contract test when an installed Pi is configured"]
+fn pi_graph_cli_pty_bridge() {
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+    let pair = native_pty_system()
+        .openpty(PtySize {
+            rows: 32,
+            cols: 100,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+    let mut command = CommandBuilder::new(std::env::var("MIMIR_PI_NODE").unwrap());
+    command.arg(std::env::var("MIMIR_PI_TEST_CLI").unwrap());
+    command.args([
+        "--offline",
+        "--no-session",
+        "--no-extensions",
+        "--no-skills",
+        "--no-context-files",
+        "--no-mcp",
+        "--no-approve",
+    ]);
+    command.arg("--tui-mode");
+    command.arg(std::env::var("MIMIR_PI_TEST_TUI_MODE").unwrap());
+    command.arg("-e");
+    command
+        .arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../bin/pi-mimir-extension.ts"));
+    command.arg("-e");
+    command.arg(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../scripts/fixtures/pi-graph-observer.ts"),
+    );
+    command.cwd(std::env::var("PI_CODING_AGENT_DIR").unwrap());
+    let mut child = pair.slave.spawn_command(command).unwrap();
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let mut writer = pair.master.take_writer().unwrap();
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin().lock(), &mut writer);
+    });
+    use std::io::{Read, Write};
+    let mut output = std::io::stdout().lock();
+    let mut buffer = [0u8; 8192];
+    while let Ok(count) = reader.read(&mut buffer) {
+        if count == 0 {
+            break;
+        }
+        output.write_all(&buffer[..count]).unwrap();
+        // Full-screen redraws need not contain a newline.
+        output.flush().unwrap();
+    }
+    drop(output);
+    assert!(child.wait().unwrap().success());
+}
+
 #[test]
 fn graph_find_schema_matches_its_bounded_search_limit() {
     let (_, _, _, schema) = native_tool_definitions()

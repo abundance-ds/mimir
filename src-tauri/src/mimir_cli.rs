@@ -13,6 +13,8 @@ const MIMIR_AGENTS_SOURCE: &str = include_str!("../../bin/mimir-agents.mjs");
 const MIMIR_SCOPES_SOURCE: &str = include_str!("../../bin/mimir-scopes.mjs");
 const MIMIR_PACKAGES_SOURCE: &str = include_str!("../../bin/mimir-packages.mjs");
 const PI_EXTENSION_SOURCE: &str = include_str!("../../bin/pi-mimir-extension.ts");
+const PI_GRAPH_SOURCE: &str = include_str!("../../bin/pi-mimir-graph.mjs");
+const PI_GRAPH_EDITOR_SOURCE: &str = include_str!("../../bin/pi-mimir-graph-editor.mjs");
 const MIMIR_CONFIG_SKILL: &str = include_str!("../../skills/mimir-config/SKILL.md");
 const MIMIR_GRAPH_SKILL: &str = include_str!("../../skills/mimir-graph/SKILL.md");
 const MIMIR_GRAPH_REFERENCE: &str = include_str!("../../skills/mimir-graph/references/graph.md");
@@ -190,8 +192,24 @@ fn content_hash(contents: &[u8]) -> String {
 
 pub fn install_pi_extension() -> Result<PathBuf, String> {
     let path = pi_extension_path()?;
-    write_if_changed(&path, PI_EXTENSION_SOURCE.as_bytes())?;
+    install_pi_extension_at(&path)?;
     Ok(path)
+}
+
+fn install_pi_extension_at(path: &Path) -> Result<(), String> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| "The Pi extension needs a parent directory.".to_string())?;
+    // Publish dependencies before the entry point that imports them.
+    write_if_changed(
+        &directory.join("pi-mimir-graph.mjs"),
+        PI_GRAPH_SOURCE.as_bytes(),
+    )?;
+    write_if_changed(
+        &directory.join("pi-mimir-graph-editor.mjs"),
+        PI_GRAPH_EDITOR_SOURCE.as_bytes(),
+    )?;
+    write_if_changed(path, PI_EXTENSION_SOURCE.as_bytes())
 }
 
 /// Atomically write `contents` to `path`, skipping the write (and its fsyncs)
@@ -437,6 +455,33 @@ mod tests {
             .flat_map(|line| line.split(['\'', '"']))
             .filter(|part| part.starts_with("./") && part.ends_with(".mjs"))
             .collect()
+    }
+
+    #[test]
+    fn installs_pi_extension_with_every_local_dependency() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("pi/mimir-tools.ts");
+        install_pi_extension_at(&path).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), PI_EXTENSION_SOURCE);
+        assert_eq!(
+            fs::read_to_string(path.parent().unwrap().join("pi-mimir-graph.mjs")).unwrap(),
+            PI_GRAPH_SOURCE
+        );
+        assert_eq!(
+            fs::read_to_string(path.parent().unwrap().join("pi-mimir-graph-editor.mjs")).unwrap(),
+            PI_GRAPH_EDITOR_SOURCE
+        );
+        for source in [PI_EXTENSION_SOURCE, PI_GRAPH_SOURCE, PI_GRAPH_EDITOR_SOURCE] {
+            for import in relative_mjs_imports(source) {
+                assert!(path.parent().unwrap().join(import).is_file());
+            }
+        }
+        fs::write(path.parent().unwrap().join("pi-mimir-graph.mjs"), "stale").unwrap();
+        install_pi_extension_at(&path).unwrap();
+        assert_eq!(
+            fs::read_to_string(path.parent().unwrap().join("pi-mimir-graph.mjs")).unwrap(),
+            PI_GRAPH_SOURCE
+        );
     }
 
     #[test]

@@ -32,6 +32,8 @@ const requiredFiles = [
   'bin/mimir-skills.mjs',
   'bin/mimir-agents.mjs',
   'bin/pi-mimir-extension.ts',
+  'bin/pi-mimir-graph.mjs',
+  'bin/pi-mimir-graph-editor.mjs',
   'src/apps/sdk/mimir-sdk.js',
   'src/mimir/App.vue',
   'src-tauri/src/mimir_cli.rs',

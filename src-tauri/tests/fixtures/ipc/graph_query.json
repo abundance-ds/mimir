@@ -37,6 +37,7 @@
       "createdAt": "2026-07-20T08:00:00Z",
       "updatedAt": "2026-07-26T09:15:00Z",
       "scopeId": "project:mimir",
+      "sourcePath": "/Users/me/work/mimir/graph/sidebar-ordering.md",
       "sourceRevision": "4f6a2c88"
     },
     {
@@ -51,6 +52,7 @@
       "createdAt": "2026-07-01T08:00:00Z",
       "updatedAt": "2026-07-20T08:00:00Z",
       "scopeId": "private",
+      "sourcePath": "/Users/me/.mimir/private/graph/person-paul.md",
       "sourceRevision": "1a2b3c4d"
     }
   ],

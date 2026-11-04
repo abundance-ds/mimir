@@ -1,8 +1,11 @@
-import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { CustomEditor, type ExtensionAPI } from "@mariozechner/pi-coding-agent";
+import { Editor, SelectList, getKeybindings, truncateToWidth } from "@mariozechner/pi-tui";
 import { Type } from "@sinclair/typebox";
+import { registerGraphReferences, registerInstructionGraphReferences } from "./pi-mimir-graph.mjs";
+import { createGraphEditorClass } from "./pi-mimir-graph-editor.mjs";
 
 const endpoint = process.env.MIMIR_MCP_URL || "http://127.0.0.1:17532/mcp";
-const instruction = "Discover other tools with `mimir tools`.";
+const instruction = "Read mimir://graph/<id> links directly with mimir_graph_get using that id. Read conditional references only when their condition applies. Discover other tools with `mimir tools`.";
 let protocolVersion: string | undefined;
 
 async function request(
@@ -38,16 +41,48 @@ async function request(
 
 export default function mimirTools(pi: ExtensionAPI) {
   const registered = new Set<string>();
+  let connecting: Promise<void> | undefined;
 
-  pi.on("before_agent_start", async (event) => ({
-    systemPrompt: event.systemPrompt.includes(instruction)
-      ? event.systemPrompt
-      : `${event.systemPrompt}\n\n${instruction}`,
-  }));
+  const callGraphTool = async (name: string, args: Record<string, unknown>, signal?: AbortSignal) => {
+    signal?.throwIfAborted();
+    await connect();
+    signal?.throwIfAborted();
+    const response = await request("tools/call", { name, arguments: args }, signal);
+    if (response?.isError) {
+      throw new Error(response.content?.[0]?.text || "Graph request failed.");
+    }
+    if (response?.structuredContent === undefined) throw new Error("Mimir returned no Graph data.");
+    return response.structuredContent;
+  };
+  const GraphEditor = createGraphEditorClass({ CustomEditor, Editor, SelectList, getKeybindings, truncateToWidth });
+  registerGraphReferences(pi, callGraphTool, (ctx, graph) => {
+    let editor;
+    ctx.ui.setEditorComponent((tui, theme, keybindings) => {
+      editor = new GraphEditor(tui, theme, keybindings, graph);
+      return editor;
+    });
+    return editor;
+  });
+  registerInstructionGraphReferences(pi, callGraphTool);
+
+  pi.on("before_agent_start", async (event) => {
+    if (Array.isArray(event.systemPromptOptions?.promptGuidelines)) {
+      if (!event.systemPromptOptions.promptGuidelines.includes(instruction)) {
+        event.systemPromptOptions.promptGuidelines.push(instruction);
+      }
+      return;
+    }
+    return { systemPrompt: event.systemPrompt.includes(instruction)
+      ? event.systemPrompt : `${event.systemPrompt}\n\n${instruction}` };
+  });
 
   async function discover() {
-    const result = await request("tools/list", {});
-    for (const definition of result?.tools || []) {
+    const [core, all] = await Promise.all([
+      request("tools/list", {}),
+      request("tools/list", { includeAll: true }),
+    ]);
+    const definitions = [...(core?.tools || []), ...(all?.tools || []).filter(tool => tool.name === "graph_get")];
+    for (const definition of definitions) {
       if (!definition?.name) continue;
       const toolName = definition.name.startsWith("mimir_")
         ? definition.name
@@ -64,6 +99,7 @@ export default function mimirTools(pi: ExtensionAPI) {
           additionalProperties: true,
         }),
         async execute(_toolCallId, params, signal) {
+          await connect();
           const response = await request("tools/call", {
             name: definition.name,
             arguments: params || {},
@@ -81,20 +117,36 @@ export default function mimirTools(pi: ExtensionAPI) {
   }
 
   async function connect() {
-    if (!protocolVersion) {
-      const initialized = await request("initialize", {
-        protocolVersion: "2025-11-25",
-        capabilities: {},
-        clientInfo: { name: "mimir-pi", version: "0.1.0" },
-      });
-      protocolVersion = initialized?.protocolVersion;
-      await request("notifications/initialized", {}, undefined, true);
-    }
+    if (connecting) return connecting;
+    if (protocolVersion) return;
+    connecting = (async () => {
+      try {
+        const initialized = await request("initialize", {
+          protocolVersion: "2025-11-25",
+          capabilities: {},
+          clientInfo: { name: "mimir-pi", version: "0.1.0" },
+        });
+        protocolVersion = initialized?.protocolVersion;
+        await request("notifications/initialized", {}, undefined, true);
+      } catch (error) {
+        protocolVersion = undefined;
+        throw error;
+      } finally {
+        connecting = undefined;
+      }
+    })();
+    return connecting;
   }
 
-  pi.on("session_start", async () => {
-    await connect();
-    await discover();
+  pi.on("session_start", async (_event, ctx) => {
+    try {
+      await connect();
+      await discover();
+    } catch {
+      const text = "Mimir tools are unavailable. The session can continue; use /mimir-refresh to reconnect.";
+      if (ctx.hasUI) ctx.ui.notify(text, "warning");
+      else console.error(text);
+    }
   });
 
   pi.registerCommand("clear", {
