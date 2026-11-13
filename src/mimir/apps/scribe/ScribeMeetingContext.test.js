@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ScribeMeetingContext from './ScribeMeetingContext.vue'
+import { useIdentityStore } from '../../../stores/identity.js'
+import { useSettingsStore } from '../../../stores/settings.js'
 
 const scopes = [
   { id: 'project:work', kind: 'project' },
@@ -8,6 +10,23 @@ const scopes = [
 ]
 
 describe('ScribeMeetingContext', () => {
+  it('puts You and colleagues first even when they are outside the current Graph page', async () => {
+    useSettingsStore().set('businessGraphSelfPersonId', 'paul')
+    useIdentityStore().snapshot = {
+      people: [{ id: 'paul', title: 'Paul' }, { id: 'colleague', title: 'Example Colleague' }],
+      colleagueIds: ['paul', 'colleague'],
+    }
+    const wrapper = mount(ScribeMeetingContext, {
+      attachTo: document.body,
+      props: { modelValue: { peopleIds: [] }, scopes, people: [{ id: 'contact', title: 'A contact' }] },
+    })
+    await wrapper.get('[data-scribe-meeting-person]').trigger('click')
+    const options = [...document.querySelectorAll('[data-graph-select-option]')]
+    expect(options.map(option => option.dataset.graphSelectOption)).toEqual(['paul', 'colleague', 'contact'])
+    expect(options[0].textContent).toContain('You')
+    expect(options[1].textContent).toContain('Colleague')
+    wrapper.unmount()
+  })
   it('keeps blank, None, and an exact Project as distinct choices', async () => {
     const wrapper = mount(ScribeMeetingContext, {
       attachTo: document.body,

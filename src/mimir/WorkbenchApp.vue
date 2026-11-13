@@ -1007,6 +1007,7 @@ async function processMeetingRecordRequests() {
         await onLaunch('app:scribe')
         if (request.action !== 'record') continue
         await meetings.refresh()
+        if (meetings.activeMeeting || meetings.pending.start) continue
         await meetings.start({
           title: `${request.appName} meeting`,
           candidateId: request.candidateId,

@@ -2,8 +2,9 @@
 //! notification-list polling survives an ignored banner.
 
 use super::{MeetingNotificationAction, MeetingRecordRequest};
+use mimir_meeting_detect::DetectionEvent;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
 };
 
@@ -20,9 +21,11 @@ trait NotificationPort: Send + Sync {
 struct State {
     active: HashMap<String, Option<MeetingRecordRequest>>,
     stopped: bool,
+    recording: bool,
+    consumed: HashSet<String>,
 }
 
-struct Controller {
+pub(super) struct Controller {
     state: Mutex<State>,
     port: Arc<dyn NotificationPort>,
 }
@@ -35,6 +38,56 @@ impl Controller {
         })
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn silent() -> Arc<Self> {
+        Self::new(Arc::new(SilentPort))
+    }
+
+    pub(super) fn event_handler(
+        self: &Arc<Self>,
+    ) -> impl Fn(&DetectionEvent) + Send + Sync + 'static {
+        let controller = Arc::clone(self);
+        move |event| match event {
+            DetectionEvent::CandidateSuggested(candidate) => {
+                controller.suggest(MeetingRecordRequest {
+                    candidate_id: candidate.id.clone(),
+                    app_name: candidate.app_name.clone(),
+                    action: MeetingNotificationAction::Open,
+                });
+            }
+            DetectionEvent::CandidateEnded { candidate_id, .. } => controller.end(candidate_id),
+        }
+    }
+
+    pub(super) fn set_recording_active(&self, active: bool, candidate_ids: Vec<String>) {
+        let ids = {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.recording = active;
+            if !active {
+                return;
+            }
+            // Keep consumed occurrences until the detector ends them. Stop
+            // must not turn an old call back into a start suggestion.
+            for id in candidate_ids {
+                state.active.entry(id).or_insert(None);
+            }
+            let ids = state.active.keys().cloned().collect::<Vec<_>>();
+            state.consumed.extend(ids.iter().cloned());
+            for request in state.active.values_mut() {
+                *request = None;
+            }
+            ids
+        };
+        for id in ids {
+            self.port.remove(&id);
+        }
+    }
+
+    pub(super) fn retain_candidates(&self, candidates: &mut Vec<super::MeetingCandidate>) {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        candidates.retain(|candidate| !state.recording && !state.consumed.contains(&candidate.id));
+    }
+
     fn suggest(self: &Arc<Self>, request: MeetingRecordRequest) {
         let id = request.candidate_id.clone();
         let app_name = request.app_name.clone();
@@ -43,6 +96,11 @@ impl Controller {
                 return;
             };
             if state.stopped || state.active.contains_key(&id) {
+                return;
+            }
+            if state.recording {
+                state.consumed.insert(id.clone());
+                state.active.insert(id, None);
                 return;
             }
             state.active.insert(id.clone(), Some(request));
@@ -121,10 +179,10 @@ impl Controller {
     }
 
     fn end(&self, id: &str) {
-        let removed = self
-            .state
-            .lock()
-            .is_ok_and(|mut state| state.active.remove(id).is_some());
+        let removed = self.state.lock().is_ok_and(|mut state| {
+            state.consumed.remove(id);
+            state.active.remove(id).is_some()
+        });
         if removed {
             self.port.remove(id);
         }
@@ -136,6 +194,7 @@ impl Controller {
             .lock()
             .map(|mut state| {
                 state.stopped = true;
+                state.consumed.clear();
                 state.active.drain().map(|(id, _)| id).collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -146,6 +205,20 @@ impl Controller {
 }
 
 #[cfg(target_os = "macos")]
+struct SilentPort;
+
+#[cfg(target_os = "macos")]
+impl NotificationPort for SilentPort {
+    fn authorize(&self, completion: PermissionCompletion) {
+        completion(false);
+    }
+    fn deliver(&self, _id: &str, _app_name: &str, completion: DeliveryCompletion) {
+        completion(Ok(()));
+    }
+    fn remove(&self, _id: &str) {}
+}
+
+#[cfg(target_os = "macos")]
 pub(super) use macos::DetectionNotifications;
 
 #[cfg(target_os = "macos")]
@@ -153,7 +226,6 @@ mod macos {
     use super::*;
     use crate::meetings::native::{open_record_request, MeetingRecordRequestQueue};
     use block2::{DynBlock, RcBlock};
-    use mimir_meeting_detect::DetectionEvent;
     use objc2::{
         define_class, msg_send, rc::Retained, runtime::ProtocolObject, AnyThread, DefinedClass,
     };
@@ -287,20 +359,8 @@ mod macos {
             Some(Self { delegate })
         }
 
-        pub(in crate::meetings::native) fn event_handler(
-            &self,
-        ) -> impl Fn(&DetectionEvent) + Send + Sync + 'static {
-            let controller = Arc::clone(&self.delegate.ivars().controller);
-            move |event| match event {
-                DetectionEvent::CandidateSuggested(candidate) => {
-                    controller.suggest(MeetingRecordRequest {
-                        candidate_id: candidate.id.clone(),
-                        app_name: candidate.app_name.clone(),
-                        action: MeetingNotificationAction::Open,
-                    })
-                }
-                DetectionEvent::CandidateEnded { candidate_id, .. } => controller.end(candidate_id),
-            }
+        pub(in crate::meetings::native) fn controller(&self) -> Arc<Controller> {
+            Arc::clone(&self.delegate.ivars().controller)
         }
 
         pub(in crate::meetings::native) fn shutdown(&self) {

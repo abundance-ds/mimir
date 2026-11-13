@@ -990,6 +990,31 @@ describe('WorkbenchApp', () => {
     expect(start).not.toHaveBeenCalled()
   })
 
+  it.each(['capturing', 'stopping', 'starting'])('opens the active Scribe recording for a queued RECORD action while %s', async (state) => {
+    appsApi.loadAppsCatalog.mockResolvedValue({ directory: '/apps', diagnostics: [], apps: [{ id: 'scribe', title: 'Scribe', mode: 'embedded', builtin: true, tools: [] }] })
+    appsApi.resolveAppLaunch.mockResolvedValue({ mode: 'embedded', appId: 'scribe', title: 'Scribe', url: '', builtin: true })
+    const wrapper = await render()
+    const meetings = useMeetingsStore()
+    const start = vi.spyOn(meetings, 'start').mockResolvedValue(null)
+    vi.spyOn(meetings, 'refresh').mockImplementation(async () => {
+      if (state === 'starting') {
+        meetings.pending = { ...meetings.pending, start: true }
+      } else {
+        meetings.meetings = [{ id: 'live', title: 'Current meeting', lifecycle: state, durationMs: 0, jobs: [], channels: [], gaps: [] }]
+        meetings.activeMeetingId = 'live'
+      }
+    })
+    vi.mocked(invoke).mockImplementation(async (command) => command === 'meetings_take_record_requests'
+      ? [{ candidateId: 'call-a', appName: 'Chrome', action: 'record' }]
+      : undefined)
+    const handler = vi.mocked(listen).mock.calls.find(([event]) => event === 'mimir://meeting-record-requested')?.[1]
+    handler({ payload: null })
+    await flushPromises()
+    expect(wrapper.find('[data-main-tab="app:scribe"]').exists()).toBe(true)
+    expect(start).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('Scribe could not start from the notification')
+  })
+
   it('routes the persistent sidebar microphone control through the human meeting store', async () => {
     appsApi.loadAppsCatalog.mockResolvedValue({ directory: '/apps', diagnostics: [], apps: [{ id: 'scribe', title: 'Scribe', mode: 'embedded', builtin: true, tools: [] }] })
     const wrapper = await render()

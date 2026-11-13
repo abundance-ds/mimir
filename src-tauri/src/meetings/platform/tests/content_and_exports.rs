@@ -142,6 +142,24 @@ fn user_title_and_graph_draft_survive_generated_summary_updates() {
 }
 
 #[test]
+fn captured_self_default_can_be_removed_and_stays_removed_on_disk() {
+    let fixture = fixture();
+    fixture.store.create_meeting(&MeetingDraft {
+        id: "meeting-identity".into(), title: "Meeting".into(), origin: MeetingOrigin::default(),
+        channels: vec![], metadata: json!({"defaultPeopleIds": ["paul"]}),
+    }, NOW).unwrap();
+    assert_eq!(fixture.platform.content("meeting-identity").unwrap().graph_draft.people_ids, ["paul"]);
+    fixture.platform.update_content("meeting-identity", &MeetingUpdatePatch {
+        graph_draft: Some(MeetingGraphDraft::default()),
+        ..MeetingUpdatePatch::default()
+    }).unwrap();
+    // Read the saved JSON through the normal disk path, as after a restart.
+    assert!(fixture.platform.load_content("meeting-identity").unwrap().graph_draft.people_ids.is_empty());
+    create_meeting(&fixture, "old-meeting");
+    assert!(fixture.platform.content("old-meeting").unwrap().graph_draft.people_ids.is_empty());
+}
+
+#[test]
 fn startup_reconciles_existing_reviewed_content_into_private_search() {
     let directory = tempfile::tempdir().unwrap();
     let paths = MeetingPlatformPaths::from_mimir_root(directory.path());

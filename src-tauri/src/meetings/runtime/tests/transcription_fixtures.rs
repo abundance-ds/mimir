@@ -282,6 +282,7 @@ impl MeetingTranscriptionPort for ScriptedRetranscription {
 
 struct AuthorityCheckingCapture {
     store: Arc<MeetingStore>,
+    platform: Arc<FakePlatform>,
     observed_status: Mutex<Option<MeetingStatus>>,
 }
 
@@ -291,6 +292,10 @@ impl MeetingCapturePort for AuthorityCheckingCapture {
     }
 
     fn start(&self, request: &CaptureStart) -> Result<(), String> {
+        assert_eq!(
+            self.platform.state.lock().unwrap().recording_changes.last(),
+            Some(&true)
+        );
         let status = self
             .store
             .get_meeting(&request.meeting_id)
@@ -313,4 +318,3 @@ impl MeetingCapturePort for AuthorityCheckingCapture {
         Ok(())
     }
 }
-

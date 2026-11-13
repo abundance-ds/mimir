@@ -81,6 +81,7 @@
 import { computed } from 'vue'
 import { IconX } from '@tabler/icons-vue'
 import GraphSelect from '../business-graph/GraphSelect.vue'
+import { useGraphIdentity } from '../../../stores/identity.js'
 
 const props = defineProps({
   modelValue: { type: Object, default: () => ({}) },
@@ -96,6 +97,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:modelValue', 'change', 'createEntity'])
+const identity = useGraphIdentity()
+const people = computed(() => [...new Map([...props.people, ...identity.people].map(person => [person.id, person])).values()])
 const draft = computed(() => normalizeDraft(props.modelValue))
 const projectChoice = computed(() => {
   if (!draft.value.projectResolved) return '__blank__'
@@ -127,12 +130,11 @@ const scopeOptions = computed(() => props.scopes.map(scope => ({
     || String(scope.kind || ''),
 })))
 const selectedPeople = computed(() => draft.value.peopleIds.map(id => (
-  props.people.find(person => person.id === id) || { id, title: props.readOnly ? 'Unavailable person' : id }
+  people.value.find(person => person.id === id) || { id, title: 'Unavailable person' }
 )))
-const availablePeopleOptions = computed(() => props.people
+const availablePeopleOptions = computed(() => identity.sortPeople(people.value)
   .filter(person => !draft.value.peopleIds.includes(person.id))
-  .map(person => ({ value: person.id, label: title(person) }))
-  .sort((left, right) => left.label.localeCompare(right.label)))
+  .map(person => ({ value: person.id, label: title(person), hint: identity.hint(person) })))
 
 function setProject(value) {
   if (value === '__blank__') {

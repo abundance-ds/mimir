@@ -7,6 +7,8 @@ struct FakePlatformState {
     fail_delete: Option<String>,
     fail_model_install: Option<String>,
     dismissed_candidates: Vec<String>,
+    recording_changes: Vec<bool>,
+    default_people_ids: Vec<String>,
 }
 
 struct FakePlatform {
@@ -34,12 +36,21 @@ impl Default for FakePlatform {
                 fail_delete: None,
                 fail_model_install: None,
                 dismissed_candidates: Vec::new(),
+                recording_changes: Vec::new(),
+                default_people_ids: Vec::new(),
             }),
         }
     }
 }
 
 impl MeetingPlatformPort for FakePlatform {
+    fn default_people_ids(&self) -> Vec<String> {
+        self.state.lock().unwrap().default_people_ids.clone()
+    }
+    fn set_recording_active(&self, active: bool) {
+        self.state.lock().unwrap().recording_changes.push(active);
+    }
+
     fn projection(&self) -> Result<MeetingPlatformProjection, String> {
         Ok(self.state.lock().unwrap().projection.clone())
     }

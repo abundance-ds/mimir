@@ -108,6 +108,8 @@ pub struct MeetingEnvironmentProjection {
 }
 
 pub trait MeetingEnvironmentProbe: Send + Sync {
+    fn set_recording_active(&self, _active: bool) {}
+
     fn projection(&self) -> Result<MeetingEnvironmentProjection, String>;
 
     /// Keep native detection policy aligned with the durable setting.
@@ -637,6 +639,7 @@ impl Default for PersistedModelState {
 }
 
 struct NativeMeetingPlatformInner {
+    identity_app: std::sync::OnceLock<tauri::AppHandle>,
     paths: MeetingPlatformPaths,
     store: Arc<MeetingStore>,
     secrets: Arc<dyn MeetingSecretStore>,

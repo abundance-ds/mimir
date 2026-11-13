@@ -1469,7 +1469,6 @@ async function maybeSeedGraphDraft(meeting) {
   )
   const untouched = !current.projectResolved
     && !current.projectId
-    && !current.peopleIds.length
     && !current.scopeId
   if (!untouched) return
   const linkedProject = graphCatalog.value.projects.some(project => (

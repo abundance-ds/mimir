@@ -133,6 +133,13 @@ pub trait MeetingTranscriptionPort: Send + Sync {
 /// transcript revisions, and follow-up jobs, while existing settings, keychain,
 /// model, Activity, file/export, and review systems keep their own authority.
 pub trait MeetingPlatformPort: Send + Sync {
+    /// Captured only when a meeting is first created. Later edits can remove it.
+    fn default_people_ids(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// Suppress start suggestions; microphone observation must remain active.
+    fn set_recording_active(&self, _active: bool) {}
+
     fn projection(&self) -> Result<MeetingPlatformProjection, String>;
     /// Read detection settings without querying models or credentials.
     fn detection_config(&self) -> Result<MeetingConfig, String> {

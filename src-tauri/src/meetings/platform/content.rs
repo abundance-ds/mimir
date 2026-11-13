@@ -52,6 +52,13 @@ impl NativeMeetingPlatform {
             .map_err(|error| error.to_string())?;
         Ok(PersistedMeetingContent {
             schema_version: CONTENT_SCHEMA_VERSION,
+            graph_draft: MeetingGraphDraft {
+                people_ids: meeting.metadata.get("defaultPeopleIds")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|ids| ids.iter().filter_map(serde_json::Value::as_str).map(str::to_string).collect())
+                    .unwrap_or_default(),
+                ..MeetingGraphDraft::default()
+            },
             title: Some(meeting.title),
             workspace_path: meeting
                 .metadata

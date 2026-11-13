@@ -193,6 +193,7 @@ impl MeetingRuntime {
                 metadata: json!({
                     "workspacePath": request.workspace_path,
                     "prepared": true,
+                    "defaultPeopleIds": self.inner.platform.default_people_ids(),
                 }),
             },
             &observed_at,
@@ -317,6 +318,9 @@ impl MeetingRuntime {
             });
         let (transcription_route, transcription_model) = transcription_route(&projection.config);
         let metadata = json!({
+            "defaultPeopleIds": prepared.as_ref()
+                .map(|meeting| meeting.metadata.get("defaultPeopleIds").cloned().unwrap_or_else(|| json!([])))
+                .unwrap_or_else(|| json!(self.inner.platform.default_people_ids())),
             "workspacePath": request.workspace_path.clone(),
             "sourceApp": candidate.map(|value| value.app_name.clone()),
             "consentConfirmed": true,
@@ -375,7 +379,7 @@ impl MeetingRuntime {
         // Audio opens on the worker thread. A terminal open failure can
         // therefore never outrun ActiveCapture, and Stop has an authoritative
         // run token even while the devices are still opening.
-        *self.active()? = Some(ActiveCapture {
+        self.set_active(Some(ActiveCapture {
             meeting_id: meeting_id.clone(),
             run_id: run_id.clone(),
             request_key: request_key.clone(),
@@ -384,7 +388,7 @@ impl MeetingRuntime {
             duration_ms: 0,
             recording_started_at: observed_at.clone(),
             call_end: call_end::CallEndWatch::for_start(&projection, candidate),
-        });
+        }))?;
         if let Err(message) = self.inner.capture.start(&capture_request) {
             let failure = MeetingFailure {
                 code: "capture-start-failed".into(),
@@ -398,14 +402,7 @@ impl MeetingRuntime {
                 &self.inner.clock.now(),
                 Some(&failure),
             )?;
-            {
-                let mut active = self.active()?;
-                if active.as_ref().is_some_and(|active| {
-                    active.meeting_id == meeting_id && active.run_id == run_id
-                }) {
-                    *active = None;
-                }
-            }
+            self.set_active(None)?;
             let _ = self.publish_unlocked("capture-failed", Some(meeting_id.clone()), Some(run_id));
             return Err(port_error("meeting capture start", message));
         }
@@ -612,7 +609,7 @@ impl MeetingRuntime {
             channels,
             first_sequence,
         };
-        *self.active()? = Some(ActiveCapture {
+        self.set_active(Some(ActiveCapture {
             meeting_id: meeting_id.into(),
             run_id: run_id.clone(),
             request_key,
@@ -622,7 +619,7 @@ impl MeetingRuntime {
             recording_started_at: observed_at,
             // Continue is an explicit request to capture more, even after the call ended.
             call_end: None,
-        });
+        }))?;
         if let Err(message) = self.inner.capture.start(&capture_request) {
             self.inner.store.rollback_meeting_continuation(
                 meeting_id,
@@ -630,7 +627,7 @@ impl MeetingRuntime {
                 &run_id,
                 &self.inner.clock.now(),
             )?;
-            *self.active()? = None;
+            self.set_active(None)?;
             let _ = self.publish_unlocked("capture-failed", Some(meeting_id.into()), Some(run_id));
             return Err(port_error("meeting capture start", message));
         }

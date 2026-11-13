@@ -1,6 +1,24 @@
 use super::*;
 
 impl MeetingPlatformPort for NativeMeetingPlatform {
+    fn default_people_ids(&self) -> Vec<String> {
+        use tauri::Manager;
+        self.inner
+            .identity_app
+            .get()
+            .and_then(|app| {
+                let graph = app.state::<crate::business_graph::GraphRuntime>();
+                graph.ensure_identity_scopes(app).ok()?;
+                crate::graph_identity::self_person_id(&graph)
+            })
+            .into_iter()
+            .collect()
+    }
+
+    fn set_recording_active(&self, active: bool) {
+        self.inner.environment.set_recording_active(active);
+    }
+
     fn projection(&self) -> Result<MeetingPlatformProjection, String> {
         let mut config = self.load_config()?;
         config.api_key_configured = configured_custom_stt_endpoint(&config)?

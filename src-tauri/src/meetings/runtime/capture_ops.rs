@@ -102,7 +102,7 @@ impl MeetingRuntime {
                     &self.inner.clock.now(),
                     Some(&failure),
                 )?;
-                *self.active()? = None;
+                self.set_active(None)?;
                 self.set_diagnostic(format!("capture-stop-failed: {}", bounded_error(&message)))?;
                 if let Err(error) = self.publish_unlocked(
                     "meeting-interrupted",
@@ -179,7 +179,7 @@ impl MeetingRuntime {
                 self.inner.store.next_audio_sequence(meeting_id)?,
             )
             .map_err(|message| port_error("seal transcription audio", message))?;
-        *self.active()? = None;
+        self.set_active(None)?;
         self.inner
             .drains
             .lock()
@@ -450,7 +450,7 @@ impl MeetingRuntime {
             &self.inner.clock.now(),
             Some(&failure),
         )?;
-        *self.active()? = None;
+        self.set_active(None)?;
         let _ = self.set_diagnostic(format!(
             "Recording stopped after a native capture failure: {}",
             bounded_error(message)

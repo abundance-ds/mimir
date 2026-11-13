@@ -67,7 +67,7 @@ describe('meeting Graph catalog', () => {
       body: '',
       tags: [],
       relations: [],
-      properties: { status: 'active', teamMember: false },
+      properties: { status: 'active' },
     })
   })
 })

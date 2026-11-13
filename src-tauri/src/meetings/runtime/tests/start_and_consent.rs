@@ -1,6 +1,70 @@
 #[test]
+fn start_resume_and_capture_failure_control_native_suggestions() {
+    let fixture = make_fixture();
+    fixture.platform.state.lock().unwrap().default_people_ids = vec!["paul".into()];
+    let started = fixture
+        .runtime
+        .start(start_request(&fixture.runtime, "suggestions-start"))
+        .unwrap();
+    let id = started.active_meeting_id.unwrap();
+    assert_eq!(fixture.store.get_meeting(&id).unwrap().metadata["defaultPeopleIds"], json!(["paul"]));
+    fixture.platform.state.lock().unwrap().default_people_ids = vec!["colleague".into()];
+    assert_eq!(
+        fixture.platform.state.lock().unwrap().recording_changes,
+        [true]
+    );
+    fixture.runtime.stop(&id).unwrap();
+    assert_eq!(
+        fixture.platform.state.lock().unwrap().recording_changes,
+        [true, false]
+    );
+
+    fixture
+        .runtime
+        .start(continue_request(
+            &fixture.runtime,
+            &id,
+            "suggestions-resume",
+        ))
+        .unwrap();
+    let run_id = fixture
+        .capture
+        .starts
+        .lock()
+        .unwrap()
+        .last()
+        .unwrap()
+        .run_id
+        .clone();
+    assert_eq!(fixture.store.get_meeting(&id).unwrap().metadata["defaultPeopleIds"], json!(["paul"]));
+    fixture
+        .runtime
+        .handle_capture_failure(&id, &run_id, "device disconnected")
+        .unwrap();
+    assert_eq!(
+        fixture.platform.state.lock().unwrap().recording_changes,
+        [true, false, true, false]
+    );
+
+    *fixture.capture.fail_start.lock().unwrap() = Some("device busy".into());
+    assert!(fixture
+        .runtime
+        .start(continue_request(
+            &fixture.runtime,
+            &id,
+            "suggestions-failed-resume"
+        ))
+        .is_err());
+    assert_eq!(
+        fixture.platform.state.lock().unwrap().recording_changes,
+        [true, false, true, false, true, false]
+    );
+}
+
+#[test]
 fn prepared_meeting_keeps_one_identity_and_notes_when_recording_starts() {
     let fixture = make_fixture();
+    fixture.platform.state.lock().unwrap().default_people_ids = vec!["paul".into()];
     let prepared = fixture
         .runtime
         .prepare(PrepareMeetingRequest {
@@ -11,6 +75,8 @@ fn prepared_meeting_keeps_one_identity_and_notes_when_recording_starts() {
     let meeting = prepared.meetings.first().unwrap();
     assert_eq!(meeting.lifecycle, "arming");
     let meeting_id = meeting.id.clone();
+    assert_eq!(fixture.store.get_meeting(&meeting_id).unwrap().metadata["defaultPeopleIds"], json!(["paul"]));
+    fixture.platform.state.lock().unwrap().default_people_ids = vec!["colleague".into()];
 
     fixture
         .runtime
@@ -45,6 +111,7 @@ fn prepared_meeting_keeps_one_identity_and_notes_when_recording_starts() {
         Some(meeting_id.as_str())
     );
     assert_eq!(started.meetings[0].lifecycle, "capturing");
+    assert_eq!(fixture.store.get_meeting(&meeting_id).unwrap().metadata["defaultPeopleIds"], json!(["paul"]));
     assert_eq!(
         started.meetings[0].notes,
         "Ask about delivery.\nOpening words."
@@ -53,16 +120,28 @@ fn prepared_meeting_keeps_one_identity_and_notes_when_recording_starts() {
         fixture.capture.starts.lock().unwrap()[0].meeting_id,
         meeting_id
     );
-    assert!(matches!(fixture.runtime.update_meeting_from_agent(&meeting_id, MeetingUpdatePatch {
-        notes: Some("Recording started after the read".into()),
-        expected_notes_revision: Some(started.meetings[0].notes_revision.clone()),
-        ..Default::default()
-    }), Err(MeetingRuntimeError::AgentReadOnly)));
-    assert!(matches!(fixture.runtime.update_meeting(&meeting_id, MeetingUpdatePatch {
-        notes: Some("Stale UI draft".into()),
-        expected_notes_revision: Some(meeting.notes_revision.clone()),
-        ..Default::default()
-    }), Err(MeetingRuntimeError::NotesConflict)));
+    assert!(matches!(
+        fixture.runtime.update_meeting_from_agent(
+            &meeting_id,
+            MeetingUpdatePatch {
+                notes: Some("Recording started after the read".into()),
+                expected_notes_revision: Some(started.meetings[0].notes_revision.clone()),
+                ..Default::default()
+            }
+        ),
+        Err(MeetingRuntimeError::AgentReadOnly)
+    ));
+    assert!(matches!(
+        fixture.runtime.update_meeting(
+            &meeting_id,
+            MeetingUpdatePatch {
+                notes: Some("Stale UI draft".into()),
+                expected_notes_revision: Some(meeting.notes_revision.clone()),
+                ..Default::default()
+            }
+        ),
+        Err(MeetingRuntimeError::NotesConflict)
+    ));
 }
 
 #[test]
@@ -329,27 +408,42 @@ fn delayed_notification_and_consent_cannot_record_a_later_call_from_the_same_app
         absence_grace: std::time::Duration::ZERO,
         cooldown: std::time::Duration::ZERO,
         ..DetectionConfig::default()
-    }).unwrap();
-    let app = AppEvidence { process_id: 42, bundle_id: Some("us.zoom.xos".into()), app_name: "Zoom".into() };
+    })
+    .unwrap();
+    let app = AppEvidence {
+        process_id: 42,
+        bundle_id: Some("us.zoom.xos".into()),
+        app_name: "Zoom".into(),
+    };
     let project = |candidate: mimir_meeting_detect::DetectionCandidate| MeetingCandidate {
-        id: candidate.id, app_id: candidate.app_id, app_name: candidate.app_name,
-        detected_at: None, confidence: candidate.confidence,
+        id: candidate.id,
+        app_id: candidate.app_id,
+        app_name: candidate.app_name,
+        detected_at: None,
+        confidence: candidate.confidence,
     };
     detector.observe(0, vec![app.clone()]).unwrap();
     let call_a = project(detector.candidates().remove(0));
     fixture.platform.state.lock().unwrap().projection.candidates = vec![call_a.clone()];
     // The notification was accepted, and consent was granted, before the
     // renderer's delayed start resumes. Neither may authorize call B.
-    let authorized_a = start_request_for_candidate(&fixture.runtime, "notification-a", Some(&call_a.id));
+    let authorized_a =
+        start_request_for_candidate(&fixture.runtime, "notification-a", Some(&call_a.id));
     detector.observe(1, Vec::new()).unwrap();
     detector.observe(2, vec![app]).unwrap();
     let call_b = project(detector.candidates().remove(0));
     assert_ne!(call_a.id, call_b.id);
     fixture.platform.state.lock().unwrap().projection.candidates = vec![call_b.clone()];
-    assert!(fixture.runtime.start_consent_context(Some(&call_a.id)).is_err());
+    assert!(fixture
+        .runtime
+        .start_consent_context(Some(&call_a.id))
+        .is_err());
     assert!(fixture.runtime.start(authorized_a.clone()).is_err());
     let mut retargeted = authorized_a;
     retargeted.candidate_id = Some(call_b.id);
-    assert!(matches!(fixture.runtime.start(retargeted), Err(MeetingRuntimeError::ConsentContextChanged)));
+    assert!(matches!(
+        fixture.runtime.start(retargeted),
+        Err(MeetingRuntimeError::ConsentContextChanged)
+    ));
     assert!(fixture.capture.starts.lock().unwrap().is_empty());
 }

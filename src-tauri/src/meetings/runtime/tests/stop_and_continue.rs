@@ -717,6 +717,10 @@ fn repeated_continue_records_while_earlier_runs_drain_out_of_order() {
         first.join().unwrap().unwrap();
         // Neither a late success nor a late failure may stop the new capture.
         assert_eq!(
+            fixture.platform.state.lock().unwrap().recording_changes,
+            [true, false, true, false, true]
+        );
+        assert_eq!(
             runtime.snapshot().unwrap().active_meeting_id.as_deref(),
             Some(meeting_id.as_str())
         );

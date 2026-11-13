@@ -207,12 +207,17 @@ pub fn bootstrap_native_meeting_engine(
     let notifications =
         detection_notifications::DetectionNotifications::new(app, Arc::clone(&record_requests));
     #[cfg(target_os = "macos")]
+    let suggestion_controller = notifications
+        .as_ref()
+        .map(|owner| owner.controller())
+        .unwrap_or_else(detection_notifications::Controller::silent);
+    #[cfg(target_os = "macos")]
     let (detector, environment): (
         Option<Arc<DetectionMonitor>>,
         Arc<dyn MeetingEnvironmentProbe>,
     ) = {
         let callback_changes = Arc::clone(&changes);
-        let callback_notifications = notifications.as_ref().map(|owner| owner.event_handler());
+        let callback_notifications = suggestion_controller.event_handler();
         match DetectionMonitor::start(
             DetectionConfig {
                 // The durable native config is applied by platform
@@ -221,9 +226,7 @@ pub fn bootstrap_native_meeting_engine(
                 ..DetectionConfig::default()
             },
             move |event| {
-                if let Some(notifications) = &callback_notifications {
-                    notifications(&event);
-                }
+                callback_notifications(&event);
                 MeetingPlatformChangeSink::changed(callback_changes.as_ref(), "detection");
             },
         ) {
@@ -231,7 +234,7 @@ pub fn bootstrap_native_meeting_engine(
                 let detector = Arc::new(detector);
                 (
                     Some(Arc::clone(&detector)),
-                    Arc::new(DetectionEnvironment::new(detector)),
+                    Arc::new(DetectionEnvironment::new(detector, suggestion_controller)),
                 )
             }
             Err(error) => {
@@ -257,6 +260,7 @@ pub fn bootstrap_native_meeting_engine(
         .map(|entry| entry.manifest.clone())
         .collect::<Vec<_>>();
     let platform = Arc::new(NativeMeetingPlatform::production(
+        app.clone(),
         paths.clone(),
         Arc::clone(&store),
         catalog,
@@ -346,19 +350,43 @@ fn open_record_request(app: &tauri::AppHandle) {
 #[cfg(target_os = "macos")]
 struct DetectionEnvironment {
     monitor: Arc<DetectionMonitor>,
+    suggestions: Arc<detection_notifications::Controller>,
 }
 
 #[cfg(target_os = "macos")]
 impl DetectionEnvironment {
-    fn new(monitor: Arc<DetectionMonitor>) -> Self {
-        Self { monitor }
+    fn new(
+        monitor: Arc<DetectionMonitor>,
+        suggestions: Arc<detection_notifications::Controller>,
+    ) -> Self {
+        Self {
+            monitor,
+            suggestions,
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 impl MeetingEnvironmentProbe for DetectionEnvironment {
+    fn set_recording_active(&self, active: bool) {
+        let ids = if active {
+            self.monitor
+                .snapshot()
+                .candidates
+                .into_iter()
+                .map(|candidate| candidate.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.suggestions.set_recording_active(active, ids);
+    }
+
     fn projection(&self) -> Result<MeetingEnvironmentProjection, String> {
-        Ok(map_detector_snapshot(self.monitor.snapshot()))
+        let mut projection = map_detector_snapshot(self.monitor.snapshot());
+        self.suggestions
+            .retain_candidates(&mut projection.candidates);
+        Ok(projection)
     }
 
     fn set_detection_enabled(&self, enabled: bool) -> Result<(), String> {

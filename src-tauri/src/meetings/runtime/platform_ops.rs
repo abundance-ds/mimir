@@ -412,7 +412,7 @@ impl MeetingRuntime {
             .as_ref()
             .is_some_and(|capture| capture.meeting_id == meeting_id && capture.run_id == run_id)
         {
-            *self.active()? = None;
+            self.set_active(None)?;
         }
         self.set_diagnostic(format!("{code}: {}", bounded_error(message)))?;
         let _ = self.publish_unlocked(
@@ -453,6 +453,16 @@ impl MeetingRuntime {
             .active
             .lock()
             .map_err(|_| MeetingRuntimeError::Poisoned)
+    }
+
+    pub(super) fn set_active(
+        &self,
+        capture: Option<ActiveCapture>,
+    ) -> Result<(), MeetingRuntimeError> {
+        let mut active = self.active()?;
+        self.inner.platform.set_recording_active(capture.is_some());
+        *active = capture;
+        Ok(())
     }
 
     pub(super) fn diagnostic(&self) -> Result<MutexGuard<'_, Option<String>>, MeetingRuntimeError> {

@@ -7,12 +7,18 @@ import {
 export async function loadMeetingGraphCatalog(workspacePath) {
   const status = await openBusinessGraph(workspacePath)
   const scopes = Array.isArray(status?.scopes) ? status.scopes : []
-  const page = await queryGraph({
-    scopeIds: scopes.map(scope => scope.id),
-    kinds: ['project', 'person', 'company'],
-    limit: 500,
-  })
-  const nodes = Array.isArray(page?.items) ? page.items : []
+  const nodes = []
+  for (;;) {
+    const page = await queryGraph({
+      scopeIds: scopes.map(scope => scope.id),
+      kinds: ['project', 'person', 'company'],
+      limit: 500,
+      ...(nodes.length ? { offset: nodes.length } : {}),
+    })
+    const items = Array.isArray(page?.items) ? page.items : []
+    nodes.push(...items)
+    if (!items.length || nodes.length >= (page?.total ?? nodes.length)) break
+  }
   return {
     scopes,
     projects: nodes.filter(node => node.kind === 'project'),
@@ -40,7 +46,7 @@ export async function createMeetingGraphEntity({ kind, title, scopeId, companyId
       : [],
     properties: normalizedKind === 'project'
       ? { projectStatus: 'planned' }
-      : { status: 'active', teamMember: false },
+      : { status: 'active' },
   })
 }
 

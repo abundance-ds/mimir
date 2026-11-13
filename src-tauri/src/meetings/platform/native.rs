@@ -24,6 +24,7 @@ impl NativeMeetingPlatform {
         )?;
         let platform = Self {
             inner: Arc::new(NativeMeetingPlatformInner {
+                identity_app: std::sync::OnceLock::new(),
                 paths,
                 store,
                 secrets,
@@ -67,13 +68,14 @@ impl NativeMeetingPlatform {
     }
 
     pub fn production(
+        app: tauri::AppHandle,
         paths: MeetingPlatformPaths,
         store: Arc<MeetingStore>,
         model_catalog: Vec<MeetingModelCatalogEntry>,
         environment: Arc<dyn MeetingEnvironmentProbe>,
         changes: Arc<dyn MeetingPlatformChangeSink>,
     ) -> Result<Self, String> {
-        Self::new(
+        let platform = Self::new(
             paths,
             store,
             model_catalog,
@@ -82,7 +84,9 @@ impl NativeMeetingPlatform {
             Arc::new(SystemMeetingDiskSpaceProbe),
             Arc::new(HttpsModelArtifactDownloader),
             changes,
-        )
+        )?;
+        let _ = platform.inner.identity_app.set(app);
+        Ok(platform)
     }
 
     /// Resolve a custom-provider credential only when the requested endpoint is

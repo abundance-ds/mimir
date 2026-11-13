@@ -294,6 +294,10 @@ fn capture_start_failure_is_durable_and_never_reported_as_success() {
         .start(start_request(&fixture.runtime, "capture-error"))
         .unwrap_err();
     assert!(error.to_string().contains("device busy"));
+    assert_eq!(
+        fixture.platform.state.lock().unwrap().recording_changes,
+        [true, false]
+    );
     let meetings = fixture.store.list_meetings(10).unwrap();
     assert_eq!(meetings.len(), 1);
     assert_eq!(meetings[0].status, MeetingStatus::Failed);
@@ -312,15 +316,17 @@ fn capture_start_failure_is_durable_and_never_reported_as_success() {
 #[test]
 fn capture_worker_starts_only_after_durable_runtime_ownership_exists() {
     let store = Arc::new(MeetingStore::open_in_memory().unwrap());
+    let platform = Arc::new(FakePlatform::default());
     let capture = Arc::new(AuthorityCheckingCapture {
         store: Arc::clone(&store),
+        platform: platform.clone(),
         observed_status: Mutex::new(None),
     });
     let runtime = MeetingRuntime::new(
         store,
         capture.clone(),
         Arc::new(FakeTranscription::default()),
-        Arc::new(FakePlatform::default()),
+        platform,
         Arc::new(FakeClock),
         Arc::new(FakeEvents::default()),
     )

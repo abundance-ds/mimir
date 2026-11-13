@@ -59,6 +59,114 @@ fn request(id: &str) -> MeetingRecordRequest {
     }
 }
 
+fn candidate(id: &str) -> super::super::MeetingCandidate {
+    super::super::MeetingCandidate {
+        id: id.into(),
+        app_id: "us.zoom.xos".into(),
+        app_name: "Zoom".into(),
+        detected_at: None,
+        confidence: 0.95,
+    }
+}
+
+#[test]
+fn recording_removes_all_banners_and_consumes_occurrences_until_detection_ends() {
+    let (owner, port) = setup();
+    for id in ["zoom", "browser"] {
+        owner.suggest(request(id));
+        port.grant(true);
+        port.complete(true);
+    }
+    owner.set_recording_active(true, vec!["not-yet-dispatched".into()]);
+    assert!(port.is_clear());
+    owner.suggest(request("during-recording"));
+    owner.suggest(request("not-yet-dispatched"));
+    assert!(port.is_clear());
+    assert!(owner
+        .respond("zoom", Some(MeetingNotificationAction::Record))
+        .is_none());
+
+    owner.set_recording_active(false, Vec::new());
+    let mut candidates = [
+        "zoom",
+        "browser",
+        "during-recording",
+        "not-yet-dispatched",
+        "fresh",
+    ]
+    .into_iter()
+    .map(candidate)
+    .collect();
+    owner.retain_candidates(&mut candidates);
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].id, "fresh");
+    for id in ["zoom", "browser", "during-recording", "not-yet-dispatched"] {
+        owner.suggest(request(id));
+        assert!(port.is_clear());
+        owner.end(id);
+    }
+    assert!(owner.state.lock().unwrap().consumed.is_empty());
+    assert!(owner.state.lock().unwrap().active.is_empty());
+    owner.suggest(request("fresh"));
+    port.grant(true);
+    port.complete(true);
+    assert!(owner.pending("fresh"));
+}
+
+#[test]
+fn recording_blocks_late_permission_and_delivery_even_after_stop() {
+    for during_submission in [false, true] {
+        let (owner, port) = setup();
+        owner.suggest(request("old"));
+        if during_submission {
+            port.grant(true);
+        }
+        owner.set_recording_active(true, Vec::new());
+        owner.set_recording_active(false, Vec::new());
+        if during_submission {
+            port.complete(true);
+        } else {
+            port.grant(true);
+        }
+        assert!(port.is_clear());
+        assert!(!owner.pending("old"));
+        assert!(owner
+            .respond("old", Some(MeetingNotificationAction::Record))
+            .is_none());
+    }
+}
+
+#[test]
+fn detection_events_stay_consumed_across_resume_but_a_new_occurrence_can_prompt() {
+    let (owner, port) = setup();
+    let handler = owner.event_handler();
+    let suggestion = |id: &str| {
+        DetectionEvent::CandidateSuggested(mimir_meeting_detect::DetectionCandidate {
+            id: id.into(),
+            app_id: "us.zoom.xos".into(),
+            app_name: "Zoom".into(),
+            detected_at_millis: 0,
+            confidence: 0.95,
+            process_ids: vec![42],
+        })
+    };
+    owner.set_recording_active(true, Vec::new());
+    handler(&suggestion("call-a"));
+    owner.set_recording_active(false, Vec::new());
+    owner.set_recording_active(true, Vec::new());
+    owner.set_recording_active(false, Vec::new());
+    handler(&suggestion("call-a"));
+    assert!(port.is_clear());
+    handler(&DetectionEvent::CandidateEnded {
+        candidate_id: "call-a".into(),
+        reason: mimir_meeting_detect::CandidateEndReason::Inactive,
+    });
+    handler(&suggestion("call-b"));
+    port.grant(true);
+    port.complete(true);
+    assert!(owner.pending("call-b"));
+}
+
 #[test]
 fn ten_thousand_ignored_calls_release_native_requests_and_callbacks() {
     let (owner, port) = setup();
