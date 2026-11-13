@@ -1,4 +1,4 @@
-import { Compartment, Text, EditorState } from '@codemirror/state'
+import { Compartment, Text, EditorState, Transaction } from '@codemirror/state'
 import { EditorView, ViewPlugin, lineNumbers, keymap } from '@codemirror/view'
 import { unifiedMergeView, MergeView, getChunks, getOriginalDoc, updateOriginalDoc } from '@codemirror/merge'
 import { history, historyKeymap, undo, redo, invertedEffects } from '@codemirror/commands'
@@ -57,6 +57,13 @@ function reviewAction(update) {
   if (update.transactions.some(tr => tr.isUserEvent('accept'))) return 'accept'
   if (update.transactions.some(tr => tr.isUserEvent('revert'))) return 'reject'
   return 'edit'
+}
+
+function reviewUpdate(update) {
+  return {
+    chunkCount: getChunks(update.state)?.chunks.length,
+    userEvent: update.transactions.map(tr => tr.annotation(Transaction.userEvent)).find(Boolean),
+  }
 }
 
 export function resolvedDiffContent(doc, modified, original = '') {
@@ -137,6 +144,7 @@ export function createUnifiedDiffView({
             resolvedDiffContent(getOriginalDoc(update.state), modifiedContent, originalContent),
             resolvedDiffContent(update.state.doc, modifiedContent, originalContent),
             reviewAction(update),
+            reviewUpdate(update),
           )
         }
       }),
@@ -203,6 +211,7 @@ export function createSplitDiffView({
       resolvedDiffContent(side === 'a' ? update.state.doc : mv.a.state.doc, modifiedContent, originalContent),
       resolvedDiffContent(side === 'b' ? update.state.doc : mv.b.state.doc, modifiedContent, originalContent),
       reviewAction(update),
+      reviewUpdate(update),
     )
   }
 

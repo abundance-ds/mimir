@@ -1,6 +1,7 @@
 import { Text } from '@codemirror/state'
 import { Chunk } from '@codemirror/merge'
 import { createReviewComments, pendingCommentChanges } from './reviewComments.js'
+import { endReviewTyping, recordReviewHistory, replayReviewHistory, reviewHistoryState } from './reviewHistory.js'
 
 const logicalText = value => String(value).replace(/\r\n?/g, '\n')
 const text = value => Text.of(logicalText(value).split('\n'))
@@ -13,14 +14,15 @@ export function createReviewSession(original, proposed) {
   const serialize = value => logicalText(value).replace(/\n/g, lineEnding)
   const comments = createReviewComments(original, proposed)
   const session = {
-    version: 1, id: crypto.randomUUID(), original, proposed, lineEnding,
+    version: 2, id: crypto.randomUUID(), original, proposed, lineEnding,
     ...comments,
     documentContent: original,
     base: serialize(comments.references.original), result: serialize(comments.references.proposed),
     past: [], future: [], revision: 0, pending: 0,
     position: null, currentChunk: 0,
   }
-  session.pending = reviewChunks(session).length + pendingCommentChanges(session)
+  session.textChunks = reviewChunks(session).length
+  session.pending = session.textChunks + pendingCommentChanges(session)
   return session
 }
 
@@ -28,57 +30,57 @@ export function reviewChunks(session) {
   return Chunk.build(text(session.base), text(session.result), { scanLimit: 5000 })
 }
 
-function snapshot(session) {
-  return { base: session.base, result: session.result, pending: session.pending, commentDecisions: { ...session.commentDecisions } }
+function updatePending(session, textChunks = session.textChunks) {
+  session.textChunks = textChunks ?? reviewChunks(session).length
+  session.pending = session.textChunks + pendingCommentChanges(session)
+  session.currentChunk = Math.min(session.currentChunk, Math.max(0, session.pending - 1))
 }
 
-export function recordReview(session, base, result, action = 'edit') {
+export function recordReview(session, base, result, action = 'edit', update = {}) {
   if (base === session.base && result === session.result) return false
-  session.past.push({ ...snapshot(session), action })
-  session.future = []
+  const before = reviewHistoryState(session)
   session.base = base
   session.result = result
-  session.pending = reviewChunks(session).length + pendingCommentChanges(session)
-  session.currentChunk = Math.min(session.currentChunk, Math.max(0, session.pending - 1))
+  // The visible merge view has already updated its chunks for this edit.
+  // Only callers without that view need a full comparison.
+  updatePending(session, update.chunkCount ?? reviewChunks(session).length)
+  recordReviewHistory(session, before, action, update)
   return true
 }
 
 export function decideRemaining(session, action) {
-  const before = snapshot(session)
+  endReviewTyping(session)
+  const before = reviewHistoryState(session)
   let commentsChanged = false
   for (const [id, value] of Object.entries(session.commentDecisions || {})) {
     if (value !== 'pending') continue
     session.commentDecisions[id] = action === 'accept' ? 'accepted' : 'rejected'
     commentsChanged = true
   }
-  const changed = action === 'accept'
-    ? recordReview(session, session.result, session.result, 'accept remaining')
-    : recordReview(session, session.base, session.base, 'reject remaining')
-  if (changed) session.past[session.past.length - 1].commentDecisions = before.commentDecisions
-  else if (commentsChanged) { session.past.push({ ...before, action }); session.future = [] }
-  session.pending = reviewChunks(session).length + pendingCommentChanges(session)
-  if (changed || commentsChanged) session.revision++
+  const changed = session.base !== session.result
+  if (action === 'accept') session.base = session.result
+  else session.result = session.base
+  updatePending(session, 0)
+  if (changed || commentsChanged) {
+    recordReviewHistory(session, before, `${action} remaining`)
+    session.revision++
+  }
   return changed || commentsChanged
 }
 
 export function decideCommentChange(session, id, decision) {
   if (!Object.hasOwn(session.commentDecisions || {}, id) || !['accepted', 'rejected'].includes(decision)) return false
-  session.past.push({ ...snapshot(session), action: 'comment change' })
-  session.future = []
+  const before = reviewHistoryState(session)
   session.commentDecisions[id] = decision
-  session.pending = reviewChunks(session).length + pendingCommentChanges(session)
+  updatePending(session)
+  recordReviewHistory(session, before, 'comment change')
   session.revision++
   return true
 }
 
 export function moveReviewHistory(session, direction) {
-  const from = direction === 'undo' ? session.past : session.future
-  const to = direction === 'undo' ? session.future : session.past
-  const previous = from.pop()
-  if (!previous) return false
-  to.push({ ...snapshot(session), action: previous.action })
-  Object.assign(session, { base: previous.base, result: previous.result, pending: previous.pending, commentDecisions: previous.commentDecisions || {} })
-  session.pending = reviewChunks(session).length + pendingCommentChanges(session)
+  if (!replayReviewHistory(session, direction)) return false
+  updatePending(session)
   session.revision++
   return true
 }

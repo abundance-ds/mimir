@@ -58,7 +58,7 @@ function buildView() {
     content: diff.decision?.content,
     collapse: diff.reviewMeta?.type === 'inline-ai',
     showLineNumbers: settings.editorLineNumbers,
-    onChange: (base, result, action) => diff.recordReviewChange(session, base, result, action),
+    onChange: (base, result, action, update) => diff.recordReviewChange(session, base, result, action, update),
     onComment: id => discussions.value?.open(id),
     onAddComment: selected => discussions.value?.start(selected),
     onSelection: selected => { selection.value = selected },

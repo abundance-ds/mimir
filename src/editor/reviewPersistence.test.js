@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
-import { createReviewSession, decideRemaining } from './reviewSession.js'
+import { createReviewSession, decideRemaining, moveReviewHistory, recordReview } from './reviewSession.js'
 import { mutateReviewComment, reviewComments } from './reviewComments.js'
 
 let persistence, records
@@ -30,6 +30,30 @@ afterEach(() => { delete window.__TAURI_INTERNALS__; vi.useRealTimers() })
 const review = () => Object.assign(createReviewSession('Original.', 'Proposed.'), { key: '/X/note.md' })
 
 describe('durable review state', () => {
+  it('restores compact typing history and migrates old saved snapshots', async () => {
+    const session = review()
+    session.version = 1
+    delete session.textChunks
+    session.result = 'Proposed. edited'
+    session.past = [{ base: session.base, result: 'Proposed.', pending: 1, commentDecisions: {}, action: 'edit' }]
+    records.set(session.key, { revision: 8, session: clone(session) })
+    const loaded = await persistence.loadReview(session.key)
+    expect(loaded.version).toBe(2)
+    for (const char of ' word') recordReview(loaded, loaded.base, loaded.result + char, 'edit', { chunkCount: 1, userEvent: 'input.type' })
+    expect(loaded.past).toHaveLength(2)
+    await persistence.persistReview(loaded)
+    expect(records.get(session.key).revision).toBe(9)
+    vi.resetModules()
+    const restored = await (await import('./reviewPersistence.js')).loadReview(session.key)
+    moveReviewHistory(restored, 'undo')
+    expect(restored.result).toBe('Proposed. edited')
+    moveReviewHistory(restored, 'undo')
+    expect(restored.result).toBe('Proposed.')
+    moveReviewHistory(restored, 'redo')
+    moveReviewHistory(restored, 'redo')
+    expect(restored.result).toBe('Proposed. edited word')
+  })
+
   it('saves inline refinements under the same identity and restores the latest result', async () => {
     const { ref } = await import('vue')
     const { createPinia, setActivePinia } = await import('pinia')
@@ -55,7 +79,8 @@ describe('durable review state', () => {
     expect(restored).toMatchObject({ id, original: 'Original.', result: 'Second suggestion.' })
     expect(restored.commentUI.drafts[comment.comment_id]).toBe('Unsent reply')
     expect(reviewComments(restored)[0].text).toBe('Keep this')
-    expect(restored.past.at(-1).result).toBe('First suggestion.')
+    moveReviewHistory(restored, 'undo')
+    expect(restored.result).toBe('First suggestion.')
   })
 
   it('serializes rapid saves and restores decisions, replies, and drafts after restart', async () => {

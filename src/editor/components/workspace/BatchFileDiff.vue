@@ -40,7 +40,7 @@ function buildEditor() {
     parent: diffHost.value, session, collapse: true,
     showLineNumbers: settings.editorLineNumbers,
     locked: locked.value,
-    onChange: (base, result, action) => diff.recordReviewChange(session, base, result, action),
+    onChange: (base, result, action, update) => diff.recordReviewChange(session, base, result, action, update),
     onComment: id => discussions.value?.open(id),
     onAddComment: selected => discussions.value?.start(selected),
     onSelection: selected => { selection.value = selected },

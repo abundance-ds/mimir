@@ -3,10 +3,12 @@ import { ChangeSet } from '@codemirror/state'
 import { diff } from '@codemirror/merge'
 import { createUnifiedDiffView, createSplitDiffView, createReadOnlyView, getUnifiedChunks, getSplitChunks, diffLineNumbersCompartment } from './merge.js'
 import { reviewComments } from '../reviewComments.js'
+import { endReviewTyping } from '../reviewHistory.js'
 import { reviewCommentMarkers, updateReviewComments } from './reviewComments.js'
 
 // A disposable projection. The caller owns the review and its history.
 export function createReviewView({ parent, session, layout = 'unified', mode = 'diff', locked = false, collapse = false, showLineNumbers = false, onChange, content, onComment, onSelection, onAddComment }) {
+  endReviewTyping(session)
   const split = mode === 'diff' && layout === 'split'
   const readonly = mode !== 'diff'
   let selectedEditor = null
@@ -15,11 +17,13 @@ export function createReviewView({ parent, session, layout = 'unified', mode = '
     return { from: range.from, to: range.to, text: editor.state.sliceDoc(range.from, range.to), document: editor.state.doc.toString() }
   }
   function markers(text) {
-    return reviewCommentMarkers(reviewComments(session, text).filter(comment => comment.status !== 'resolved' || session.commentUI?.showResolved), onComment,
+    return [reviewCommentMarkers(reviewComments(session, text).filter(comment => comment.status !== 'resolved' || session.commentUI?.showResolved), onComment,
       locked ? null : editor => onAddComment?.(selection(editor)), editor => {
         if (editor.hasFocus || !selectedEditor) selectedEditor = editor
         onSelection?.(selection(selectedEditor))
-      })
+      }), EditorView.updateListener.of(update => {
+        if ((update.selectionSet && !update.docChanged) || (update.focusChanged && !update.view.hasFocus)) endReviewTyping(session)
+      })]
   }
   const original = session.references?.original ?? session.original
   const view = readonly
@@ -113,6 +117,7 @@ export function createReviewView({ parent, session, layout = 'unified', mode = '
       if (split) view.a.dispatch({ effects: EditorView.scrollIntoView(chunk.fromA, { y: 'center' }) })
     },
     destroy(save = true) {
+      endReviewTyping(session)
       if (save) savePosition()
       view.destroy()
     },

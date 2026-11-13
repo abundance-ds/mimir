@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { toRaw } from 'vue'
+import { upgradeReviewHistory } from './reviewHistory.js'
 
 const queues = new Map()
 const versions = new Map()
@@ -24,7 +25,8 @@ export async function loadReview(key) {
       if (owners.has(key)) return owners.get(key)
       versions.set(key, record?.revision || 0)
       const session = record?.session
-      if (!session || session.version !== 1 || typeof session.result !== 'string' || !session.references) return null
+      if (!session || ![1, 2].includes(session.version) || typeof session.result !== 'string' || !session.references) return null
+      upgradeReviewHistory(session)
       session.key = key
       session.savedCommentRevision = session.commentRevision
       owners.set(key, toRaw(session))
@@ -41,7 +43,7 @@ export function persistReview(session) {
   timers.delete(key)
   const owner = toRaw(session)
   owners.set(key, owner)
-  const snapshot = JSON.parse(JSON.stringify(session))
+  const snapshot = JSON.parse(JSON.stringify(owner))
   delete snapshot.saveError
   delete snapshot.savedCommentRevision
   delete snapshot.applying

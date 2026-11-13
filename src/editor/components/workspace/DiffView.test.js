@@ -2,14 +2,14 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
-import { acceptChunk, rejectChunk } from '@codemirror/merge'
+import { acceptChunk, rejectChunk, Chunk, getChunks } from '@codemirror/merge'
 import { useDiffStore } from '../../../stores/diff.js'
 import { useSettingsStore } from '../../../stores/settings.js'
 import DiffView from './DiffView.vue'
 
 describe('DiffView', () => {
   beforeEach(() => setActivePinia(createPinia()))
-  afterEach(() => vi.useRealTimers())
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
   function mountActive({ original = 'before\nsame', modified = 'after\nsame', ...rest } = {}) {
     const diff = useDiffStore()
@@ -17,6 +17,57 @@ describe('DiffView', () => {
     const wrapper = mount(DiffView)
     return { diff, wrapper }
   }
+
+  it.each(['unified', 'split'])('types in %s without full diff builds and groups Undo across a layout switch', async layout => {
+    const shared = Array.from({ length: 100 }, (_, i) => `Shared paragraph ${i}.`).join('\r\n')
+    const modified = `New\r\n${shared}\r\n<comment id="q" text="Check">Last</comment>`
+    const { diff, wrapper } = mountActive({ original: `Old\r\n${shared}\r\nLast`, modified })
+    diff.setLayout(layout)
+    await flushPromises()
+    const editors = wrapper.findAll('.cm-editor').map(node => EditorView.findFromDOM(node.element))
+    const editor = editors.at(-1)
+    const build = vi.spyOn(Chunk, 'build')
+    for (const character of 'typed word') {
+      const pos = editor.state.doc.length
+      editor.dispatch({ changes: { from: pos, insert: character }, selection: { anchor: pos + 1 }, userEvent: 'input.type' })
+      expect(diff.currentReview.result).toBe(editor.state.doc.toString().replace(/\n/g, '\r\n'))
+      expect(diff.pendingChanges).toBe(getChunks(editor.state).chunks.length + 1)
+      await flushPromises()
+    }
+    expect(build).not.toHaveBeenCalled()
+    expect(diff.currentReview.past).toHaveLength(1)
+    expect(EditorView.findFromDOM(wrapper.findAll('.cm-editor').at(-1).element)).toBe(editor)
+    build.mockRestore()
+    diff.setLayout(layout === 'unified' ? 'split' : 'unified')
+    await flushPromises()
+    diff.undoReview()
+    await flushPromises()
+    expect(diff.currentReview.result).toBe(`New\r\n${shared}\r\nLast`)
+    diff.redoReview()
+    await flushPromises()
+    expect(diff.currentReview.result).toBe(`New\r\n${shared}\r\nLasttyped word`)
+    wrapper.unmount()
+  })
+
+  it('ends a typing group when the cursor moves without changing text', async () => {
+    const { diff, wrapper } = mountActive()
+    const editor = EditorView.findFromDOM(wrapper.find('.cm-editor').element)
+    const insert = character => {
+      const pos = editor.state.doc.length
+      editor.dispatch({ changes: { from: pos, insert: character }, selection: { anchor: pos + 1 }, userEvent: 'input.type' })
+    }
+    insert('a')
+    editor.dispatch({ selection: { anchor: 0 } })
+    editor.dispatch({ selection: { anchor: editor.state.doc.length } })
+    insert('b')
+    diff.undoReview()
+    await flushPromises()
+    expect(diff.currentReview.result).toBe('after\nsamea')
+    diff.undoReview()
+    await flushPromises()
+    expect(diff.currentReview.result).toBe('after\nsame')
+    wrapper.unmount()
+  })
 
   it.each(['unified', 'split', 'original', 'result'])('updates line numbers in %s without replacing the view or selection', async mode => {
     const settings = useSettingsStore()

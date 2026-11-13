@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { computed, nextTick, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
-import { acceptChunk, rejectChunk, getChunks } from '@codemirror/merge'
+import { acceptChunk, rejectChunk, getChunks, Chunk } from '@codemirror/merge'
 import { invoke } from '@tauri-apps/api/core'
 import { useDiffStore } from '../../../stores/diff.js'
 import { useFileStore } from '../../../stores/files.js'
@@ -12,12 +12,42 @@ import { useDiffReview } from '../../composables/useDiffReview.js'
 import BatchDiffView from './BatchDiffView.vue'
 
 enableAutoUnmount(afterEach)
-afterEach(() => vi.useRealTimers())
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('BatchDiffView resolution', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     invoke.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('keeps batch typing incremental and preserves Undo order between files', async () => {
+    const diff = useDiffStore()
+    diff.activateBatch({ fileList: [
+      { path: '/work/a.md', original: 'old a', modified: 'new a' },
+      { path: '/work/b.md', original: 'old b', modified: 'new b' },
+    ] })
+    const wrapper = mount(BatchDiffView)
+    const editors = wrapper.findAll('.cm-editor').map(node => EditorView.findFromDOM(node.element))
+    const build = vi.spyOn(Chunk, 'build')
+    for (const [index, word] of [[0, '12'], [1, '34'], [0, '56']]) {
+      const editor = editors[index]
+      for (const character of word) {
+        const pos = editor.state.doc.length
+        editor.dispatch({ changes: { from: pos, insert: character }, selection: { anchor: pos + 1 }, userEvent: 'input.type' })
+        await flushPromises()
+        expect(diff.files[index].modified).toBe(editor.state.doc.toString())
+        expect(diff.files[index].review.pending).toBe(getChunks(editor.state).chunks.length)
+      }
+    }
+    expect(build).not.toHaveBeenCalled()
+    build.mockRestore()
+    for (const expected of [['new a12', 'new b34'], ['new a12', 'new b'], ['new a', 'new b']]) {
+      diff.undoReview()
+      await flushPromises()
+      expect(diff.files.map(file => file.modified)).toEqual(expected)
+    }
+    for (let i = 0; i < 3; i++) { diff.redoReview(); await flushPromises() }
+    expect(diff.files.map(file => file.modified)).toEqual(['new a1256', 'new b34'])
   })
 
   async function reviewFile(original, modified) {

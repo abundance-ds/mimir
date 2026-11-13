@@ -60,8 +60,10 @@ fn save_at(
             "This document has a saved review. Open it before starting another review.".into(),
         );
     }
-    if session.get("version").and_then(|value| value.as_u64()) != Some(1)
-        || session.get("id").and_then(|value| value.as_str()).is_none()
+    if !matches!(
+        session.get("version").and_then(|value| value.as_u64()),
+        Some(1 | 2)
+    ) || session.get("id").and_then(|value| value.as_str()).is_none()
     {
         return Err("Invalid review state.".into());
     }
@@ -115,6 +117,25 @@ mod tests {
 
     fn session(completed: bool) -> serde_json::Value {
         serde_json::json!({"version":1,"id":"review-1","completed":completed,"comments":[{"text":"Keep this discussion"}]})
+    }
+
+    #[test]
+    fn compact_history_upgrades_preserve_the_checked_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = "/project/note.md".to_string();
+        let revision = save_at(dir.path(), key.clone(), session(false), 0).unwrap();
+        let mut compact = session(false);
+        compact["version"] = 2.into();
+        compact["past"] = serde_json::json!([{
+            "action": "edit", "baseChange": null,
+            "resultChange": {"from": 3, "removed": "", "inserted": " word"},
+            "before": {"textChunks": 1, "commentDecisions": {}},
+            "after": {"textChunks": 1, "commentDecisions": {}}
+        }]);
+        save_at(dir.path(), key.clone(), compact.clone(), revision).unwrap();
+        assert_eq!(read_at(dir.path(), &key).unwrap().unwrap().session, compact);
+        compact["version"] = 99.into();
+        assert!(save_at(dir.path(), key, compact, revision + 1).is_err());
     }
 
     #[test]

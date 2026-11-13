@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import { createReviewSession, recordReview, decideRemaining, decideCommentChange, moveReviewHistory, reviewStatus } from '../editor/reviewSession.js'
 import { mutateReviewComment, reviewContent } from '../editor/reviewComments.js'
 import { persistReview, scheduleReviewSave } from '../editor/reviewPersistence.js'
+import { endReviewTyping, upgradeReviewHistory } from '../editor/reviewHistory.js'
 
 export const useDiffStore = defineStore('diff', () => {
   const active = ref(false)
@@ -67,6 +68,8 @@ export const useDiffStore = defineStore('diff', () => {
     decision.value = null
     finishing.value = false
     reviewSession.value = session || createReviewSession(original, modified)
+    upgradeReviewHistory(reviewSession.value)
+    endReviewTyping(reviewSession.value)
     reviewSession.value.key ||= path || null
     reviewSession.value.meta = review || null
     reviewHistory.value = reviewSession.value.past.map(() => [reviewSession.value])
@@ -100,6 +103,8 @@ export const useDiffStore = defineStore('diff', () => {
       error: null,
     }))
     for (const file of files.value) {
+      upgradeReviewHistory(file.review)
+      endReviewTyping(file.review)
       file.status = reviewStatus(file.review)
       file.modified = reviewContent(file.review)
       file.review.key = file.path
@@ -175,10 +180,12 @@ export const useDiffStore = defineStore('diff', () => {
     syncReview(session)
   }
 
-  function recordReviewChange(session, base, result, action) {
+  function recordReviewChange(session, base, result, action, update = {}) {
     if (!session || decision.value || finishing.value || !editableSession(session)) return
-    if (!recordReview(session, base, result, action)) return
-    reviewHistory.value.push([session])
+    const length = session.past.length
+    const last = reviewHistory.value.at(-1)
+    if (!recordReview(session, base, result, action, { ...update, join: last?.length === 1 && last[0] === session })) return
+    if (session.past.length > length) reviewHistory.value.push([session])
     reviewFuture.value = []
     syncReview(session)
   }
