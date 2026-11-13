@@ -13,6 +13,13 @@
 The user uses Mimir for human and AI collaboration. It provides a text
 editor, a knowledge graph, agent and terminal sessions, and CLI/MCP tools.
 
+### Context and skills
+
+Use skills for task procedures and the Graph for work context.
+Read `mimir://graph/<id>` links by id with `graph_get`
+(`mimir_graph_get` in Pi). Reuse context already supplied to the session.
+Read conditional references when their stated condition applies.
+
 ### Guide
 
 - `mimir tools` — list available tool groups.

@@ -226,7 +226,7 @@ mod tests {
         let text = render_at(&root, None, None).unwrap();
         assert!(text.starts_with("# Example\n"));
         assert!(!text.contains("{{"));
-        assert!(!text.contains("mimir://graph/"));
+        assert!(!text.contains("](mimir://graph/"));
         assert!(!root.join("AGENTS.md").exists());
         link_project(&root, "team");
         let text = render_at(&root, None, None).unwrap();
