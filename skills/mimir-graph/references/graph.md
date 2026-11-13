@@ -3,8 +3,7 @@
 ## Fast path
 
 - Use graph tools, never backing Markdown files.
-- Find before get. Never guess an id. A text match identifies an entity only
-  when its title or id is exact.
+- Find before get. Never guess ids; require an exact title or id match.
 - Graph links: `[Title](mimir://graph/<id>)`, using an ID from `graph_find`.
 - `graph_find.query` searches ids, titles, tags, summaries, and bodies. `kinds`
   filters kinds; all filters combine; maximum `limit` is 100.
@@ -15,8 +14,7 @@ mimir call graph_find '{"query":"FDE","limit":100}'
 mimir call graph_get '{"id":"<exact returned id>"}'
 ```
 
-For open work, select issues whose status is not `done` or `cancelled`; `open`
-is not a status.
+Open issues exclude `done` and `cancelled`; `open` is not a status.
 
 ## Ontology
 
@@ -33,13 +31,10 @@ study evidence dataset analysis model endpoint publication submission
 research-question method client-request
 ```
 
-Companies use `roles` from
-`own|client|prospect|partner|vendor`. Assignable People use
-`teamMember: true` and `status: active`. Projects use `projectType` and
-`projectStatus`. Use tags for loose topics. Project status describes the whole
-engagement and is independent of issue status. Use the values in the Graph tool
-schema. Omit `projectStatus` for Not set; clear both `projectStatus` and legacy
-`status` when removing a Project status.
+Companies use `roles`: `own|client|prospect|partner|vendor`. Assignable People use
+`teamMember: true`, `status: active`. Projects use `projectType` and
+`projectStatus` (schema values, independent of issues). Omit unset
+`projectStatus`; clear both `projectStatus` and legacy `status`. Use tags for topics.
 
 Issue statuses: `backlog plan in-progress waiting review done cancelled`.
 Priorities: `low normal high urgent`.
