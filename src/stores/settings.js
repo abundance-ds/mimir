@@ -41,7 +41,7 @@ const DEFAULTS = {
   sidebarFilesHeight: 240,
   showMainTabs: true,
   quickOpenShortcutsMinimized: false,
-  chatNotifications: true,
+  chatNotifications: false,
   workbenchFileFavorites: {},
   workbenchFileSort: {},
   commentGateSkip: false,

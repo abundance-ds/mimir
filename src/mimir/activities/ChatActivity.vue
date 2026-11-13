@@ -5,7 +5,7 @@
     @keydown.esc="onEscape"
   >
     <div
-      v-if="chat.status.state === 'needs_credentials'"
+      v-if="['needs_credentials', 'error'].includes(chat.status.state)"
       class="grid min-h-0 flex-1 place-items-center overflow-y-auto px-5 py-8"
     >
       <form
@@ -1138,6 +1138,7 @@ watch(
     openNewFlow(request.mode)
     chat.clearNewChatRequest()
   },
+  { immediate: true },
 )
 
 watch(
@@ -1194,7 +1195,7 @@ onUnmounted(() => {
 defineExpose({ focusEntry })
 
 function focusEntry() {
-  if (chat.status.state === 'needs_credentials') {
+  if (['needs_credentials', 'error'].includes(chat.status.state)) {
     setupPassword.value?.focus()
   } else if (chat.searchState.open) {
     searchInput.value?.focus()
@@ -1765,7 +1766,8 @@ function restoreTimeline(target) {
 async function markVisibleRead() {
   // Only a visible, focused, bottom-following room is marked read; an
   // unfocused window must keep the unread dot for arriving messages.
-  if (!props.active || !document.hasFocus() || !isAtBottom() || !messages.value.length) return
+  if (!props.active || chat.navigationOpen || chat.windowedByTarget[chat.activeTarget]
+    || !document.hasFocus() || !isAtBottom() || !messages.value.length) return
   const target = chat.activeTarget
   const messageId = messages.value.at(-1).id
   if (!target || lastMarkedReadId === messageId) return

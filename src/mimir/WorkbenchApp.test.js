@@ -210,6 +210,7 @@ import * as routinesApi from '../services/routines.js'
 import { useActivitiesStore } from '../stores/activities.js'
 import { useBusinessGraphStore } from '../stores/businessGraph.js'
 import { useChatStore } from '../stores/chat.js'
+import { useWorkspaceFilesStore } from '../stores/workspaceFiles.js'
 import { useEditorUIStore } from '../stores/editorUI.js'
 import { useFileStore } from '../stores/files.js'
 import { useLaunchersStore } from '../stores/launchers.js'
@@ -828,7 +829,6 @@ describe('WorkbenchApp', () => {
       'tool:core:scratchpad',
       'tool:core:routines',
       'tool:app:ledger',
-      'tool:core:chats',
     ])
     expect(wrapper.get('[data-pane="sidebar"] [data-files-activity]').exists()).toBe(true)
     await wrapper.get('[data-new-main-tab]').trigger('click')
@@ -949,12 +949,47 @@ describe('WorkbenchApp', () => {
     expect(wrapper.get('[data-main-tab="agent:surface-error"] [aria-label="Error"]').exists()).toBe(true)
   })
 
-  it('opens Chats as one unique tool tab', async () => {
+  it('opens Chats from its own sidebar section as one unique tab', async () => {
     const wrapper = await render()
-    await wrapper.get('[data-sidebar-row="tool:core:chats"]').trigger('click')
+    useChatStore().status = { state: 'needs_credentials' }
+    await wrapper.get('[data-chat-room="#general"]').trigger('click')
     await flushPromises()
-    await wrapper.get('[data-sidebar-row="tool:core:chats"]').trigger('click')
+    await wrapper.get('[data-chat-room="#general"]').trigger('click')
+    await flushPromises()
     expect(useWorkbenchStore().openTabIds.filter(id => id === 'chats')).toHaveLength(1)
+  })
+
+  it('opens another project conversation at its unread anchor without changing the workspace or Editor', async () => {
+    const wrapper = await render({ workspace: '/w' })
+    const chat = useChatStore(), graph = useBusinessGraphStore(), files = useFileStore()
+    files.newFile()
+    const document = files.currentFile
+    const editor = wrapper.get('[data-editor-stub]').element
+    const workspace = useWorkspaceFilesStore().workspacePath
+    graph.workspaceProjectId = 'current-project'
+    chat.status = { state: 'connected' }
+    chat.targets = [{ id: '#other-project', kind: 'channel', joined: true, unreadCount: 7,
+      firstUnreadId: 'other-first', lastMessageAt: '2026-11-13T12:00:00Z' }]
+    const invokeBefore = vi.mocked(invoke).getMockImplementation()
+    vi.mocked(invoke).mockImplementation((command, args) => {
+      if (command === 'chat_messages' || command === 'chat_messages_around') return Promise.resolve([
+        { id: 'other-first', target: '#other-project', senderNick: 'Anna', body: 'Please review.', serverTime: '2026-11-13T12:00:00Z' },
+      ])
+      return invokeBefore?.(command, args)
+    })
+    await nextTick()
+    await wrapper.get('[data-chat-unread]').trigger('click')
+    await flushPromises()
+    expect(chat.activeTarget).not.toBe('#other-project')
+    await wrapper.get('[data-directory-room="#other-project"]').trigger('click')
+    await flushPromises()
+    expect(chat.activeTarget).toBe('#other-project')
+    expect(invoke).toHaveBeenCalledWith('chat_messages_around', { target: '#other-project', messageId: 'other-first', radius: 35 })
+    expect(graph.workspaceProjectId).toBe('current-project')
+    expect(workspace).toBe('/w')
+    expect(useWorkspaceFilesStore().workspacePath).toBe(workspace)
+    expect(files.currentFile).toBe(document)
+    expect(wrapper.get('[data-editor-stub]').element).toBe(editor)
   })
 
   it.each(['open', 'record'])('routes a %s notification to Scribe with the correct recording behavior', async (action) => {
@@ -1124,7 +1159,6 @@ describe('WorkbenchApp', () => {
     expect(wrapper.findAll('[data-tool-key]').map((row) => row.attributes('data-tool-key'))).toEqual([
       'app:ledger',
       'core:routines',
-      'core:chats',
       'core:scratchpad',
     ])
 
@@ -1140,7 +1174,6 @@ describe('WorkbenchApp', () => {
     expect(settings.sidebarToolOrder).toEqual([
       'core:routines',
       'app:ledger',
-      'core:chats',
       'core:scratchpad',
       'app:not-installed',
     ])

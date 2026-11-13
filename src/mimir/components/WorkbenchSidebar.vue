@@ -137,6 +137,7 @@
           </div>
         </template>
       </nav>
+      <slot name="chats" />
       <SidebarActivities
         :tabs="activities"
         :active-id="activeActivityId"

@@ -336,4 +336,25 @@ describe('ChatActivity', () => {
     expect(document.activeElement).toBe(wrapper.findAll('.new-chat-choice')[0].element)
     wrapper.unmount()
   })
+
+  it('handles a New chat request made before its first mount', async () => {
+    const chat = connectedChat()
+    chat.requestNewChat('menu')
+    const wrapper = mount(ChatActivity, { props: { activity: { id: 'chats', kind: 'chat', title: 'Chats' }, active: true } })
+    await flushPromises()
+    expect(wrapper.find('[data-chat-new-flow]').exists()).toBe(true)
+    expect(wrapper.findAll('.new-chat-choice')).toHaveLength(3)
+    expect(chat.newChatRequest).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('offers sign-in correction after authentication failure', async () => {
+    const chat = connectedChat()
+    chat.status = { ...chat.status, state: 'error', diagnostic: 'Chat authentication failed.' }
+    const wrapper = mount(ChatActivity, { props: { activity: { id: 'chats', kind: 'chat' }, active: true } })
+    await flushPromises()
+    expect(wrapper.get('[data-chat-setup]').text()).toContain('Chat authentication failed.')
+    expect(wrapper.find('input[type="password"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
 })

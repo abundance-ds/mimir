@@ -91,6 +91,32 @@ describe('chat store', () => {
     const chat = useChatStore()
     await chat.initialize()
     expect(chat.unreadTotal).toBe(11)
+    expect(chat.unreadChatCount).toBe(2)
+  })
+
+  it('does not clear unread state while the conversation list is open', async () => {
+    const chat = useChatStore()
+    await chat.initialize()
+    chat.navigationOpen = true
+    await chat.markRead('m1', '#general')
+    expect(api.markChatRead).not.toHaveBeenCalled()
+    chat.navigationOpen = false
+    await chat.markRead('m1', '#general')
+    expect(api.markChatRead).toHaveBeenCalledWith('#general', 'm1')
+  })
+
+  it('does not focus an old room after a slow unread lookup', async () => {
+    const chat = useChatStore()
+    await chat.initialize()
+    let finish
+    api.chatMessagesAround.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const first = chat.selectTarget('#general')
+    await Promise.resolve()
+    await chat.selectTarget('#other')
+    finish([{ id: 'm1', target: '#general', serverTime: '2026-01-01' }])
+    await first
+    expect(chat.activeTarget).toBe('#other')
+    expect(chat.focusMessageId).toBe('')
   })
 
   it('never lets invalid negative unread state create an aggregate notification', async () => {

@@ -17,7 +17,7 @@
         :workspace-path="workspaceFiles.workspacePath"
         :workspace-missing="currentWorkspaceMissing"
         :recent-workspaces="recentWorkspaces"
-        :tools="toolRows"
+        :tools="toolRows.filter(tool => tool.id !== 'core:chats')"
         :active-tool-id="activeToolId"
         :activities="sessionTabs"
         :active-activity-id="workbench.activeActivityId || ''"
@@ -47,6 +47,10 @@
         @set-meeting-mic-muted="setMeetingMicrophoneMuted"
         @stop-meeting="stopMeetingCapture"
       >
+        <template #chats>
+          <ChatNavigation :collapsed="collapsed" :active="activeActivity?.id === 'chats'"
+            @select-chat="openChatTarget" @new-chat="openNewChat" />
+        </template>
         <template #files="{ collapse }"><FilesActivity compact collapsible :active="!collapsed && !settings.sidebarFilesCollapsed" @collapse="collapse" @open-file="openFileInEditor" @review-git="reviewGitInEditor" @choose-workspace="chooseWorkspace" @diagnostic="showDiagnostic" @open-manager="openFileManager" /></template>
       </WorkbenchSidebar>
     </template>
@@ -272,6 +276,7 @@ import QuickOpen from './components/QuickOpen.vue'
 import WorkbenchShell from './components/WorkbenchShell.vue'
 import WorkbenchSidebar from './components/WorkbenchSidebar.vue'
 import ChatPaneActions from './components/ChatPaneActions.vue'
+import ChatNavigation from './components/ChatNavigation.vue'
 import WorkspaceSetupDialog from './components/WorkspaceSetupDialog.vue'
 import { useActivityLifecycle } from './composables/useActivityLifecycle.js'
 import { useWorkbenchKeyboardRouting } from './composables/useWorkbenchKeyboardRouting.js'
@@ -1123,9 +1128,11 @@ async function openChatTarget(target = '', options = {}) {
   ensureCoreActivities()
   if (target) {
     try {
-      await chat.selectTarget(target)
+      chat.closeSearch()
+      await chat.selectTarget(target, options)
     } catch (cause) {
       diagnostic.value = `Could not open ${target}: ${errorMessage(cause)}`
+      return
     }
   }
   workbench.openActivity('chats')

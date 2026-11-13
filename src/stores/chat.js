@@ -61,6 +61,7 @@ export const useChatStore = defineStore('chat', () => {
   const typingByTarget = shallowRef({})
   const latestLiveMessage = shallowRef(null)
   const viewActive = ref(false)
+  const navigationOpen = ref(false)
   const initialized = ref(false)
   const error = ref('')
   const searchState = reactive({
@@ -76,6 +77,7 @@ export const useChatStore = defineStore('chat', () => {
   let initializePromise = null
   let unlisten = null
   let searchGeneration = 0
+  let selectionGeneration = 0
   const typingTimers = new Map()
 
   const connected = computed(() => status.value.state === 'connected')
@@ -89,6 +91,7 @@ export const useChatStore = defineStore('chat', () => {
     (sum, target) => sum + Math.max(0, Number(target.unreadCount) || 0),
     0,
   ))
+  const unreadChatCount = computed(() => targets.value.filter(target => target.unreadCount > 0).length)
   const channels = computed(() => targets.value.filter(target => target.kind === 'channel'))
   const directs = computed(() => targets.value.filter(target => target.kind === 'direct'))
   const activeTypers = computed(() => (typingByTarget.value[activeTarget.value] || []).map(nick => (
@@ -165,14 +168,16 @@ export const useChatStore = defineStore('chat', () => {
   async function selectTarget(target, options = {}) {
     const id = String(target || '').trim()
     if (!id) return ''
+    const generation = ++selectionGeneration
     activeTarget.value = id
     focusMessageId.value = ''
     await setActiveChatTarget(id)
+    if (generation !== selectionGeneration) return ''
     const record = targets.value.find(candidate => candidate.id === id)
     const anchor = options.messageId || record?.firstUnreadId || ''
     if (anchor) {
       await loadAround(id, anchor)
-      focusMessageId.value = anchor
+      if (generation === selectionGeneration) focusMessageId.value = anchor
     } else if (!messagesByTarget.value[id]?.length || options.refresh) {
       await loadLatest(id)
     }
@@ -307,7 +312,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function markRead(messageId = null, target = activeTarget.value) {
-    if (!target) return
+    if (!target || navigationOpen.value) return
     await markChatRead(target, messageId)
     await refreshTargets()
   }
@@ -573,6 +578,7 @@ export const useChatStore = defineStore('chat', () => {
     typingByTarget,
     latestLiveMessage,
     viewActive,
+    navigationOpen,
     initialized,
     error,
     searchState,
@@ -581,6 +587,7 @@ export const useChatStore = defineStore('chat', () => {
     activeRecord,
     activeMessages,
     unreadTotal,
+    unreadChatCount,
     channels,
     directs,
     activeTypers,
