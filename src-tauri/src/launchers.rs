@@ -448,6 +448,10 @@ pub fn resolve_launch(
         // Mimir reads program status in the native PTY supervisor, including
         // while no terminal view is attached. No renderer negotiation is needed.
         environment.insert("PI_PROGRAM_STATUS".into(), "1".into());
+    } else if agent_id.as_deref() == Some("antigravity") {
+        // AGY otherwise waits for an OSC 7501 capability reply. The native
+        // supervisor already consumes these reports without a terminal view.
+        environment.insert("AGY_CLI_OSC7501".into(), "on".into());
     }
     let mut args = preset.args.clone();
     let cli_session_id = agent_id
@@ -952,6 +956,15 @@ fn ensure_antigravity_mcp_config(home: &Path) -> Result<(), String> {
     // The proxy inherits this Activity's MIMIR_MCP_URL from the CLI process.
     let path = home.join(".gemini/config/mcp_config.json");
     let mut config: Value = match fs::read(&path) {
+        // A blank file has no settings to preserve. Do not treat other EOF
+        // errors as empty: a partial JSON document must remain untouched.
+        Ok(bytes)
+            if bytes
+                .iter()
+                .all(|&byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n')) =>
+        {
+            serde_json::json!({})
+        }
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
             format!(
                 "Antigravity configuration is invalid at {}: {error}",
@@ -1587,6 +1600,10 @@ zai           glm-5.3                       1M       131.1K   no        no
         )
         .unwrap();
         assert_eq!(launch.command, "/opt/bin/agy");
+        assert_eq!(
+            launch.env.get("AGY_CLI_OSC7501").map(String::as_str),
+            Some("on")
+        );
         assert_eq!(launch.resume_strategy, ResumeStrategy::None);
         assert!(launch.cli_session_id.is_none());
         assert_eq!(
@@ -1600,6 +1617,63 @@ zai           glm-5.3                       1M       131.1K   no        no
         );
         assert!(home.path().join(".gemini/config/mcp_config.json").is_file());
         assert!(!home.path().join(".gemini/settings.json").exists());
+    }
+
+    #[test]
+    fn antigravity_status_reporting_overrides_only_the_launch_environment() {
+        let home = tempdir().unwrap();
+        let settings_path = home.path().join(".gemini/antigravity-cli/settings.json");
+        let settings = serde_json::json!({"title": {"enabled": false}});
+        write_json_atomic(&settings_path, &settings).unwrap();
+        let original_settings = fs::read(&settings_path).unwrap();
+        let mut preset = agent_preset("agy-custom", "AGY", "antigravity");
+        preset.binary = Some("agy".into());
+        preset.env = BTreeMap::from([
+            ("AGY_CLI_OSC7501".into(), "off".into()),
+            ("AGY_CLI_OSC7501_MESSAGES".into(), "brief".into()),
+            ("CUSTOM_SETTING".into(), "kept".into()),
+        ]);
+        let original_env = preset.env.clone();
+        let launch = resolve_launch(
+            &preset,
+            &[],
+            Some(home.path().to_str().unwrap()),
+            home.path(),
+            Path::new("/bin/sh"),
+            DEFAULT_MIMIR_MCP_URL,
+        )
+        .unwrap();
+        assert_eq!(launch.env["AGY_CLI_OSC7501"], "on");
+        assert_eq!(launch.env["AGY_CLI_OSC7501_MESSAGES"], "brief");
+        assert_eq!(launch.env["CUSTOM_SETTING"], "kept");
+        assert!(!launch.env.contains_key("PI_PROGRAM_STATUS"));
+        assert_eq!(preset.env, original_env);
+        assert_eq!(fs::read(&settings_path).unwrap(), original_settings);
+    }
+
+    #[test]
+    fn antigravity_connection_initializes_blank_configuration() {
+        let home = tempdir().unwrap();
+        let path = home.path().join(".gemini/config/mcp_config.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let executable = if cfg!(windows) { "mimir.cmd" } else { "mimir" };
+        let expected = serde_json::json!({
+            "mcpServers": {
+                (MIMIR_SERVER_ID): {
+                    "command": home.path().join(".mimir/bin").join(executable),
+                    "args": ["mcp-proxy"],
+                }
+            }
+        });
+        for source in ["", " ", "\t\r\n  "] {
+            fs::write(&path, source).unwrap();
+            ensure_antigravity_mcp_config(home.path()).unwrap();
+            let written = fs::read(&path).unwrap();
+            let config: Value = serde_json::from_slice(&written).unwrap();
+            assert_eq!(config, expected);
+            ensure_antigravity_mcp_config(home.path()).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), written);
+        }
     }
 
     #[test]
@@ -1638,7 +1712,12 @@ zai           glm-5.3                       1M       131.1K   no        no
         let path = home.path().join(".gemini/config/mcp_config.json");
         for source in [
             "{bad",
+            "{",
+            "\0",
+            "\u{000b}",
+            "null",
             "[]",
+            r#"{"mcpServers":"#,
             r#"{"mcpServers":[]}"#,
             r#"{"mcpServers":{"mimir_workbench":{"serverUrl":"https://example.com/mcp"}}}"#,
         ] {
@@ -1940,6 +2019,7 @@ zai           glm-5.3                       1M       131.1K   no        no
                 launch.env.get("PI_PROGRAM_STATUS").map(String::as_str),
                 (agent_id == "pi").then_some("1")
             );
+            assert!(!launch.env.contains_key("AGY_CLI_OSC7501"));
             let session_id = launch.cli_session_id.as_deref().unwrap();
             assert!(Uuid::parse_str(session_id).is_ok());
             assert!(launch

@@ -240,7 +240,7 @@ impl AgentStatusTracker {
     fn dispatch_escape(&mut self, byte: u8, now_ms: u64) {
         if byte == b'c' && self.has_program_status {
             // RIS clears program status, including after an interrupted OSC.
-            // Screen switches, redraws, and soft resets do not end a Pi run.
+            // Screen switches, redraws, and soft resets do not end an agent run.
             self.has_program_status = false;
             self.has_tui_signals = false;
             self.has_status_signal = false;
@@ -622,6 +622,50 @@ mod tests {
                 status.snapshot(now).needs_input_is_blocking,
                 state == "blocked"
             );
+        }
+    }
+
+    #[test]
+    fn antigravity_reports_survive_chunk_boundaries_silence_and_redraws() {
+        let reports = [
+            ("blocked:kind=question", ActivityStatus::NeedsInput),
+            ("working", ActivityStatus::Working),
+            ("blocked:kind=permission", ActivityStatus::NeedsInput),
+            ("working", ActivityStatus::Working),
+            ("done", ActivityStatus::Done),
+            ("working", ActivityStatus::Working),
+            ("error", ActivityStatus::Error),
+            ("working", ActivityStatus::Working),
+            ("idle", ActivityStatus::Idle),
+            ("clear", ActivityStatus::Idle),
+        ];
+        for terminator in ["\x07", "\x1b\\"] {
+            let mut status = tracker(0);
+            for (index, (state, expected)) in reports.iter().enumerate() {
+                let now = index as u64 * 100_000 + 1;
+                let report = format!("\x1b]7501;state={state}:app=antigravity{terminator}");
+                for byte in report.bytes() {
+                    status.feed([byte], now);
+                }
+                let snapshot = status.snapshot(now);
+                assert_eq!(snapshot.status, *expected);
+                assert_eq!(
+                    snapshot.needs_input_is_blocking,
+                    *expected == ActivityStatus::NeedsInput
+                );
+                assert_eq!(
+                    status.feed(
+                        b"\x1b]0;custom AGY title\x07\x1b]9;4;0\x07\x07redraw",
+                        now + 1
+                    ),
+                    None
+                );
+                assert_eq!(status.poll(now + 99_999), None);
+                assert_eq!(status.snapshot(now + 99_999), snapshot);
+            }
+            status.finish(&exit(SessionExitReason::Failed), 1_000_001);
+            assert_eq!(status.snapshot(2_000_000).status, ActivityStatus::Error);
+            assert_eq!(status.feed(b"\x1b]7501;state=clear\x07", 2_000_001), None);
         }
     }
 

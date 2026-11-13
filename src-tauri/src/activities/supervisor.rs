@@ -3233,11 +3233,111 @@ mod tests {
         let supervisor = create_supervisor(&temp);
         let running = durable_record("pi-status", "/bin/sh", vec!["-c".into(),
             "printf '\\033]0;pi - project\\007'; for state in idle working blocked working done error working clear; do printf '\\033]7501;state=%s:app=pi\\033\\\\' \"$state\"; read next; done".into()]);
-        exercise_pi_status_pty(&supervisor, running);
+        exercise_program_status_pty(&supervisor, running);
     }
 
     #[cfg(unix)]
-    fn exercise_pi_status_pty(supervisor: &ActivitySupervisor, running: ActivityRecord) {
+    #[test]
+    fn antigravity_program_status_tracks_live_pty_without_a_renderer() {
+        let temp = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let mut running = durable_record("agy-status", "/bin/sh", vec!["-c".into(),
+            "for state in idle working blocked working done error working clear; do printf '\\033]7501;state=%s:app=antigravity\\007' \"$state\"; printf '\\033]0;custom title\\007\\033]9;4;0\\007\\007redraw'; read next; done".into()]);
+        running.source.launcher_id = Some("antigravity".into());
+        running.host = ActivityHost::pty(Some("antigravity".into()));
+        exercise_program_status_pty(&supervisor, running);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires MIMIR_AGY_BINARY pointing to Antigravity CLI 1.4 or later"]
+    fn installed_antigravity_reports_status_without_terminal_negotiation() {
+        let temp = TempDir::new().unwrap();
+        let home = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let mut preset = crate::launchers::default_config()
+            .presets
+            .into_iter()
+            .find(|preset| preset.agent_id.as_deref() == Some("antigravity"))
+            .unwrap();
+        preset.binary = Some(std::env::var("MIMIR_AGY_BINARY").expect("set MIMIR_AGY_BINARY"));
+        // Isolate all configuration and use a dummy API credential. Onboarding
+        // blocks before a prompt; this test never signs in or calls a model.
+        preset.args = vec![
+            "--settings".into(),
+            r#"{"modelProvider":"gemini","notifications":false}"#.into(),
+        ];
+        for (key, path) in [
+            ("HOME", home.path().to_path_buf()),
+            ("XDG_CONFIG_HOME", home.path().join(".config")),
+            ("XDG_DATA_HOME", home.path().join(".local/share")),
+            ("XDG_CACHE_HOME", home.path().join(".cache")),
+        ] {
+            preset
+                .env
+                .insert(key.into(), path.to_string_lossy().into_owned());
+        }
+        preset.env.extend([
+            ("AGY_CLI_OSC7501".into(), "off".into()),
+            ("GEMINI_API_KEY".into(), "mimir-test-key".into()),
+            ("GOOGLE_GEMINI_BASE_URL".into(), "http://127.0.0.1:1".into()),
+        ]);
+        let resolved = crate::launchers::resolve_launch(
+            &preset,
+            &[],
+            Some(home.path().to_str().unwrap()),
+            home.path(),
+            Path::new("/bin/sh"),
+            "http://127.0.0.1:1/mcp",
+        )
+        .unwrap();
+        let mut running = durable_record("installed-agy-status", &resolved.command, resolved.args);
+        running.source.launcher_id = Some("antigravity".into());
+        running.host = ActivityHost::pty(Some("antigravity".into()));
+        let launch = running.launch.as_mut().unwrap();
+        launch.cwd = Some(resolved.cwd);
+        launch.env = resolved.env;
+        let (event_tx, event_rx) = mpsc::channel();
+        supervisor.subscribe(Arc::new(event_tx));
+        supervisor
+            .spawn(SpawnActivityRequest::new(running, 120, 30))
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let snapshot = loop {
+            let snapshot = supervisor.snapshot("installed-agy-status", None).unwrap();
+            if snapshot.record.status == ActivityStatus::NeedsInput
+                || !snapshot.live
+                || Instant::now() >= deadline
+            {
+                break snapshot;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        thread::sleep(Duration::from_millis(150));
+        let settled = supervisor.snapshot("installed-agy-status", None).unwrap();
+        // Stop before asserting so a failed check cannot leave AGY running.
+        supervisor.stop("installed-agy-status").unwrap();
+        let ended = wait_for_end(&supervisor, "installed-agy-status");
+        assert_eq!(snapshot.record.status, ActivityStatus::NeedsInput);
+        assert_eq!(settled.record.status, ActivityStatus::NeedsInput);
+        assert!(snapshot.live && settled.live);
+        assert!(snapshot.record.session.unwrap().exit.is_none());
+        assert!(replay_bytes(&settled)
+            .windows(b"7501;state=blocked".len())
+            .any(|bytes| bytes == b"7501;state=blocked"));
+        assert!(event_rx.try_iter().any(|event| matches!(
+            event,
+            ActivityEvent::Status {
+                status: ActivityStatus::NeedsInput,
+                needs_input_is_blocking: true,
+                ..
+            }
+        )));
+        assert_eq!(ended.record.status, ActivityStatus::Stopped);
+    }
+
+    #[cfg(unix)]
+    fn exercise_program_status_pty(supervisor: &ActivitySupervisor, running: ActivityRecord) {
         let id = running.id.clone();
         let (event_tx, event_rx) = mpsc::channel();
         supervisor.subscribe(Arc::new(event_tx));
@@ -3335,7 +3435,7 @@ mod tests {
             "MIMIR_PI_PACKAGE_DIR".into(),
             std::env::var("MIMIR_PI_PACKAGE_DIR").expect("set MIMIR_PI_PACKAGE_DIR"),
         );
-        exercise_pi_status_pty(&supervisor, running);
+        exercise_program_status_pty(&supervisor, running);
     }
 
     #[cfg(unix)]

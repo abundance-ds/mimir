@@ -6,9 +6,9 @@ use base64::{
 
 use super::model::ActivityStatus;
 
-/// Pi reports one root record using OSC 7501. Child records must never
-/// replace the Activity's state. This consumer does not negotiate support or
-/// render report text; the Pi launcher enables reporting for the process.
+/// Pi and Antigravity report root state using OSC 7501. Child records must
+/// never replace the Activity's state. This consumer does not negotiate
+/// support or render report text; launchers enable reporting for the process.
 /// https://www.superlogical.com/rex/docs/build/program-status
 pub(super) fn parse_root_status(payload: &str) -> Option<ActivityStatus> {
     // ESC ] 7501 ; <payload> ESC \ is at most 4096 bytes.
@@ -96,6 +96,15 @@ mod tests {
         assert_eq!(
             parse_root_status(" state = working : malformed : msg =  "),
             Some(ActivityStatus::Working)
+        );
+    }
+
+    #[test]
+    fn parses_antigravity_setup_report_with_unpadded_message() {
+        // Captured from AGY 1.5.8 with AGY_CLI_OSC7501=on in an isolated home.
+        assert_eq!(
+            parse_root_status("state=blocked:kind=question:app=antigravity:msg=RmluaXNoIHNldHVw"),
+            Some(ActivityStatus::NeedsInput)
         );
     }
 
