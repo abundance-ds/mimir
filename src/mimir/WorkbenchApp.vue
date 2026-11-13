@@ -218,9 +218,12 @@
     @cancel="finishWorkspaceSetup(null)"
     @save="finishWorkspaceSetup"
   />
+  <IdentitySetupDialog :open="identitySetupOpen && !workspaceSetupOpen" @close="identitySetupOpen = false" @team-setup="openIdentityTeamSetup" />
 </template>
 
 <script setup>
+import IdentitySetupDialog from '../shared/ui/IdentitySetupDialog.vue'
+import { useGraphIdentity } from '../stores/identity.js'
 import {
   computed,
   defineAsyncComponent,
@@ -328,6 +331,12 @@ const launchers = useLaunchersStore()
 const meetings = useMeetingsStore()
 const workspaceFiles = useWorkspaceFilesStore()
 const settings = useSettingsStore()
+useGraphIdentity()
+const identitySetupOpen = ref(false)
+function openIdentityTeamSetup() {
+  identitySetupOpen.value = false
+  openSettings('graph')
+}
 const tracker = useTrackerStore()
 const releaseSettingsSync = settings.startSync()
 const editorFiles = useFileStore()
@@ -932,6 +941,7 @@ onMounted(async () => {
       if (!diagnostic.value) diagnostic.value = `Chat could not initialize: ${errorMessage(cause)}`
     }),
   ])
+  if (!settings.identitySetupComplete) identitySetupOpen.value = true
   if (!tracker.enabled && activeActivity.value?.source?.appId === 'tracker') {
     workbench.closeTab(workbench.activeActivityId, mainNavigationTabs.value.map(tab => tab.id))
   }

@@ -93,32 +93,41 @@ impl GraphRuntime {
             .lock()
             .map_err(|error| error.to_string())?;
         let project_root = canonical_directory(project_root.into(), "project graph root")?;
-        let private_root = private_root()?;
-        fs::create_dir_all(&private_root)
-            .map_err(|error| format!("Could not create private graph root: {error}"))?;
-        let private_root = canonical_directory(private_root, "private graph root")?;
-
-        let mut roots = vec![
-            GraphSourceRoot::new("private:local", GraphScopeKind::Private, private_root),
-            GraphSourceRoot::new(
-                project_scope_id(&project_root),
-                GraphScopeKind::Project,
-                project_root.clone(),
-            ),
-        ];
-        if let Some(team_root) = crate::managed_git::team_scope_root()? {
-            if let Some(team_root) = optional_directory(team_root, "team graph root")? {
-                roots.push(GraphSourceRoot::new(
-                    "team:main",
-                    GraphScopeKind::Team,
-                    team_root,
-                ));
-            }
-        }
+        let mut roots = global_roots()?;
+        roots.push(GraphSourceRoot::new(project_scope_id(&project_root), GraphScopeKind::Project, project_root.clone()));
         deduplicate_roots(&mut roots);
 
         let event_path = graph_event_path(&project_root)?;
         let events = load_graph_events(&event_path)?;
+        let result = self.mount_roots_locked(app, roots)?;
+        *self.events.lock().map_err(|error| error.to_string())? = events;
+        *self.event_path.write().map_err(|error| error.to_string())? = Some(event_path);
+        let _ = app.emit("mimir://identity-changed", ());
+        Ok(result)
+    }
+
+    /// Mount Private and Team before first-open identity setup, without changing
+    /// the selected workspace. Also picks up a newly connected Team.
+    pub(crate) fn ensure_identity_scopes(&self, app: &AppHandle) -> Result<(), String> {
+        let _mutation = self.mutation_gate.lock().map_err(|error| error.to_string())?;
+        let current = self.roots.read().map_err(|error| error.to_string())?.clone();
+        let mut roots = global_roots()?;
+        roots.extend(current.iter().filter(|root| root.scope_kind == GraphScopeKind::Project).cloned());
+        deduplicate_roots(&mut roots);
+        if roots == current { return Ok(()); }
+        let initial_events = if current.is_empty() {
+            let path = graph_event_path(&roots[0].root)?;
+            Some((load_graph_events(&path)?, path))
+        } else { None };
+        self.mount_roots_locked(app, roots)?;
+        if let Some((events, path)) = initial_events {
+            *self.events.lock().map_err(|error| error.to_string())? = events;
+            *self.event_path.write().map_err(|error| error.to_string())? = Some(path);
+        }
+        Ok(())
+    }
+
+    fn mount_roots_locked(&self, app: &AppHandle, roots: Vec<GraphSourceRoot>) -> Result<GraphOpenResult, String> {
         let generation = self.root_generation.load(Ordering::Acquire).wrapping_add(1);
         // Register before scanning so a disk edit cannot fall between them.
         let watchers = watch_roots(app.clone(), &roots, generation)?;
@@ -138,8 +147,6 @@ impl GraphRuntime {
             .lock()
             .map_err(|error| error.to_string())? = stamps;
         self.root_generation.store(generation, Ordering::Release);
-        *self.events.lock().map_err(|error| error.to_string())? = events;
-        *self.event_path.write().map_err(|error| error.to_string())? = Some(event_path);
         self.pending_source_revisions
             .lock()
             .map_err(|error| error.to_string())?
@@ -927,6 +934,19 @@ impl GraphRuntime {
             .collect::<Vec<_>>();
         persistence::write_json_atomic(&path, &events).map_err(|error| error.to_string())
     }
+}
+
+fn global_roots() -> Result<Vec<GraphSourceRoot>, String> {
+    let private = private_root()?;
+    fs::create_dir_all(&private).map_err(|error| format!("Could not create private graph root: {error}"))?;
+    let mut roots = vec![GraphSourceRoot::new("private:local", GraphScopeKind::Private,
+        canonical_directory(private, "private graph root")?)];
+    if let Some(team) = crate::managed_git::team_scope_root()? {
+        if let Some(team) = optional_directory(team, "team graph root")? {
+            roots.push(GraphSourceRoot::new("team:main", GraphScopeKind::Team, team));
+        }
+    }
+    Ok(roots)
 }
 
 fn graph_event_path(project_root: &Path) -> Result<PathBuf, String> {

@@ -34,6 +34,7 @@ export const PANE_CHROME_INVENTORY = Object.freeze([
   { file: 'mimir/components/WorkbenchSidebar.vue', marker: 'data-sidebar-footer', kind: 'pane-footer' },
 
   { file: 'mimir/apps/business-graph/GraphAppHeader.vue', marker: 'data-graph-topbar', kind: 'pane-bar', cssClass: 'graph-topbar' },
+  { file: 'mimir/apps/business-graph/ProjectsView.vue', marker: 'data-projects-toolbar', kind: 'pane-subbar', cssClass: 'projects-toolbar' },
   { file: 'mimir/apps/business-graph/GraphViewbar.vue', marker: 'data-graph-viewbar', kind: 'pane-subbar', cssClass: 'graph-viewbar' },
 
   { file: 'editor/components/workspace/EditorToolbar.vue', marker: 'data-editor-toolbar', kind: 'pane-bar', cssClass: 'editor-toolbar' },

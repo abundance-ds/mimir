@@ -83,7 +83,10 @@ fn render_at(
     let template = template
         .filter(|value| !value.trim().is_empty())
         .unwrap_or(DEFAULT_TEMPLATE);
-    if !template.contains("{{project_name}}") && !template.contains("{{project_context}}") {
+    if !template.contains("{{project_name}}")
+        && !template.contains("{{project_context}}")
+        && !template.contains("{{organisation_context}}")
+    {
         return Ok(template.to_string());
     }
     let config = load_descriptor_at(root)?;
@@ -101,11 +104,23 @@ fn render_at(
         None => String::new(),
     };
     // One pass: a title that contains template syntax must remain literal text.
-    let fields = regex::Regex::new(r"\{\{(project_name|project_context)\}\}").unwrap();
+    let organisation_context = runtime
+        .and_then(crate::graph_identity::organisation)
+        .map(|node| {
+            format!(
+                "- [{}](mimir://graph/{})",
+                markdown_label(&node.title),
+                node.id
+            )
+        })
+        .unwrap_or_default();
+    let fields =
+        regex::Regex::new(r"\{\{(project_name|project_context|organisation_context)\}\}").unwrap();
     Ok(fields
         .replace_all(template, |captures: &regex::Captures<'_>| {
             match &captures[1] {
                 "project_name" => name.as_str(),
+                "organisation_context" => organisation_context.as_str(),
                 _ => context.as_str(),
             }
         })
@@ -217,6 +232,40 @@ mod tests {
         let text = render_at(&root, None, None).unwrap();
         assert!(text.contains("- [Example](mimir://graph/project-alpha)"));
         assert!(!root.join("AGENTS.md").exists());
+    }
+
+    #[test]
+    fn organisation_template_links_the_shared_company_without_copying_its_body() {
+        let root = tempdir().unwrap();
+        let team = tempdir().unwrap();
+        fs::create_dir(team.path().join("graph")).unwrap();
+        fs::write(
+            team.path().join("mimir-team.toml"),
+            "version = 1\nname = 'Team'\norganisation = 'abundance'\n",
+        )
+        .unwrap();
+        fs::write(
+            team.path().join("graph/abundance.md"),
+            "---\nkind: company\ntitle: 'Abundance [DS]'\n---\nPrivate company body\n",
+        )
+        .unwrap();
+        let graph = GraphRuntime::from_roots(vec![GraphSourceRoot::new(
+            "team:main",
+            GraphScopeKind::Team,
+            team.path(),
+        )]);
+        let text = render_at(root.path(), None, Some(&graph)).unwrap();
+        assert!(text.contains(
+            "## Organisational context\n\n- [Abundance \\[DS\\]](mimir://graph/abundance)"
+        ));
+        assert!(!text.contains("Private company body"));
+        assert!(!text.contains("{{organisation_context}}"));
+        fs::write(root.path().join("AGENTS.md"), "My existing instructions").unwrap();
+        assert!(!ensure_at(root.path(), None, Some(&graph)).unwrap().created);
+        assert_eq!(
+            fs::read_to_string(root.path().join("AGENTS.md")).unwrap(),
+            "My existing instructions"
+        );
     }
 
     #[test]

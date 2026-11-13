@@ -19,11 +19,14 @@ import {
 import { defaultGraphWriteScope } from './businessGraphScopes.js'
 import { cachedWorkspaceConfig } from '../services/workspaceConfig.js'
 import { filterWork, workSearchIndex } from './businessGraphWorkSearch.js'
+import { filterProjects } from './businessGraphProjects.js'
 import { projectIssues } from '../services/businessGraphProject.js'
+import { useIdentityStore } from './identity.js'
 
 export const BUSINESS_SECTIONS = Object.freeze([
   { id: 'home', label: 'Home', kinds: [] },
   { id: 'work', label: 'Work', kinds: ['issue'] },
+  { id: 'projects', label: 'Projects', kinds: ['project'] },
   { id: 'all', label: 'Graph', kinds: [] },
 ])
 
@@ -31,6 +34,7 @@ const EVENT_PAGE_SIZE = 50
 const MAX_SUMMARY_EVENTS = 2_000
 
 export const useBusinessGraphStore = defineStore('businessGraph', () => {
+  const identity = useIdentityStore()
   const status = ref(null)
   const changedSources = ref(null)
   const nodes = ref([])
@@ -51,6 +55,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     home: 'home',
     all: 'list',
     work: 'board',
+    projects: 'board',
   })
   const searchQuery = ref('')
   const searchResults = ref([])
@@ -78,6 +83,9 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   const graphSearchOrder = ref({ sortBy: 'relevance', direction: 'desc' })
   const graphProjectIds = ref([])
   const graphProjects = ref([])
+  const graphCompanies = ref([])
+  const projectCompanies = computed(() => [...new Map([...graphCompanies.value, ...nodes.value.filter(node => node.kind === 'company')].map(node => [node.id, node])).values()])
+  const projectFilters = ref({ status: '*', client: '', showClosed: false })
   const graphItems = ref([])
   const graphTotal = ref(0)
   const searchHasMore = ref(false)
@@ -119,6 +127,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     searchQuery.value.trim() ? searchHasMore.value : hasGraphFilters.value && graphItems.value.length < graphTotal.value
   ))
   const visibleNodes = computed(() => {
+    if (section.value === 'projects') return filterProjects(projects.value, projectCompanies.value, searchQuery.value, projectFilters.value)
     if (section.value === 'work') {
       return filterWork(workIssues.value, workIndex.value, searchQuery.value)
     }
@@ -131,8 +140,9 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   const issues = computed(() => nodes.value.filter(node => node.kind === 'issue'))
   const workIssues = computed(() => workProjectId.value && workProjectId.value === workProjectLoadedId.value ? workProjectItems.value : issues.value)
   const projects = computed(() => [...new Map([...graphProjects.value, ...nodes.value.filter(node => node.kind === 'project')].map(node => [node.id, node])).values()])
-  const people = computed(() => nodes.value.filter(node => node.kind === 'person'))
-  const companies = computed(() => nodes.value.filter(node => node.kind === 'company'))
+  const relationNodes = computed(() => [...new Map([...identity.people, ...identity.companies, ...nodes.value].map(node => [node.id, node])).values()])
+  const people = computed(() => relationNodes.value.filter(node => node.kind === 'person'))
+  const companies = computed(() => relationNodes.value.filter(node => node.kind === 'company'))
   const scopeCounts = computed(() => Object.fromEntries(
     scopes.value.map(scope => [
       scope.id,
@@ -240,24 +250,27 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     }
     await Promise.all([
       loadWorkspaceProject(generation, request),
-      loadGraphProjects(result, generation, request),
+      loadGraphCatalog('project', graphProjects, result, generation, request),
+      loadGraphCatalog('company', graphCompanies, result, generation, request),
       loadWorkProject(generation),
     ])
   }
 
-  // This catalog is independent of table filters and includes projects past page one.
-  async function loadGraphProjects(initial, generation, request) {
+  // Complete catalogs keep Projects and client labels independent of entry paging.
+  async function loadGraphCatalog(kind, catalog, initial, generation, request) {
     if ((initial?.total ?? nodes.value.length) <= 500) {
-      graphProjects.value = nodes.value.filter(node => node.kind === 'project')
+      catalog.value = nodes.value.filter(node => node.kind === kind)
       return
     }
     const items = []
-    let revision = null
+    let revision = null, restarts = 0
     do {
-      const result = await queryGraph({ scopeIds: activeScopeIds.value, kinds: ['project'],
+      const result = await queryGraph({ scopeIds: activeScopeIds.value, kinds: [kind],
         order: { sortBy: 'title', direction: 'asc' }, offset: items.length, limit: 500 })
       if (generation !== lifecycleGeneration || request !== nodeLoadGeneration) return
+      if (!Array.isArray(result?.items)) throw new Error(`Could not load ${kind} entries. Refresh the graph.`)
       if (revision != null && result?.graphRevision != null && revision !== result.graphRevision) {
+        if (++restarts >= 3) throw new Error(`The ${kind} catalog changed while loading. Refresh the graph.`)
         items.length = 0
         revision = null
         continue
@@ -267,7 +280,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       items.push(...page)
       if (page.length < 500 || items.length >= result.total) break
     } while (true)
-    graphProjects.value = items.filter(node => node.kind === 'project')
+    catalog.value = items.filter(node => node.kind === kind)
   }
 
   async function loadWorkspaceProject(generation = lifecycleGeneration, request = nodeLoadGeneration) {
@@ -446,7 +459,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     if (query !== searchQuery.value) resetSearchOrder()
     searchQuery.value = query
     const generation = ++searchGeneration
-    if (!query.trim() || section.value === 'work') {
+    if (!query.trim() || ['work', 'projects'].includes(section.value)) {
       searchResults.value = []
       searching.value = false
       searchHasMore.value = false
@@ -562,6 +575,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   }
 
   async function update(patch) {
+    const generation = lifecycleGeneration
     // Only the inspected node moves optimistically, and only it lends its
     // revision. A patch for another node — a board drag, a bulk edit — must
     // leave the open object alone: taking it over would swap the inspected
@@ -577,10 +591,12 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
           || before?.provenance?.sourceRevision
           || before?.sourceRevision,
       })
+      if (generation !== lifecycleGeneration) return updated
       if (selectedNode.value?.id === updated.id) selectedNode.value = updated
-      replaceSummary(updated)
+      if (!activeScopeIds.value.length || activeScopeIds.value.includes(updated.provenance?.scopeId)) replaceSummary(updated)
       return updated
     } catch (cause) {
+      if (generation !== lifecycleGeneration) throw cause
       if (before) selectedNode.value = before
       conflict.value = conflictValue(cause, patch.id)
       await refresh({ quiet: true })
@@ -716,6 +732,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     searchResults.value = []
     workspaceProject.value = null
     graphProjects.value = []
+    graphCompanies.value = []
     graphAvailableKinds.value = []
     lifecycleGeneration += 1
     nodeLoadGeneration += 1
@@ -796,7 +813,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       title: node.title,
       summary: node.summary || '',
       tags: node.tags || [],
-      status: node.properties?.status || node.properties?.projectStatus,
+      status: node.kind === 'project' ? node.properties?.projectStatus ?? node.properties?.status : node.properties?.status ?? node.properties?.projectStatus,
       priority: node.properties?.priority,
       dueDate: node.properties?.dueDate,
       projectId: node.relations?.find(edge => edge.relation === 'part_of')?.target
@@ -818,6 +835,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       updatedAt: node.updatedAt || '',
       scopeId: node.provenance?.scopeId,
       sourceRevision: node.provenance?.sourceRevision,
+      sourcePath: node.provenance?.sourcePath,
     }
     const index = nodes.value.findIndex(item => item.id === node.id)
     if (index >= 0) nodes.value.splice(index, 1, summary)
@@ -825,6 +843,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   }
 
   return {
+    relationNodes,
     status,
     changedSources,
     loadedNodeIds,
@@ -865,6 +884,8 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     graphSearchOrder,
     graphProjectIds,
     graphProjects,
+    projectFilters,
+    projectCompanies,
     canLoadMore,
     loadingMore,
     loadMoreGraphEntries,

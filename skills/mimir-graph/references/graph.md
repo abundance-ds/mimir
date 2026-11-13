@@ -36,7 +36,10 @@ research-question method client-request
 Companies use `roles` from
 `own|client|prospect|partner|vendor`. Assignable People use
 `teamMember: true` and `status: active`. Projects use `projectType` and
-`projectStatus`. Use tags for loose topics.
+`projectStatus`. Use tags for loose topics. Project status describes the whole
+engagement and is independent of issue status. Use the values in the Graph tool
+schema. Omit `projectStatus` for Not set; clear both `projectStatus` and legacy
+`status` when removing a Project status.
 
 Issue statuses: `backlog plan in-progress waiting review done cancelled`.
 Priorities: `low normal high urgent`.

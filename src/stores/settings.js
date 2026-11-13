@@ -65,6 +65,8 @@ const DEFAULTS = {
     },
   },
   businessGraphSelfPersonId: '',
+  businessGraphOrganisationId: '',
+  identitySetupComplete: false,
   recentWorkspaceFolders: [],
   workbenchLayout: {
     sidebar: { state: 'expanded', width: 280 },

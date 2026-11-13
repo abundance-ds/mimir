@@ -325,6 +325,45 @@ describe('business graph store', () => {
     expect(store.graphProjectIds).toEqual(['project-alpha'])
   })
 
+  it('loads the complete Projects and client catalogs and ignores Work and Graph filters', async () => {
+    const projects = Array.from({ length: 502 }, (_, i) => ({ id: `project-${i}`, kind: 'project', title: `Project ${i}`, status: 'active',
+      relations: [{ relation: 'for_company', target: 'client' }] }))
+    const client = { id: 'client', kind: 'company', title: 'Müller Research' }
+    queryGraph.mockImplementation(async query => {
+      const items = query.kinds?.includes('project') ? projects : query.kinds?.includes('company') ? [client] : summaries
+      return { items: items.slice(query.offset || 0, (query.offset || 0) + query.limit), total: query.kinds?.length ? items.length : 900, graphRevision: 1 }
+    })
+    const store = useBusinessGraphStore()
+    await store.start('/alpha')
+    store.graphKinds = ['issue']
+    store.graphProjectIds = ['missing']
+    store.setSection('projects')
+    store.projectFilters = { status: 'active', client: 'client', showClosed: false }
+    await store.search('muller project')
+    expect(store.visibleNodes).toHaveLength(502)
+    expect(store.visibleNodes.some(node => node.id === 'project-501')).toBe(true)
+    expect(searchGraph).not.toHaveBeenCalled()
+    store.projectFilters.status = ''
+    expect(store.visibleNodes).toEqual([])
+    store.projectFilters = { status: '*', client: '', showClosed: false }
+    store.clearSearch()
+    expect(store.visibleNodes.some(node => node.id === 'project-alpha')).toBe(true)
+  })
+
+  it('does not apply a late project status result to a different workspace', async () => {
+    const store = useBusinessGraphStore()
+    await store.start('/alpha')
+    let finish
+    updateGraphNode.mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const saving = store.update({ id: 'project-alpha', expectedRevision: 'rev-p', setProperties: { projectStatus: 'active' } })
+    store.reset()
+    store.nodes = [{ id: 'project-alpha', kind: 'project', title: 'Different project', status: 'candidate' }]
+    finish({ id: 'project-alpha', kind: 'project', title: 'Original project', properties: { projectStatus: 'active' }, provenance: { scopeId: 'team:main', sourcePath: '/alpha/graph/project.md', sourceRevision: 'new-revision' } })
+    await saving
+    expect(store.nodes[0].title).toBe('Different project')
+    expect(store.nodes[0].status).toBe('candidate')
+  })
+
   it('mounts and composes all physical scopes by default', async () => {
     const store = useBusinessGraphStore()
     await store.start('/alpha')

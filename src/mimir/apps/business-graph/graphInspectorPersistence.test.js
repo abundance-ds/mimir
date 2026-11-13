@@ -36,3 +36,34 @@ describe('graph inspector file properties', () => {
     ])
   })
 })
+
+
+describe('Project status persistence', () => {
+  const project = properties => ({ id: 'support', kind: 'project', title: 'Support', properties,
+    provenance: { sourcePath: '/team/graph/support.md', sourceRevision: 'rev-1' } })
+
+  it.each([
+    [{}, ''], [{ status: 'waiting' }, 'on-hold'], [{ projectStatus: 'warm-lead' }, 'candidate'],
+    [{ projectStatus: 'planned' }, 'active'], [{ projectStatus: 'completed' }, 'done'],
+    [{ projectStatus: 'archived' }, 'archived'], [{ projectStatus: 'custom' }, 'custom'],
+  ])('preserves previous or missing status during an unrelated save: %j', (properties, displayed) => {
+    const node = project(properties), draft = {}
+    hydrateInspectorDraft(draft, node)
+    expect(draft.projectStatus).toBe(displayed)
+    draft.summary = 'Updated context'
+    const { payload } = buildInspectorSave({ node, draft, tags: [], nodes: [] })
+    expect(payload.setProperties).not.toHaveProperty('projectStatus')
+    expect(payload.removeProperties).not.toContain('status')
+    expect(payload.removeProperties).not.toContain('projectStatus')
+  })
+
+  it('gives projectStatus precedence and clears both fields for Not set', () => {
+    const node = project({ status: 'planned', projectStatus: 'pursuing' }), draft = {}
+    hydrateInspectorDraft(draft, node)
+    expect(draft.projectStatus).toBe('pursuing')
+    draft.projectStatus = ''
+    const { payload } = buildInspectorSave({ node, draft, tags: [], nodes: [] })
+    expect(payload.removeProperties).toEqual(expect.arrayContaining(['status', 'projectStatus']))
+    expect(payload.setProperties).not.toHaveProperty('projectStatus')
+  })
+})

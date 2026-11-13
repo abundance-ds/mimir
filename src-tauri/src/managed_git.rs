@@ -130,7 +130,7 @@ impl ManagedGitRuntime {
             .clone()
     }
 
-    fn with_repository_lock<T>(&self, root: &Path, operation: impl FnOnce() -> T) -> T {
+    pub(crate) fn with_repository_lock<T>(&self, root: &Path, operation: impl FnOnce() -> T) -> T {
         let lock = self.repository_lock(root);
         let _guard = lock.lock().unwrap_or_else(|value| value.into_inner());
         operation()
@@ -340,6 +340,9 @@ impl ManagedGitRuntime {
         track.last_fetch = Some(now);
         match result {
             Ok(()) => {
+                if kind == RepositoryKind::Team {
+                    let _ = app.emit("mimir://identity-changed", ());
+                }
                 track.error = None;
                 if completed_batch {
                     track.last_synced_at = Some(chrono::Utc::now().to_rfc3339());
@@ -632,6 +635,7 @@ pub fn team_repository_status(
 
 #[tauri::command]
 pub async fn team_repository_setup(
+    app: AppHandle,
     runtime: tauri::State<'_, ManagedGitRuntime>,
     remote_url: String,
     team_name: Option<String>,
@@ -646,6 +650,7 @@ pub async fn team_repository_setup(
     })
     .await
     .map_err(|error| format!("Team setup task failed: {error}"))??;
+    let _ = app.emit("mimir://identity-changed", ());
     runtime.status(&root, RepositoryKind::Team)
 }
 
@@ -669,6 +674,7 @@ pub async fn team_repository_move(
 
 #[tauri::command]
 pub async fn team_repository_sync(
+    app: AppHandle,
     runtime: tauri::State<'_, ManagedGitRuntime>,
 ) -> Result<ManagedRepositoryStatus, String> {
     let root = team_root()?;
@@ -681,6 +687,7 @@ pub async fn team_repository_sync(
     })
     .await
     .map_err(|error| format!("Team sync task failed: {error}"))??;
+    let _ = app.emit("mimir://identity-changed", ());
     runtime.status(&root, RepositoryKind::Team)
 }
 

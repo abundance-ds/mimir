@@ -1,3 +1,4 @@
+import { projectStatus, projectStatusPatch } from '../../../shared/graphProjectStatus.js'
 import {
   defaultRelationFor,
   labelColor,
@@ -46,12 +47,9 @@ export function hydrateInspectorDraft(draft, node) {
     ))
     .join('\n')
   draft.projectType = node.properties?.projectType || ''
-  draft.projectStatus = node.properties?.projectStatus || (
-    node.kind === 'project' ? node.properties?.status || 'planned' : 'planned'
-  )
+  draft.projectStatus = node.kind === 'project' ? projectStatus(node) : ''
   draft.companyRoles = (node.properties?.roles || []).join(', ')
   draft.entityStatus = node.properties?.status || 'active'
-  draft.teamMember = Boolean(node.properties?.teamMember)
   draft.relations = (node.relations || []).map(edge => ({ ...edge }))
   if (node.kind === 'timesheet') {
     draft.timeRows = hydrateTimeRows(node.properties?.entries)
@@ -104,14 +102,16 @@ export function buildInspectorSave({ node, nodes, draft, tags, validate = true }
   } else if (node.kind === 'project') {
     if (draft.projectType) setProperties.projectType = draft.projectType
     else removeProperties.push('projectType')
-    setProperties.projectStatus = draft.projectStatus
-    removeProperties.push('status')
+    if (draft.projectStatus !== projectStatus(node)) {
+      const patch = projectStatusPatch(draft.projectStatus)
+      Object.assign(setProperties, patch.setProperties)
+      removeProperties.push(...patch.removeProperties)
+    }
   } else if (node.kind === 'company') {
     setProperties.roles = splitValues(draft.companyRoles)
     setProperties.status = draft.entityStatus
   } else if (node.kind === 'person') {
     setProperties.status = draft.entityStatus
-    setProperties.teamMember = draft.teamMember
   }
 
   const relations = buildRelations(node, nodes, draft)

@@ -26,9 +26,9 @@
         data-graph-search
         data-graph-control="global-search"
         type="search"
-        :placeholder="section === 'work' ? 'Filter work…' : 'Search entries…'"
-        :aria-label="section === 'work' ? 'Filter work' : 'Search the business graph'"
-        :title="section === 'work' ? 'Filter by title, project, owner, tags, or work details' : 'Search graph content'"
+        :placeholder="section === 'work' ? 'Filter work…' : section === 'projects' ? 'Filter projects…' : 'Search entries…'"
+        :aria-label="section === 'work' ? 'Filter work' : section === 'projects' ? 'Filter projects' : 'Search the business graph'"
+        :title="section === 'work' ? 'Filter by title, project, owner, tags, or work details' : section === 'projects' ? 'Filter by project, client, status, tags, or summary' : 'Search graph content'"
         autocomplete="off"
         autocorrect="off"
         autocapitalize="off"
@@ -332,7 +332,7 @@ defineExpose({ closeMenus, focusSearch })
   .graph-primary-button span { display: none; }
 }
 @container business-graph (max-width: 560px) {
-  .graph-topbar { grid-template-columns: max-content minmax(0, 1fr) auto; gap: 5px; }
+  .graph-topbar { grid-template-columns: minmax(0, 1fr) minmax(65px, .5fr) auto; gap: 5px; }
   .graph-section { padding-inline: 5px; }
   .graph-scope-trigger { width: 28px; justify-content: center; padding: 0; }
   .graph-scope-trigger span, .graph-scope-trigger > svg:last-child { display: none; }

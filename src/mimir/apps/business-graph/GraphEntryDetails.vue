@@ -617,15 +617,11 @@
               @update:model-value="updateDraft('entityStatus', $event)"
             />
           </div>
-          <div class="object-metadata-field object-metadata-checkbox">
-            <span>Assignment</span>
-            <GraphCheckbox
-              :model-value="draft.teamMember"
-              @update:model-value="updateDraft('teamMember', $event)"
-            >
-              Team member
-            </GraphCheckbox>
-          </div>
+          <label class="object-metadata-field">
+            <span>Works at</span>
+            <GraphSelect :model-value="personCompanyId" :options="companyOptions" aria-label="Works at"
+              variant="quiet" searchable search-placeholder="Find a company" @update:model-value="setPersonCompany" />
+          </label>
         </template>
 
         <template v-if="node.kind === 'meeting'">
@@ -681,7 +677,6 @@ import {
   IconTrash,
   IconX,
 } from '@tabler/icons-vue'
-import GraphCheckbox from './GraphCheckbox.vue'
 import GraphDatePicker from './GraphDatePicker.vue'
 import GraphDateTimeField from './GraphDateTimeField.vue'
 import GraphMarkdownEditor from './GraphMarkdownEditor.vue'
@@ -776,6 +771,18 @@ const {
   fileExtension,
   human
 } = inject(GRAPH_INSPECTOR_CONTEXT)
+
+const personCompanyId = computed(() => draft.value.relations.find(edge => edge.relation === 'works_at')?.target || '')
+const companyOptions = computed(() => {
+  const companies = nodes.value.filter(node => node.kind === 'company')
+  return [{ value: '', label: 'None' }, ...companies.map(node => ({ value: node.id, label: node.title })),
+    ...(personCompanyId.value && !companies.some(node => node.id === personCompanyId.value)
+      ? [{ value: personCompanyId.value, label: 'Unavailable company' }] : [])]
+})
+function setPersonCompany(id) {
+  updateDraft('relations', [...draft.value.relations.filter(edge => edge.relation !== 'works_at'),
+    ...(id ? [{ relation: 'works_at', target: id, legacy: false }] : [])])
+}
 
 const projectTimeSheets = computed(() => {
   const sheets = new Map(nodes.value.filter(sheet => sheet.kind === 'timesheet'

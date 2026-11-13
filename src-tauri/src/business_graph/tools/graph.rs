@@ -549,6 +549,14 @@ fn query_properties() -> Value {
     })
 }
 
+fn project_status_schema() -> Value {
+    json!({
+        "type": "string",
+        "enum": ["candidate", "pursuing", "contracting", "active", "on-hold", "done", "cancelled"],
+        "description": "Project commitment, independent of task status. Omit for Not set. Active includes agreed engagements with no tasks. Done means ended, without judging success. Clear both projectStatus and legacy status to return to Not set."
+    })
+}
+
 fn graph_create_properties() -> Value {
     json!({
         "scopeId": string_schema("Default: configured workspace scope; otherwise prefers Team (Journal: Private)."),
@@ -560,6 +568,7 @@ fn graph_create_properties() -> Value {
         "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
         "relations": relation_array(),
         "properties": { "type": "object", "additionalProperties": true,
+            "properties": { "projectStatus": project_status_schema() },
             "description": "Timesheet: any date span; entries [{id, date, minutes, description, invoice?}]. IDs unique/stable; dates YYYY-MM-DD; minutes integer 1–1440; invoice nonempty reference string (absent=Open)." },
     })
 }
@@ -579,6 +588,7 @@ fn graph_update_properties() -> Value {
             "description": "Replaces all outgoing links; use {relation, target}."
         })),
         "setProperties": { "type": "object", "additionalProperties": true,
+            "properties": { "projectStatus": project_status_schema() },
             "description": "Replaces whole property values, including arrays/objects. Timesheet: preserve other rows, IDs and unknown fields; invoice: nonempty reference string (absent=Open)." },
         "removeProperties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
     })

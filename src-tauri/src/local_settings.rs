@@ -126,9 +126,17 @@ fn workbench_zoom_factor_from(settings: &Value) -> f64 {
 }
 
 pub(crate) fn graph_self_person_id() -> Result<Option<String>, String> {
+    graph_identity_setting("businessGraphSelfPersonId")
+}
+
+pub(crate) fn graph_organisation_id() -> Result<Option<String>, String> {
+    graph_identity_setting("businessGraphOrganisationId")
+}
+
+fn graph_identity_setting(key: &str) -> Result<Option<String>, String> {
     let _guard = lock_settings_io();
     let loaded = load_settings_at(&settings_path()?)?;
-    Ok(loaded.settings["editor"]["businessGraphSelfPersonId"]
+    Ok(loaded.settings["editor"][key]
         .as_str()
         .map(str::trim)
         .filter(|id| !id.is_empty())

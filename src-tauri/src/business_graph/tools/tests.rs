@@ -496,6 +496,33 @@ fn pi_graph_cli_pty_bridge() {
 }
 
 #[test]
+fn graph_tools_describe_project_commitment_states() {
+    for (name, property) in [
+        ("graph.create", "properties"),
+        ("graph.update", "setProperties"),
+    ] {
+        let (_, _, _, schema) = native_tool_definitions()
+            .into_iter()
+            .find(|(tool, _, _, _)| *tool == name)
+            .unwrap();
+        let status = &schema["properties"][property]["properties"]["projectStatus"];
+        assert_eq!(
+            status["enum"],
+            json!([
+                "candidate",
+                "pursuing",
+                "contracting",
+                "active",
+                "on-hold",
+                "done",
+                "cancelled"
+            ])
+        );
+        assert!(status["description"].as_str().unwrap().contains("Not set"));
+    }
+}
+
+#[test]
 fn graph_find_schema_matches_its_bounded_search_limit() {
     let (_, _, _, schema) = native_tool_definitions()
         .into_iter()

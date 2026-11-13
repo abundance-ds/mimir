@@ -202,12 +202,8 @@
                 :options="entityStatuses"
               />
             </label>
-            <div class="create-team-member">
-              <span>Assignment</span>
-              <GraphCheckbox v-model="draft.teamMember" data-create-team-member>
-                Team member
-              </GraphCheckbox>
-            </div>
+            <label><span>Works at</span><GraphSelect v-model="draft.companyId" :options="companyOptions"
+              aria-label="Works at" variant="property" searchable search-placeholder="Find a company" /></label>
           </div>
 
           <div v-if="draft.kind === 'timesheet'" class="create-kind-properties">
@@ -354,6 +350,7 @@
 </template>
 
 <script setup>
+import { PROJECT_STATUSES as projectStatuses } from '../../../shared/graphProjectStatus.js'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { IconAlertTriangle, IconChevronDown, IconX, IconLayoutGrid, IconCircleDashed, IconUser, IconAntennaBars5, IconAntennaBars3, IconAntennaBars2, IconExclamationMark, IconArchive, IconDots, IconLink } from '@tabler/icons-vue'
 import GraphCheckbox from './GraphCheckbox.vue'
@@ -363,6 +360,7 @@ import GraphSelect from './GraphSelect.vue'
 import { useFloating, offset, flip, shift, autoUpdate } from '@floating-ui/vue'
 import { lookupGraph } from '../../../services/businessGraph.js'
 import { defaultGraphWriteScope } from '../../../stores/businessGraphScopes.js'
+import { useGraphIdentity } from '../../../stores/identity.js'
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -381,6 +379,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'create'])
+const identity = useGraphIdentity()
 const dialog = ref(null)
 const issueEditor = ref(null)
 const titleInput = ref(null)
@@ -515,14 +514,6 @@ const projectTypes = Object.freeze([
   { id: 'grant', label: 'Grant' },
   { id: 'internal', label: 'Internal' },
 ])
-const projectStatuses = Object.freeze([
-  { id: 'warm-lead', label: 'Warm lead' },
-  { id: 'planned', label: 'Planned' },
-  { id: 'active', label: 'Active' },
-  { id: 'waiting', label: 'Waiting' },
-  { id: 'completed', label: 'Completed' },
-  { id: 'archived', label: 'Archived' },
-])
 const companyRoles = Object.freeze([
   { id: '', label: 'Not set' },
   { id: 'own', label: 'Our company' },
@@ -536,7 +527,8 @@ const entityStatuses = Object.freeze([
   { id: 'former', label: 'Former' },
 ])
 const draft = reactive(emptyDraft())
-const timePeople = computed(() => [{ value: '', label: 'Unassigned' }, ...props.nodes.filter(node => node.kind === 'person').map(node => ({ value: node.id, label: node.title }))])
+const timePeople = computed(() => [{ value: '', label: 'Unassigned' }, ...identity.sortPeople(props.nodes.filter(node => node.kind === 'person')).map(node => ({ value: node.id, label: node.title, hint: identity.hint(node) }))])
+const companyOptions = computed(() => [{ value: '', label: 'None' }, ...props.nodes.filter(node => node.kind === 'company').map(node => ({ value: node.id, label: node.title }))])
 const timeProjects = computed(() => {
   const projects = [...new Map([...props.nodes.filter(node => node.kind === 'project'), ...props.projects].map(node => [node.id, node])).values()]
   const options = [{ value: '', label: 'No project' }, ...projects.map(node => ({ value: node.id, label: node.title }))]
@@ -574,6 +566,7 @@ watch(() => props.initialKind, kind => {
 
 watch(() => props.initialStatus, status => {
   if (props.open && statuses.some(option => option.id === status)) draft.status = status
+  if (props.open && props.initialKind === 'project' && projectStatuses.some(option => option.id === status)) draft.projectStatus = status
 })
 
 watch(() => draft.kind, kind => {
@@ -593,10 +586,10 @@ function emptyDraft() {
     status: props.initialStatus || 'backlog',
     priority: 'normal',
     projectType: '',
-    projectStatus: 'planned',
+    projectStatus: props.initialKind === 'project' && projectStatuses.some(option => option.id === props.initialStatus) ? props.initialStatus : '',
     companyRole: '',
     entityStatus: 'active',
-    teamMember: false,
+    companyId: '',
     personId: props.initialKind === 'timesheet' ? props.selfPersonId : '',
     dueDate: '',
     projectId: props.initialProjectId,
@@ -624,6 +617,7 @@ function submit() {
     body: draft.body,
     tags: draft.tags.split(',').map(tag => tag.trim()).filter(Boolean),
     properties,
+    ...(draft.kind === 'person' ? { relations: draft.companyId ? [{ relation: 'works_at', target: draft.companyId, legacy: false }] : [] } : {}),
     ...(['issue', 'timesheet'].includes(draft.kind) ? { relations: [
       ...(draft.projectId ? [{ relation: 'part_of', target: draft.projectId }] : []),
       ...(draft.personId ? [{ relation: 'assigned_to', target: draft.personId }] : []),
@@ -648,7 +642,7 @@ function createProperties() {
   if (draft.kind === 'project') {
     return {
       ...(draft.projectType ? { projectType: draft.projectType } : {}),
-      projectStatus: draft.projectStatus,
+      ...(draft.projectStatus ? { projectStatus: draft.projectStatus } : {}),
     }
   }
   if (draft.kind === 'company') {
@@ -658,7 +652,7 @@ function createProperties() {
     }
   }
   if (draft.kind === 'person') {
-    return { status: draft.entityStatus, teamMember: draft.teamMember }
+    return { status: draft.entityStatus }
   }
   return {}
 }

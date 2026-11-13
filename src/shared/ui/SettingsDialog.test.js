@@ -12,6 +12,7 @@ describe('SettingsDialog', () => {
           Teleport: true,
           Transition: false,
           AppearanceSection: true,
+          IdentitySettingsSection: true,
           EditorSection: true,
           AISection: true,
           ConnectionsSettingsSection: true,
@@ -58,7 +59,7 @@ describe('SettingsDialog', () => {
     const close = wrapper.get('[aria-label="Close settings"]')
     close.element.focus()
     await close.trigger('keydown', { key: 'Tab' })
-    expect(document.activeElement).toBe(wrapper.get('[data-settings-section="appearance"]').element)
+    expect(document.activeElement).toBe(wrapper.get('[data-settings-section="identity"]').element)
     wrapper.unmount()
   })
 

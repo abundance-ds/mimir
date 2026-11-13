@@ -380,9 +380,7 @@ describe('Business Graph dialogs', () => {
     expect(wrapper.emitted('create')[0][0]).toEqual(expect.objectContaining({
       kind: 'project',
       scopeId: 'team:main',
-      properties: {
-        projectStatus: 'planned',
-      },
+      properties: {},
     }))
   })
 

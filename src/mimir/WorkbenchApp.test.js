@@ -366,12 +366,14 @@ describe('WorkbenchApp', () => {
     vi.useRealTimers()
   })
 
-  async function render({ workspace = '', teleport = true } = {}) {
+  async function render({ workspace = '', teleport = true, identitySetup = false } = {}) {
     if (workspace) {
       localStorage.setItem('mimir:editor:settings:v1', JSON.stringify({
         mimirWorkspaceFolder: workspace,
       }))
     }
+    const saved = JSON.parse(localStorage.getItem('mimir:editor:settings:v1') || '{}')
+    localStorage.setItem('mimir:editor:settings:v1', JSON.stringify({ ...saved, identitySetupComplete: !identitySetup }))
     const wrapper = mount(WorkbenchApp, {
       attachTo: document.body,
       global: {
@@ -398,6 +400,15 @@ describe('WorkbenchApp', () => {
     option.click()
     await flushPromises()
   }
+
+  it('offers identity once on first open and allows Escape to skip it', async () => {
+    const wrapper = await render({ identitySetup: true })
+    const dialog = wrapper.get('[aria-labelledby="identity-title"]')
+    await dialog.trigger('keydown', { key: 'Escape' })
+    await flushPromises()
+    expect(useSettingsStore().identitySetupComplete).toBe(true)
+    expect(wrapper.find('[data-identity-setup]').exists()).toBe(false)
+  })
 
   it('shares session selection, names, and order between Activities and main tabs', async () => {
     const wrapper = await render({ workspace: '/w' })

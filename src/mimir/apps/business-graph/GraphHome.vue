@@ -23,6 +23,7 @@
 </template>
 
 <script setup>
+import { projectStatusLabel } from '../../../shared/graphProjectStatus.js'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useProjectHomeStore } from '../../../stores/projectHome.js'
 import { useBusinessGraphStore } from '../../../stores/businessGraph.js'
@@ -47,10 +48,7 @@ const projectOptions = computed(() => {
     || a.title.localeCompare(b.title)).map(item => ({ value: item.id, label: item.title,
     hint: item.id === graph.workspaceProjectId ? 'Current workspace' : '' }))
 })
-const statusLabel = computed(() => {
-  const value = project.value?.properties?.projectStatus || project.value?.properties?.status || ''
-  return value ? value[0].toUpperCase() + value.slice(1).replaceAll('-', ' ') : ''
-})
+const statusLabel = computed(() => projectStatusLabel(project.value))
 async function load() {
   const request = ++generation, id = selectedId.value
   if (project.value?.id !== id || loadedWorkspace !== graph.projectRoot) { project.value = null; if (root.value) root.value.scrollTop = 0 }

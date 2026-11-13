@@ -13,7 +13,7 @@
       :scope-ids="graph.activeScopeIds"
       :graph-revision="graph.status?.graphRevision || 0"
       :scopes="graph.scopes"
-      :nodes="graph.nodes"
+      :nodes="graph.relationNodes"
       :neighbors="neighbors"
       :activities="relatedActivities"
       :error="file.saveError || error"
@@ -35,7 +35,7 @@
       <button type="button" @click="$emit('source')">Open Source</button>
     </div>
     <GraphCreateDialog
-      :nodes="graph.nodes"
+      :nodes="graph.relationNodes"
       :projects="graph.projects"
       :initial-project-id="createKind === 'timesheet' && file.graph?.node?.kind === 'project' ? file.graph.node.id : createProject"
       :self-person-id="settings.businessGraphSelfPersonId || ''"

@@ -114,7 +114,7 @@
     />
 
     <GraphCreateDialog
-      :nodes="graph.nodes"
+      :nodes="graph.relationNodes"
       :projects="graph.projects"
       :initial-project-id="createProject"
       :self-person-id="settings.businessGraphSelfPersonId || ''"
@@ -319,7 +319,7 @@ const { onKeydown } = useGraphKeyboard({
   setSection,
 })
 // Keep navigation mounted while the first projection loads.
-const composing = computed(() => (graph.loading && !graph.nodes.length)
+const composing = computed(() => (graph.loading && (!graph.nodes.length || graph.section === 'projects'))
   || (graph.section === 'work' && graph.workProjectLoading && !projectionNodes.value.length))
 </script>
 

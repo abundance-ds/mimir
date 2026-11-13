@@ -555,7 +555,7 @@ describe('GraphInspector', () => {
     wrapper.unmount()
   })
 
-  it('offers active team members for task ownership without losing the current owner', async () => {
+  it('offers active people for task ownership without losing the current owner', async () => {
     const activeTeamMember = {
       id: 'person-paul',
       kind: 'person',
@@ -589,7 +589,7 @@ describe('GraphInspector', () => {
 
     expect(document.querySelector('[data-graph-select-option="person-alex"]')).not.toBeNull()
     expect(document.querySelector('[data-graph-select-option="person-paul"]')).not.toBeNull()
-    expect(document.querySelector('[data-graph-select-option="person-client"]')).toBeNull()
+    expect(document.querySelector('[data-graph-select-option="person-client"]')).not.toBeNull()
     expect(document.querySelector('[data-graph-select-option="person-former"]')).toBeNull()
     wrapper.unmount()
   })

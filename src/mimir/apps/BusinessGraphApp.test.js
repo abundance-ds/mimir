@@ -206,7 +206,7 @@ describe('BusinessGraphApp', () => {
     const wrapper = render()
     await flushPromises()
     expect(wrapper.findAll('[data-board-column]')).toHaveLength(6)
-    expect(wrapper.findAll('[data-graph-section]').map(tab => tab.text())).toEqual(['Home', 'Work', 'Graph'])
+    expect(wrapper.findAll('[data-graph-section]').map(tab => tab.text())).toEqual(['Home', 'Work', 'Projects', 'Graph'])
     await wrapper.get('[data-board-card="issue-1"]').trigger('click')
     expect(wrapper.emitted('openGraphNode')).toEqual([[{ id: 'issue-1' }]])
     expect(wrapper.find('[data-graph-inspector]').exists()).toBe(false)
@@ -223,7 +223,7 @@ describe('BusinessGraphApp', () => {
     const wrapper = render()
     await flushPromises()
     const nav = wrapper.get('[data-graph-topbar] nav')
-    expect(nav.findAll('button').map(button => button.text())).toEqual(['Home', 'Work', 'Graph', 'Changes'])
+    expect(nav.findAll('button').map(button => button.text())).toEqual(['Home', 'Work', 'Projects', 'Graph', 'Changes'])
     await wrapper.get('[data-graph-control="graph-changes"]').trigger('click')
     expect(wrapper.find('[data-graph-now]').exists()).toBe(true)
     expect(nav.findAll('[aria-current="page"]').map(button => button.text())).toEqual(['Changes'])
@@ -308,7 +308,28 @@ describe('BusinessGraphApp', () => {
     wrapper.unmount()
   })
 
-  it.each(['projects', 'knowledge', 'all'])('opens saved %s state without a kind filter', async section => {
+  it('restores Projects and creates a project in the chosen status column', async () => {
+    const settings = useSettingsStore()
+    await settings.load()
+    settings.set('businessGraphViewState', { section: 'projects', sectionViews: { projects: 'board' } })
+    const wrapper = render()
+    await flushPromises()
+    expect(wrapper.get('[data-graph-section="projects"]').attributes('aria-current')).toBe('page')
+    expect(wrapper.findAll('[data-project-entry]').map(row => row.attributes('data-project-entry'))).toEqual(['project-alpha'])
+    await wrapper.get('[data-graph-control="projects-add-contracting"]').trigger('click')
+    await flushPromises()
+    expect(document.querySelector('[data-create-project-status]').textContent).toContain('Contracting')
+    const title = document.querySelector('[data-create-title]')
+    title.value = 'New engagement'
+    title.dispatchEvent(new Event('input', { bubbles: true }))
+    await flushPromises()
+    document.querySelector('[data-create-submit]').click()
+    await flushPromises()
+    expect(createGraphNode).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project', properties: { projectStatus: 'contracting' } }))
+    wrapper.unmount()
+  })
+
+  it.each(['knowledge', 'all'])('opens saved %s state without a kind filter', async section => {
     const settings = useSettingsStore()
     await settings.load()
     settings.set('businessGraphViewState', {

@@ -156,3 +156,27 @@ describe('Graph display preferences', () => {
     scope.stop()
   })
 })
+
+
+describe('Projects display preferences', () => {
+  it('restores and persists the view and filters independently of Work', async () => {
+    setActivePinia(createPinia())
+    const graph = useBusinessGraphStore(), scope = effectScope()
+    const settings = reactive({ settingsReady: true, set: vi.fn(), businessGraphViewState: {
+      section: 'projects', sectionViews: { projects: 'list', work: 'board' },
+      projects: { status: 'contracting', client: 'client-a', showClosed: false }, work: { project: 'work-project' },
+    } })
+    scope.run(() => useGraphViewState({ graph, settings }))
+    expect(graph.section).toBe('projects')
+    expect(graph.view).toBe('list')
+    expect(graph.projectFilters.client).toBe('client-a')
+    graph.setView('board')
+    graph.projectFilters.showClosed = true
+    await nextTick()
+    const saved = settings.set.mock.lastCall[1]
+    expect(saved.sectionViews).toEqual(expect.objectContaining({ projects: 'board', work: 'board' }))
+    expect(saved.projects).toEqual({ status: 'contracting', client: 'client-a', showClosed: true })
+    expect(saved.work.project).toBe('work-project')
+    scope.stop()
+  })
+})

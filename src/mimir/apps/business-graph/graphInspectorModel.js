@@ -21,14 +21,7 @@ export const projectTypes = Object.freeze([
   { id: 'grant', label: 'Grant' },
   { id: 'internal', label: 'Internal' },
 ])
-export const projectStatuses = Object.freeze([
-  { id: 'warm-lead', label: 'Warm lead' },
-  { id: 'planned', label: 'Planned' },
-  { id: 'active', label: 'Active' },
-  { id: 'waiting', label: 'Waiting' },
-  { id: 'completed', label: 'Completed' },
-  { id: 'archived', label: 'Archived' },
-])
+export { PROJECT_STATUSES as projectStatuses } from '../../../shared/graphProjectStatus.js'
 export const entityStatuses = Object.freeze([
   { id: 'active', label: 'Active' },
   { id: 'former', label: 'Former' },

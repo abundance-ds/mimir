@@ -1,5 +1,7 @@
 import { computed, ref, toRef, watch } from 'vue'
+import { PROJECT_STATUSES } from '../../../shared/graphProjectStatus.js'
 import { BUSINESS_SECTIONS } from '../../../stores/businessGraph.js'
+import { useGraphIdentity } from '../../../stores/identity.js'
 import { waitingOnHuman } from './predicates.js'
 import { UNASSIGNED, WORK_STATUSES, initials, isClosedIssue, workProjectId } from './workRow.js'
 
@@ -40,6 +42,7 @@ const VIEWS_BY_SECTION = Object.freeze({
     { id: 'list', label: 'Entries' },
     { id: 'changes', label: 'Changes' },
   ],
+  projects: [{ id: 'board', label: 'Board' }, { id: 'list', label: 'List' }],
   work: [
     { id: 'board', label: 'Board' },
     { id: 'list', label: 'List' },
@@ -47,6 +50,7 @@ const VIEWS_BY_SECTION = Object.freeze({
 })
 
 export function useGraphViewState({ graph, settings }) {
+  const identity = useGraphIdentity()
   const projectFilter = toRef(graph, 'workProjectId')
   const priorityFilter = ref('')
   const assigneeFilter = ref('')
@@ -88,7 +92,7 @@ export function useGraphViewState({ graph, settings }) {
   })
   const selfPersonId = computed(() => String(settings.businessGraphSelfPersonId || '').trim())
   const assigneeFilterOptions = computed(() => (
-    buildAssigneeOptions(graph, assigneeFilter.value, selfPersonId.value)
+    buildAssigneeOptions(graph, assigneeFilter.value, selfPersonId.value, identity)
   ))
   /** One project scopes the view, so rows need not repeat it. */
   const projectScoped = computed(() => (
@@ -166,6 +170,7 @@ export function useGraphViewState({ graph, settings }) {
       () => graph.graphOrder,
       () => graph.graphKinds,
       () => graph.graphProjectIds,
+      () => graph.projectFilters,
     ],
     () => {
       if (!hydrated) return
@@ -177,6 +182,7 @@ export function useGraphViewState({ graph, settings }) {
           kinds: [...graph.graphKinds],
           projectIds: [...graph.graphProjectIds],
         },
+        projects: { ...graph.projectFilters },
         work: {
           project: projectFilter.value,
           groupBy: boardGroup.value,
@@ -273,7 +279,7 @@ function hydrateViewState({
   const savedViews = saved.sectionViews && typeof saved.sectionViews === 'object'
     ? Object.fromEntries(Object.entries(saved.sectionViews).map(([key, value]) => [key, ['timeline', 'groups'].includes(value) ? 'list' : value]))
     : {}
-  const legacySection = ['projects', 'knowledge', 'journal', 'now'].includes(saved.section)
+  const legacySection = ['knowledge', 'journal', 'now'].includes(saved.section)
     ? saved.section
     : ''
   const validViews = Object.fromEntries(
@@ -304,6 +310,13 @@ function hydrateViewState({
     && ['asc', 'desc'].includes(order.direction)) graph.graphOrder = { sortBy: order.sortBy, direction: order.direction }
   for (const [key, target] of [['kinds', 'graphKinds'], ['projectIds', 'graphProjectIds']]) {
     if (Array.isArray(preferences[key])) graph[target] = [...new Set(preferences[key].filter(value => typeof value === 'string' && value))]
+  }
+
+  const projects = saved.projects || {}
+  graph.projectFilters = {
+    status: projects.status === '*' || PROJECT_STATUSES.some(option => option.id === projects.status) ? projects.status : '*',
+    client: typeof projects.client === 'string' ? projects.client : '',
+    showClosed: projects.showClosed === true,
   }
 
   const work = saved.work || {}
@@ -390,15 +403,13 @@ function issueSort(mode) {
 }
 
 /**
- * Owner filter options: You (when configured), active team members, and
+ * Owner filter options: You (when configured), colleagues, other active people, and
  * Unassigned. A selected person outside that list stays selectable so the
  * filter never hides silently.
  */
-function buildAssigneeOptions(graph, selected, selfId) {
+function buildAssigneeOptions(graph, selected, selfId, identity) {
   const byId = new Map(graph.people.map(person => [person.id, person]))
-  const team = graph.people
-    .filter(person => person.teamMember && person.status === 'active')
-    .sort((left, right) => personLabel(left).localeCompare(personLabel(right)))
+  const team = identity.sortPeople(graph.people.filter(person => person.status !== 'former'))
   const options = []
   const self = selfId ? byId.get(selfId) : null
   if (self) options.push({ value: self.id, label: 'You', hint: personLabel(self) })
@@ -407,7 +418,7 @@ function buildAssigneeOptions(graph, selected, selfId) {
     options.push({
       value: person.id,
       label: personLabel(person),
-      hint: initials(personLabel(person)),
+      hint: identity.hint(person) || initials(personLabel(person)),
     })
   }
   if (selected && selected !== UNASSIGNED && !options.some(option => option.value === selected)) {
@@ -415,7 +426,7 @@ function buildAssigneeOptions(graph, selected, selfId) {
     options.push({
       value: selected,
       label: known ? personLabel(known) : selected,
-      hint: known ? 'Not an active team member' : 'Unavailable person',
+      hint: known ? 'Former person' : 'Unavailable person',
     })
   }
   return [

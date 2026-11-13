@@ -46,7 +46,7 @@ export function useGraphSearch({ graph, projectionNodes, focusResults, focusInpu
     clearTimeout(timer)
     timer = null
     graph.prepareSearch(value)
-    if (!value.trim() || graph.section === 'work') {
+    if (!value.trim() || ['work', 'projects'].includes(graph.section)) {
       searchPending.value = false
       return
     }

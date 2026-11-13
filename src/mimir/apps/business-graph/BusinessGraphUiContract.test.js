@@ -119,7 +119,7 @@ describe('Business Graph UI contract', () => {
   })
 
   it('keeps all redesigned surfaces in the audit set', () => {
-    expect(BUSINESS_GRAPH_SURFACES).toHaveLength(27)
+    expect(BUSINESS_GRAPH_SURFACES).toHaveLength(29)
     expect(BUSINESS_GRAPH_SURFACES).toContain('ProjectHome.vue')
     expect(BUSINESS_GRAPH_SURFACES).toContain('ProjectMarkdown.vue')
     expect(BUSINESS_GRAPH_SURFACES).toContain('TimesheetDetails.vue')

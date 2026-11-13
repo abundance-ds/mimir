@@ -6,7 +6,7 @@
 
 ## Organisational context
 
-<!-- Add a Graph link to your organisation's context index. -->
+{{organisation_context}}
 
 ## Mimir
 

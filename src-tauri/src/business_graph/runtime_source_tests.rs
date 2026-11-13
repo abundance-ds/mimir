@@ -522,3 +522,53 @@ fn source_context_edit_rebases_over_canvas_only_and_rejects_other_changes() {
     competing.base_content = Some(before.content);
     assert!(runtime.source_save(competing).is_err());
 }
+
+#[test]
+fn project_status_round_trips_independently_of_issue_status() {
+    let (_temp, root) = root();
+    let path = write(&root, "engagement", "---\nkind: project\ntitle: Engagement\nstatus: planned\nprojectStatus: contracting\n---\nContext.");
+    let task_path = write(&root, "task", "---\nkind: issue\ntitle: Task\nstatus: waiting\nlinks: [\"part_of engagement\"]\n---\nTask context.");
+    let task_before = fs::read_to_string(&task_path).unwrap();
+    let runtime = GraphRuntime::from_roots(vec![root]);
+    let mut node = runtime.get("engagement").unwrap().unwrap();
+    assert_eq!(node.compact().status.as_deref(), Some("contracting"));
+    for status in [
+        "candidate",
+        "pursuing",
+        "contracting",
+        "active",
+        "on-hold",
+        "done",
+        "cancelled",
+        "",
+    ] {
+        node = runtime
+            .update(GraphNodePatch {
+                id: node.id.clone(),
+                expected_source_path: Some(path.clone()),
+                expected_revision: Some(node.provenance.source_revision.clone()),
+                set_properties: if status.is_empty() {
+                    serde_json::Map::new()
+                } else {
+                    serde_json::Map::from_iter([("projectStatus".into(), json!(status))])
+                },
+                remove_properties: if status.is_empty() {
+                    vec!["status".into(), "projectStatus".into()]
+                } else {
+                    vec!["status".into()]
+                },
+                ..GraphNodePatch::default()
+            })
+            .unwrap();
+        let saved = runtime.source(&path).unwrap().unwrap().node.unwrap();
+        assert_eq!(
+            saved.compact().status.as_deref(),
+            if status.is_empty() {
+                None
+            } else {
+                Some(status)
+            }
+        );
+        assert_eq!(fs::read_to_string(&task_path).unwrap(), task_before);
+    }
+}

@@ -208,7 +208,7 @@ export const useFileStore = defineStore('files', () => {
             graphSnapshot.graph.node = cloneGraphDocument(file.graph.node)
             graphSnapshot.graph.sourceRevision = file.graph.sourceRevision
             graphSnapshot.path = file.path
-            const result = await writeGraphDocument(file, graphSnapshot, useBusinessGraphStore().nodes)
+            const result = await writeGraphDocument(file, graphSnapshot, (useBusinessGraphStore().relationNodes || useBusinessGraphStore().nodes))
             file.path = result.path
             const latest = graphDocumentState(result.document)
             const unchanged = file.graph.version === graphSnapshot.graph.version
@@ -703,7 +703,7 @@ export const useFileStore = defineStore('files', () => {
       if (destination === file.path) return save(file)
       const { document: target } = await graphSaveDestination(destination, file)
       const content = file.dirty && file.kind === 'graph'
-        ? await graphExportContent(file, useBusinessGraphStore().nodes) : file.content
+        ? await graphExportContent(file, (useBusinessGraphStore().relationNodes || useBusinessGraphStore().nodes)) : file.content
       assertDestinationDraftAvailable(destination, file)
       if (target) {
         await saveGraphSource({ path: destination, content, expectedRevision: target.sourceRevision })

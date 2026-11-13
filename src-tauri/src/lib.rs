@@ -63,6 +63,7 @@ fn complete_windowless_meeting_quit(
 pub mod activities;
 mod activity_commands;
 mod agent_instructions;
+mod graph_identity;
 pub mod agent_packages;
 mod ai;
 mod ai_keys;
@@ -1268,6 +1269,8 @@ pub fn run() {
             workspace_config::workspace_project_file_resolve,
             business_graph::runtime::graph_open,
             business_graph::runtime::graph_status,
+            graph_identity::graph_identity,
+            graph_identity::graph_set_organisation,
             business_graph::runtime::graph_get,
             business_graph::runtime::graph_source,
             business_graph::runtime::graph_source_save,

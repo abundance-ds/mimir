@@ -51,6 +51,7 @@
             </div>
             <div class="settings-body scrollbar-thin">
               <AppearanceSection v-if="activeSection === 'appearance'" />
+              <IdentitySettingsSection v-else-if="activeSection === 'identity'" @team-setup="activeSection = 'graph'" />
               <EditorSection v-else-if="activeSection === 'editor'" />
               <AISection v-else-if="activeSection === 'ai'" />
               <ConnectionsSettingsSection v-else-if="activeSection === 'connections'" />
@@ -74,6 +75,7 @@
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import './settings/settings-form.css'
 import AppearanceSection from './settings/AppearanceSection.vue'
+import IdentitySettingsSection from './settings/IdentitySettingsSection.vue'
 import EditorSection from './settings/EditorSection.vue'
 import AISection from './settings/AISection.vue'
 import ConnectionsSettingsSection from './settings/ConnectionsSettingsSection.vue'
@@ -99,6 +101,7 @@ import {
   IconActivityHeartbeat,
   IconRefresh,
   IconPlugConnected,
+  IconUser,
 } from '@tabler/icons-vue'
 
 const props = defineProps({
@@ -109,6 +112,7 @@ const emit = defineEmits(['close'])
 
 const navGroups = [
   [
+    { id: 'identity', label: 'You & organisation', icon: IconUser },
     { id: 'appearance', label: 'Appearance', icon: IconPalette },
     { id: 'editor',     label: 'Editor',     icon: IconPencil },
     { id: 'ai',         label: 'Models',     icon: IconSparkles },
@@ -152,6 +156,7 @@ watch(() => props.initialSection, (section) => {
 })
 
 function mapSection(section) {
+  if (['identity', 'you', 'organisation'].includes(section)) return 'identity'
   if (['appearance', 'general'].includes(section)) return 'appearance'
   if (['models', 'ai'].includes(section)) return 'ai'
   if (['connections', 'integrations'].includes(section)) return 'connections'

@@ -40,6 +40,8 @@
         <span class="graph-loading-mark" aria-hidden="true" />
         <h2>Loading graph entries</h2>
       </div>
+      <ProjectsView v-else-if="!composing && graph.section === 'projects'" ref="projectsView"
+        @open="$emit('openNode', $event)" @create="$emit('openCreate', 'project', $event)" />
       <GraphEntries
         v-else-if="graph.section === 'all' && (graph.view !== 'changes' || graph.searchQuery.trim())"
         ref="entityList"
@@ -133,6 +135,7 @@ import GraphViewbar from './GraphViewbar.vue'
 import NowView from './NowView.vue'
 import GraphEntries from './GraphEntries.vue'
 import WorkBoard from './WorkBoard.vue'
+import ProjectsView from './ProjectsView.vue'
 
 defineProps({
   graphSort: { type: Object, default: () => ({ sortBy: 'updated', direction: 'desc' }) },
@@ -184,16 +187,18 @@ const entryContext = computed(() => JSON.stringify([graph.activeScopeIds, graph.
 const entityList = ref(null)
 const workBoard = ref(null)
 const viewbar = ref(null)
+const projectsView = ref(null)
 
 defineExpose({
   closeMenus: options => entityList.value?.closeMenus?.(options) || viewbar.value?.closeMenus(options) || false,
   focusListEdge(edge) {
+    if (projectsView.value) return projectsView.value.focusEdge(edge)
     if (workBoard.value) return workBoard.value.focusEdge(edge)
     if (!entityList.value) return false
     entityList.value.focusEdge(edge)
     return true
   },
-  focusNode: id => entityList.value?.focusNode(id),
+  focusNode: id => projectsView.value?.focusNode(id) || entityList.value?.focusNode(id),
 })
 </script>
 

@@ -95,6 +95,7 @@ export const BUSINESS_GRAPH_UI_INVENTORY = Object.freeze({
     'confirm-cancel',
     'confirm-submit',
   ],
+  projects: ['projects-status-filter', 'projects-client-filter', 'projects-show-closed', 'projects-clear-filters', 'projects-empty-create'],
   filters: [
     'filters-trigger',
     'display-trigger',
@@ -117,6 +118,9 @@ export const BUSINESS_GRAPH_UI_INVENTORY = Object.freeze({
 })
 
 export const BUSINESS_GRAPH_DYNAMIC_CONTROL_PREFIXES = Object.freeze([
+  'projects-view-',
+  'projects-add-',
+  'project-entry-',
   'section-',
   'view-',
   'scope-',
@@ -173,4 +177,6 @@ export const BUSINESS_GRAPH_SURFACES = Object.freeze([
   'GraphEntries.vue',
   'GraphColumnFilter.vue',
   'WorkBoard.vue',
+  'ProjectsView.vue',
+  'ProjectEntry.vue',
 ])

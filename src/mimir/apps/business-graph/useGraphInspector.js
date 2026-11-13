@@ -1,3 +1,4 @@
+import { projectStatusOptions } from '../../../shared/graphProjectStatus.js'
 import {
   computed,
   nextTick,
@@ -12,6 +13,7 @@ import {
 import { invoke } from '@tauri-apps/api/core'
 import { open } from '@tauri-apps/plugin-dialog'
 import { GRAPH_INSPECTOR_CONTEXT } from './graphInspectorContext.js'
+import { useGraphIdentity } from '../../../stores/identity.js'
 import {
   activityStatusClass,
   defaultRelationFor,
@@ -22,7 +24,6 @@ import {
   human,
   isOverdue,
   priorities,
-  projectStatuses,
   projectTypes,
   readableDate,
   readableDateTime,
@@ -33,6 +34,7 @@ import {
 } from './graphInspectorModel.js'
 
 export function useGraphInspector(props, emit) {
+  const identity = useGraphIdentity()
   const {
     neighbors,
     nodes,
@@ -75,10 +77,8 @@ export function useGraphInspector(props, emit) {
 
   const projects = computed(() => props.nodes.filter(node => node.kind === 'project'))
   const people = computed(() => props.nodes.filter(node => node.kind === 'person'))
-  const activeTeamPeople = computed(() => node.value?.kind === 'timesheet' ? people.value : people.value.filter(person => (
-    (person.teamMember || person.properties?.teamMember)
-    && (person.status || person.properties?.status) === 'active'
-  )))
+  const activeTeamPeople = computed(() => identity.sortPeople(people.value.filter(person =>
+    node.value?.kind === 'timesheet' || (person.status || person.properties?.status) !== 'former')))
   const projectOptions = computed(() => [
     { value: '', label: 'No project', hint: 'Remove project relation' },
     ...labelOption(draft.value.projectId, projects.value),
@@ -94,7 +94,7 @@ export function useGraphInspector(props, emit) {
     ...activeTeamPeople.value.map(person => ({
       value: person.id,
       label: displayTitle(person),
-      hint: 'Team member',
+      hint: identity.hint(person),
     })),
   ])
   const scopeOptions = computed(() => props.scopes.map(scope => ({
@@ -658,7 +658,7 @@ export function useGraphInspector(props, emit) {
     statuses,
     priorities,
     projectTypes,
-    projectStatuses,
+    projectStatuses: computed(() => projectStatusOptions(draft.value.projectStatus)),
     entityStatuses,
     projectOptions,
     personOptions,

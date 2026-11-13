@@ -129,9 +129,14 @@ pub struct GraphNode {
 
 impl GraphNode {
     pub fn status(&self) -> Option<&str> {
+        let (primary, fallback) = if self.kind == "project" {
+            ("projectStatus", "status")
+        } else {
+            ("status", "projectStatus")
+        };
         self.properties
-            .get("status")
-            .or_else(|| self.properties.get("projectStatus"))
+            .get(primary)
+            .or_else(|| self.properties.get(fallback))
             .and_then(Value::as_str)
     }
 
