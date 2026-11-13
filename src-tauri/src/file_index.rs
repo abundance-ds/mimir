@@ -32,7 +32,7 @@ const MAX_EXCERPT_CHARS: usize = 300;
 const TEXT_PROBE_BYTES: u64 = 8 * 1024;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
-const NOISE_DIRECTORIES: &[&str] = &[
+pub(crate) const NOISE_DIRECTORIES: &[&str] = &[
     ".git",
     ".hg",
     ".svn",

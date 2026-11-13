@@ -265,6 +265,46 @@ describe('workspace files store', () => {
     expect(store.files[0]).toEqual(added)
   })
 
+  it('refreshes output folders after create, rename, delete, and manual Refresh without index changes', async () => {
+    const store = useWorkspaceFilesStore()
+    const out = { path: '/w/out', relativePath: 'out', name: 'out', isDirectory: true }
+    let outputEntries = []
+    listWorkspaceDirectory.mockImplementation(async directory => directory === '' ? [out] : outputEntries)
+    await store.openWorkspace('/w')
+    expect(store.treeChildren['']).toEqual([out])
+    expect(listWorkspaceDirectory).not.toHaveBeenCalledWith('out')
+    await store.toggleDirectory('out')
+    await store.setQuery('old')
+    const indexedFiles = store.files
+    const report = { added: 0, changed: 0, removed: 0, total: files.length }
+    const entry = name => ({ path: `/w/out/${name}`, relativePath: `out/${name}`, name, isDirectory: false })
+
+    api.filterIndexedFiles.mockClear()
+    api.listIndexedFiles.mockClear()
+    for (const [names, paths] of [
+      [['report.md'], ['/w/out/report.md']],
+      [['renamed.md'], ['/w/out/report.md', '/w/out/renamed.md']],
+      [[], ['/w/out/renamed.md']],
+    ]) {
+      outputEntries = names.map(entry)
+      listWorkspaceDirectory.mockClear()
+      await store.applyWorkspaceChange({ report, paths, replaceAll: false, files: [], moves: [] })
+      expect(store.treeChildren.out).toEqual(outputEntries)
+      expect(listWorkspaceDirectory).toHaveBeenCalledTimes(1)
+      expect(listWorkspaceDirectory).toHaveBeenCalledWith('out')
+      expect(store.files).toBe(indexedFiles)
+    }
+    outputEntries = [entry('manual.md')]
+    api.refreshWorkspaceIndex.mockResolvedValue(report)
+    await store.refresh()
+    expect(store.treeChildren.out).toEqual(outputEntries)
+    expect(store.treeChildren['']).toEqual([out])
+    expect([...store.expandedDirectories]).toEqual(['out'])
+    expect(api.listIndexedFiles).not.toHaveBeenCalled()
+    expect(api.filterIndexedFiles).not.toHaveBeenCalled()
+    expect(store.files).toBe(indexedFiles)
+  })
+
   it('follows watcher-recognized external moves into open tabs, recents, and file favorites', async () => {
     const store = useWorkspaceFilesStore()
     await store.openWorkspace('/w')

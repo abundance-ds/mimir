@@ -17,13 +17,14 @@ const HIDDEN_NOISE: &[&str] = &[
     ".turbo",
     ".venv",
     "__pycache__",
-    "build",
-    "coverage",
-    "dist",
     "node_modules",
-    "out",
-    "target",
 ];
+
+// Browsing and search have separate exclusions. Output folders stay visible
+// here even when the search index omits them.
+pub(crate) fn is_hidden_entry_name(name: &str) -> bool {
+    HIDDEN_NOISE.contains(&name) || matches!(name, ".DS_Store" | "Thumbs.db")
+}
 
 const KNOWN_TEXT_EXTENSIONS: &[&str] = &[
     "bash",
@@ -568,9 +569,7 @@ fn list_directory(root: &Path, directory: &str) -> Result<Vec<WorkspaceEntry>, S
     for item in read {
         let item = item.map_err(|error| format!("Could not read a folder entry: {error}"))?;
         let name = item.file_name().to_string_lossy().into_owned();
-        if HIDDEN_NOISE.contains(&name.as_str())
-            || matches!(name.as_str(), ".DS_Store" | "Thumbs.db")
-        {
+        if is_hidden_entry_name(&name) {
             continue;
         }
         let candidate = item.path();
@@ -846,7 +845,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn directory_listing_is_folder_first_and_hides_build_noise() {
+    fn directory_listing_is_folder_first_and_hides_internal_noise() {
         let temp = tempdir().unwrap();
         fs::create_dir(temp.path().join("z-folder")).unwrap();
         fs::create_dir(temp.path().join("node_modules")).unwrap();
@@ -861,6 +860,45 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["z-folder", "A.md", "b.md"]
         );
+    }
+
+    #[test]
+    fn directory_listing_shows_output_folders_even_when_gitignored() {
+        let temp = tempdir().unwrap();
+        let folders = ["build", "coverage", "dist", "out", "target"];
+        fs::write(
+            temp.path().join(".gitignore"),
+            "build/\ncoverage/\ndist/\nout/\ntarget/\n",
+        )
+        .unwrap();
+        for folder in folders {
+            fs::create_dir(temp.path().join(folder)).unwrap();
+        }
+        fs::create_dir(temp.path().join(".git")).unwrap();
+        fs::write(temp.path().join(".DS_Store"), "noise").unwrap();
+
+        let entries = list_directory(temp.path(), "").unwrap();
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.is_directory)
+                .map(|entry| entry.name.as_str())
+                .collect::<Vec<_>>(),
+            folders,
+        );
+        assert!(!entries.iter().any(|entry| entry.name == ".DS_Store"));
+
+        for folder in folders {
+            assert!(list_directory(temp.path(), folder).unwrap().is_empty());
+            let nested = format!("{folder}/out");
+            fs::create_dir(temp.path().join(&nested)).unwrap();
+            assert_eq!(list_directory(temp.path(), folder).unwrap()[0].name, "out");
+            fs::write(temp.path().join(&nested).join("report.md"), "result").unwrap();
+            let children = list_directory(temp.path(), &nested).unwrap();
+            assert_eq!(children.len(), 1);
+            assert_eq!(children[0].relative_path, format!("{nested}/report.md"));
+            assert_eq!(children[0].open_behavior, "text");
+        }
     }
 
     #[cfg(unix)]

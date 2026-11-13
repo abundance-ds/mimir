@@ -359,10 +359,15 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
     try {
       applyExternalMoves(payload?.moves)
       const hasDelta = Array.isArray(payload?.files)
-      files.value = hasDelta
-        ? mergeIndexChange(files.value, payload)
-        : await listIndexedFiles()
-      if (query.value) await setQuery(query.value)
+      const treeOnly = hasDelta && !payload.replaceAll && payload.files.length === 0
+        && payload.report?.added === 0 && payload.report?.removed === 0 && payload.report?.changed === 0
+      // Output-folder events update the browser without restarting searches.
+      if (!treeOnly) {
+        files.value = hasDelta
+          ? mergeIndexChange(files.value, payload)
+          : await listIndexedFiles()
+        if (query.value) await setQuery(query.value)
+      }
       const loadedDirectories = Object.keys(treeChildren.value)
       const directories = hasDelta && !payload.replaceAll
         ? affectedTreeDirectories(

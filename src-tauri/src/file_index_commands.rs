@@ -1,6 +1,7 @@
 use crate::file_index::{
     ContentSearchReport, ContentSearchRequest, ContentSearchToken, FileFilterHit, FileIndexEntry,
-    FileIndexSnapshot, FileMove, IndexRefresh, WorkspaceFileIndex,
+    FileIndexError, FileIndexSnapshot, FileMove, IndexRefresh, WorkspaceFileIndex,
+    NOISE_DIRECTORIES,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
@@ -113,30 +114,8 @@ fn watch_workspace(
                 }
                 let mut seen = HashSet::new();
                 changed.retain(|path| seen.insert(path.clone()));
-                match index.refresh_paths(&changed) {
-                    Ok((report, moves)) => {
-                        // Ordinary content edits only replace metadata for the
-                        // touched files. Structural changes are rarer and send
-                        // one authoritative snapshot to preserve ignore and
-                        // rename semantics.
-                        let replace_all = report.added > 0 || report.removed > 0;
-                        let files = if replace_all {
-                            // Structural changes are rare enough that an owned
-                            // copy of the snapshot is fine here.
-                            index.files().to_entries()
-                        } else {
-                            index.files_for_paths(&changed)
-                        };
-                        let payload = WorkspaceChanged {
-                            report,
-                            paths: changed
-                                .iter()
-                                .map(|path| path.to_string_lossy().into_owned())
-                                .collect(),
-                            replace_all,
-                            files,
-                            moves,
-                        };
+                match workspace_change(&index, changed) {
+                    Ok(payload) => {
                         let _ = app.emit("mimir://workspace-files-changed", payload);
                     }
                     Err(error) => log::warn!("Workspace refresh after file change failed: {error}"),
@@ -149,29 +128,66 @@ fn watch_workspace(
 }
 
 fn ignored_watch_path(root: &Path, path: &Path) -> bool {
-    const NOISE: &[&str] = &[
-        ".git",
-        ".hg",
-        ".svn",
-        ".cache",
-        ".next",
-        ".nuxt",
-        ".parcel-cache",
-        ".turbo",
-        ".venv",
-        "__pycache__",
-        "build",
-        "coverage",
-        "dist",
-        "node_modules",
-        "out",
-        "target",
-    ];
     path.strip_prefix(root)
         .unwrap_or(path)
         .components()
         .filter_map(|component| component.as_os_str().to_str())
-        .any(|component| NOISE.contains(&component))
+        .any(crate::workspace_files::is_hidden_entry_name)
+}
+
+fn workspace_change(
+    index: &WorkspaceFileIndex,
+    changed: Vec<PathBuf>,
+) -> Result<WorkspaceChanged, FileIndexError> {
+    let root = index.workspace();
+    let index_paths: Vec<_> = changed
+        .iter()
+        .filter(|path| {
+            !path
+                .strip_prefix(&root)
+                .unwrap_or(path)
+                .components()
+                .filter_map(|component| component.as_os_str().to_str())
+                .any(|component| NOISE_DIRECTORIES.contains(&component))
+        })
+        .cloned()
+        .collect();
+    // Output changes must reach the browser without rescanning the workspace
+    // or cancelling a search. An empty refresh_paths call would do both.
+    let (report, moves) = if index_paths.is_empty() {
+        (
+            IndexRefresh {
+                generation: index.generation(),
+                added: 0,
+                removed: 0,
+                changed: 0,
+                total: index.files().len(),
+            },
+            Vec::new(),
+        )
+    } else {
+        index.refresh_paths(&index_paths)?
+    };
+    // Structural index changes send one authoritative snapshot. Browser-only
+    // changes send an empty delta with the affected paths for tree reloads.
+    let replace_all = report.added > 0 || report.removed > 0;
+    let files = if replace_all {
+        index.files().to_entries()
+    } else if index_paths.is_empty() {
+        Vec::new()
+    } else {
+        index.files_for_paths(&index_paths)
+    };
+    Ok(WorkspaceChanged {
+        report,
+        paths: changed
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect(),
+        replace_all,
+        files,
+        moves,
+    })
 }
 
 #[tauri::command]
@@ -227,6 +243,8 @@ pub async fn file_index_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use tempfile::tempdir;
 
     #[test]
     fn default_state_reports_missing_workspace() {
@@ -235,5 +253,123 @@ mod tests {
             state.index().unwrap_err(),
             "No workspace file index is open."
         );
+    }
+
+    #[test]
+    fn watcher_keeps_output_paths_and_skips_hidden_entries() {
+        let root = Path::new("/workspace/out");
+        for relative in [
+            "out",
+            "out/report.md",
+            "nested/out/report.md",
+            "build/report.md",
+            "coverage/report.md",
+            "dist/report.md",
+            "target/report.md",
+            "notes.md",
+        ] {
+            assert!(
+                !ignored_watch_path(root, &root.join(relative)),
+                "{relative}"
+            );
+        }
+        for relative in [
+            ".git/index",
+            "node_modules/pkg/index.js",
+            "out/.DS_Store",
+            "out/.cache/data",
+        ] {
+            assert!(ignored_watch_path(root, &root.join(relative)), "{relative}");
+        }
+    }
+
+    #[test]
+    fn output_changes_notify_browser_without_rescanning_or_cancelling_search() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join(".gitignore"), "out/\n").unwrap();
+        fs::write(temp.path().join("notes.md"), "needle").unwrap();
+        let index = WorkspaceFileIndex::open(temp.path()).unwrap();
+        let root = index.workspace();
+        let generation = index.generation();
+        let token = index.begin_content_search();
+        let before = index.files().to_entries();
+        // A full scan would discover this file. Output events must not do so.
+        fs::write(root.join("unreported.md"), "another event batch").unwrap();
+
+        for folder in ["out", "build", "coverage", "dist", "target", "nested/out"] {
+            let directory = root.join(folder);
+            fs::create_dir_all(&directory).unwrap();
+            let original = directory.join("report.md");
+            fs::write(&original, "result").unwrap();
+            let created = vec![directory.clone(), original.clone()];
+            let renamed = directory.join("renamed.md");
+            let batches = [
+                created,
+                vec![original.clone()],
+                vec![original.clone(), renamed.clone()],
+                vec![renamed.clone(), directory.clone()],
+            ];
+            for (step, changed) in batches.into_iter().enumerate() {
+                match step {
+                    1 => fs::write(&original, "changed result").unwrap(),
+                    2 => fs::rename(&original, &renamed).unwrap(),
+                    3 => fs::remove_dir_all(&directory).unwrap(),
+                    _ => {}
+                }
+                let expected_paths: Vec<_> = changed
+                    .iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                let payload = workspace_change(&index, changed).unwrap();
+                assert_eq!(payload.paths, expected_paths);
+                assert!(!payload.replace_all);
+                assert!(payload.files.is_empty());
+                assert!(payload.moves.is_empty());
+                assert_eq!(payload.report.generation, generation);
+                assert_eq!(payload.report.total, before.len());
+                assert_eq!(
+                    (
+                        payload.report.added,
+                        payload.report.removed,
+                        payload.report.changed
+                    ),
+                    (0, 0, 0)
+                );
+                assert_eq!(index.files().to_entries(), before);
+            }
+        }
+
+        let report = index.search_content(
+            token,
+            &ContentSearchRequest {
+                query: "needle".into(),
+                ..Default::default()
+            },
+        );
+        assert!(!report.cancelled);
+        assert_eq!(report.matches.len(), 1);
+    }
+
+    #[test]
+    fn mixed_source_and_output_events_update_search_and_keep_all_browser_paths() {
+        let temp = tempdir().unwrap();
+        let index = WorkspaceFileIndex::open(temp.path()).unwrap();
+        let root = index.workspace();
+        let source = root.join("notes.md");
+        fs::write(&source, "needle").unwrap();
+        fs::create_dir(root.join("out")).unwrap();
+        let output = root.join("out/report.md");
+        fs::write(&output, "needle").unwrap();
+
+        let payload = workspace_change(&index, vec![source.clone(), output.clone()]).unwrap();
+        assert_eq!(
+            payload.paths,
+            vec![source.to_string_lossy(), output.to_string_lossy()]
+        );
+        assert!(payload.replace_all);
+        assert_eq!(payload.report.added, 1);
+        assert_eq!(payload.files.len(), 1);
+        assert_eq!(payload.files[0].relative_path, "notes.md");
+        assert!(index.filter_files("report", None).is_empty());
     }
 }
