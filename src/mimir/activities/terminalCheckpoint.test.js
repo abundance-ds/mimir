@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Terminal } from '@xterm/xterm'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { decodeTerminalCheckpoint, encodeTerminalCheckpoint } from './terminalCheckpoint.js'
 
 function createTerminal(cols, rows) {
   const terminal = new Terminal({
@@ -40,6 +41,13 @@ function bufferState(terminal) {
 }
 
 describe('terminal checkpoint compatibility', () => {
+  it('reads old text checkpoints and rejects invalid newer formats', () => {
+    expect(decodeTerminalCheckpoint({ formatVersion: 1, data: '\x1b[31mold' })).toEqual({ text: '\x1b[31mold', images: null })
+    const images = { images: [], uploads: [], cells: [], links: [] }
+    expect(decodeTerminalCheckpoint({ formatVersion: 2, data: encodeTerminalCheckpoint('new', images) })).toEqual({ text: 'new', images })
+    expect(() => decodeTerminalCheckpoint({ formatVersion: 3 })).toThrow('Unsupported')
+    expect(() => decodeTerminalCheckpoint({ formatVersion: 2, data: '{}' })).toThrow('Invalid')
+  })
   it('round-trips Unicode, color, cursor, OSC 8, scrollback, and alternate-buffer state', async () => {
     const source = createTerminal(20, 5)
     await write(source.terminal, [

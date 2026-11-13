@@ -36,8 +36,10 @@ use super::{
     },
 };
 
-pub const DEFAULT_TERMINAL_SCROLLBACK_BYTES: usize = 1024 * 1024;
-pub const DEFAULT_DURABLE_SCROLLBACK_BYTES: usize = 2 * 1024 * 1024;
+// One maximum Kitty upload (8 MiB, base64 encoded) must fit before the first
+// terminal attachment. Mounted terminals compact the tail into checkpoints.
+pub const DEFAULT_TERMINAL_SCROLLBACK_BYTES: usize = 16 * 1024 * 1024;
+pub const DEFAULT_DURABLE_SCROLLBACK_BYTES: usize = 16 * 1024 * 1024;
 
 const PERSISTED_VERSION: u32 = 1;
 const NO_STOP_INTENT: u8 = 0;
@@ -609,6 +611,7 @@ impl ActivitySupervisor {
         for (key, value) in &launch.env {
             command.env(key, value);
         }
+        configure_terminal_environment(&mut command, &launch.env);
         command.env("MIMIR_ACTIVITY_ID", &record.id);
         command.env("MIMIR_ACTIVITY_RUN_ID", &run_id);
         command.env(
@@ -2118,6 +2121,39 @@ fn apply_status_change(record: &mut ActivityRecord, change: Option<&AgentStatusC
     }
 }
 
+fn configure_terminal_environment(
+    command: &mut CommandBuilder,
+    overrides: &std::collections::BTreeMap<String, String>,
+) {
+    // A GUI launched from another terminal must describe its own emulator.
+    // Apply this on every spawn, including resume and Pi started from a shell.
+    for key in [
+        "GHOSTTY_RESOURCES_DIR",
+        "GHOSTTY_BIN_DIR",
+        "KITTY_WINDOW_ID",
+        "KITTY_PID",
+        "WEZTERM_PANE",
+        "WEZTERM_EXECUTABLE",
+        "ITERM_SESSION_ID",
+        "ITERM_PROFILE",
+        "WARP_SESSION_ID",
+        "WARP_TERMINAL_SESSION_UUID",
+        "TERM_PROGRAM_VERSION",
+        "TERMINAL_EMULATOR",
+    ] {
+        command.env_remove(key);
+    }
+    command.env("TERM_PROGRAM", "mimir");
+    command.env("COLORTERM", "truecolor");
+    for (key, value) in [
+        ("PI_IMAGE_PROTOCOL", "kitty"),
+        ("PI_HYPERLINKS", "1"),
+        ("PI_TRUE_COLOR", "1"),
+    ] {
+        command.env(key, overrides.get(key).map(String::as_str).unwrap_or(value));
+    }
+}
+
 /// A live interactive surface is not necessarily doing work. Agent status has
 /// its own tracker, while a plain terminal remains idle until its shell exits.
 /// Task-style process Activities remain working for the life of the process.
@@ -2602,6 +2638,58 @@ mod tests {
             .iter()
             .flat_map(|chunk| chunk.bytes.iter().copied())
             .collect()
+    }
+
+    #[test]
+    fn terminal_environment_reports_mimir_and_preserves_explicit_image_choice() {
+        let mut command = CommandBuilder::new("sh");
+        for key in [
+            "GHOSTTY_RESOURCES_DIR",
+            "KITTY_WINDOW_ID",
+            "ITERM_SESSION_ID",
+            "WEZTERM_PANE",
+        ] {
+            command.env(key, "outer-terminal");
+        }
+        command.env("TERM_PROGRAM", "ghostty");
+        configure_terminal_environment(&mut command, &BTreeMap::new());
+        assert_eq!(
+            command.get_env("TERM_PROGRAM"),
+            Some(std::ffi::OsStr::new("mimir"))
+        );
+        assert_eq!(
+            command.get_env("PI_IMAGE_PROTOCOL"),
+            Some(std::ffi::OsStr::new("kitty"))
+        );
+        for key in [
+            "GHOSTTY_RESOURCES_DIR",
+            "KITTY_WINDOW_ID",
+            "ITERM_SESSION_ID",
+            "WEZTERM_PANE",
+        ] {
+            assert!(command.get_env(key).is_none());
+        }
+        configure_terminal_environment(
+            &mut command,
+            &BTreeMap::from([("PI_IMAGE_PROTOCOL".into(), "none".into())]),
+        );
+        assert_eq!(
+            command.get_env("PI_IMAGE_PROTOCOL"),
+            Some(std::ffi::OsStr::new("none"))
+        );
+    }
+
+    #[test]
+    fn kitty_bytes_and_capabilities_reach_the_real_pty() {
+        let directory = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&directory);
+        let record = durable_record("images", "/bin/sh", vec!["-c".into(),
+            "printf '%s:%s:' \"$TERM_PROGRAM\" \"$PI_IMAGE_PROTOCOL\"; printf '\\033_Ga=p,i=7,q=2\\033\\\\'".into()]);
+        supervisor
+            .spawn(SpawnActivityRequest::new(record, 80, 24))
+            .unwrap();
+        let ended = wait_for_end(&supervisor, "images");
+        assert_eq!(replay_bytes(&ended), b"mimir:kitty:\x1b_Ga=p,i=7,q=2\x1b\\");
     }
 
     #[test]

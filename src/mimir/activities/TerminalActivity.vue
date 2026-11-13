@@ -134,6 +134,8 @@ import { createTerminalLinkInteraction } from './terminalLinkInteraction.js'
 import { createTerminalPromptTitleTracker } from './terminalPromptTitle.js'
 import { createTerminalResizeAnchor } from './terminalResizeAnchor.js'
 import { createTerminalMouseState } from './terminalMouseState.js'
+import { createTerminalImages, XTERM_VERSION } from './terminalImages.js'
+import { CHECKPOINT_FORMAT_VERSION, encodeTerminalCheckpoint, decodeTerminalCheckpoint } from './terminalCheckpoint.js'
 import { openExternalUrl } from '../../services/externalLinks.js'
 import { SYSTEM_MONO_FONT_STACK } from '../../shared/fonts.js'
 import { parentPath } from '../../shared/utils/path.js'
@@ -172,8 +174,6 @@ const error = ref('')
 const dismissedActivityError = ref('')
 const renderer = ref('dom')
 
-const CHECKPOINT_FORMAT_VERSION = 1
-const XTERM_VERSION = '6.0.0'
 const UNICODE_VERSION = '11'
 const CHECKPOINT_QUIET_MS = 750
 const CHECKPOINT_MAX_MS = 30_000
@@ -212,6 +212,7 @@ let terminalHomeDirectory = ''
 let dataDisposable = null
 let binaryDisposable = null
 let mouseState = null
+let terminalImages = null
 let resizeObserver = null
 let themeObserver = null
 let unlistenEvents = null
@@ -296,6 +297,7 @@ async function initialize() {
     terminal.unicode.activeVersion = UNICODE_VERSION
     terminal.attachCustomKeyEventHandler(handleCustomKey)
     terminal.open(surface.value)
+    terminalImages = createTerminalImages(terminal)
     linkInteraction.attach()
     resizeAnchor = createTerminalResizeAnchor(terminal)
 
@@ -367,11 +369,10 @@ async function attachTerminalRun() {
 
   const checkpoint = attachment.checkpoint
   if (checkpoint) {
-    if (Number(checkpoint.formatVersion) !== CHECKPOINT_FORMAT_VERSION) {
-      throw new Error(`Unsupported terminal checkpoint format ${checkpoint.formatVersion}.`)
-    }
+    const saved = decodeTerminalCheckpoint(checkpoint)
     terminal.resize(Number(checkpoint.cols || 80), Number(checkpoint.rows || 24))
-    await terminalWrite(String(checkpoint.data || ''))
+    await terminalWrite(saved.text)
+    await terminalImages.restore(saved.images)
     appliedSequence = Number(checkpoint.throughSequence || 0)
     queuedSequence = appliedSequence
   } else {
@@ -560,41 +561,40 @@ async function persistCheckpoint(force = false) {
     checkpointAgain = checkpointAgain || force || appliedSequence > checkpointThroughSequence
     return checkpointInFlight
   }
-  await terminalEventQueue
-  if (terminalOutputFailed) return null
-  // Another caller can start while both calls wait for xterm to finish its
-  // asynchronous write. Re-check here so only one request uses this revision.
-  if (checkpointInFlight) {
-    checkpointAgain = checkpointAgain || force || appliedSequence > checkpointThroughSequence
-    return checkpointInFlight
-  }
-  if (!force && appliedSequence <= checkpointThroughSequence) return null
-  if (appliedSequence < checkpointThroughSequence) return null
-
   const expectedRunId = runId
   const expectedLease = leaseGeneration
-  const throughSequence = appliedSequence
   const baseRevision = checkpointRevision
-  const request = {
-    activityId: activityId.value,
-    runId: expectedRunId,
-    ownerId,
-    leaseGeneration: expectedLease,
-    baseRevision,
-    throughSequence,
-    cols: terminal.cols,
-    rows: terminal.rows,
-    formatVersion: CHECKPOINT_FORMAT_VERSION,
-    engineVersion: XTERM_VERSION,
-    unicodeVersion: UNICODE_VERSION,
-    data: serializeAddon.serialize({ scrollback: 10_000 }) + mouseState.serialize(),
-    searchText: terminalSearchText(),
-  }
-  const pending = checkpointTerminalActivity(request)
+  // Freeze parsing and resize while image blobs are encoded. Text, image
+  // tiles, uploads, and throughSequence must describe the same boundary.
+  const capture = terminalEventQueue.then(async () => {
+    if (terminalOutputFailed || runId !== expectedRunId || !terminalImages.canCheckpoint()) return null
+    if (!force && appliedSequence <= checkpointThroughSequence) return null
+    if (appliedSequence < checkpointThroughSequence) return null
+    const text = serializeAddon.serialize({ scrollback: 10_000 }) + mouseState.serialize()
+    const images = await terminalImages.snapshot()
+    return {
+      activityId: activityId.value,
+      runId: expectedRunId,
+      ownerId,
+      leaseGeneration: expectedLease,
+      baseRevision,
+      throughSequence: appliedSequence,
+      cols: terminal.cols,
+      rows: terminal.rows,
+      formatVersion: CHECKPOINT_FORMAT_VERSION,
+      engineVersion: XTERM_VERSION,
+      unicodeVersion: UNICODE_VERSION,
+      data: encodeTerminalCheckpoint(text, images),
+      searchText: terminalSearchText(),
+    }
+  })
+  terminalEventQueue = capture.then(() => {}, () => {})
+  const pending = capture.then(request => request ? checkpointTerminalActivity(request) : null)
     .then((saved) => {
+      if (!saved) return null
       if (runId !== expectedRunId || leaseGeneration !== expectedLease) return saved
       checkpointRevision = Number(saved.revision || baseRevision)
-      checkpointThroughSequence = Number(saved.throughSequence || throughSequence)
+      checkpointThroughSequence = Number(saved.throughSequence || checkpointThroughSequence)
       outputBytesSinceCheckpoint = 0
       lastCheckpointAt = performance.now()
       return saved
@@ -1007,6 +1007,8 @@ onBeforeUnmount(() => {
     }
     mouseState?.dispose()
     mouseState = null
+    terminalImages?.dispose()
+    terminalImages = null
     terminal?.dispose()
     terminal = null
     serializeAddon = null

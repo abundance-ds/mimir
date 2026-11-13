@@ -161,6 +161,13 @@ vi.mock('../../services/activities.js', () => ({
 }))
 
 const dataDir = vi.hoisted(() => ({ get: vi.fn() }))
+const images = vi.hoisted(() => ({
+  snapshot: vi.fn(), restore: vi.fn(), canCheckpoint: vi.fn(), dispose: vi.fn(),
+}))
+vi.mock('./terminalImages.js', () => ({
+  XTERM_VERSION: '6.1.0-beta.337',
+  createTerminalImages: () => images,
+}))
 vi.mock('../../services/dataDir.js', () => ({
   getDataDir: dataDir.get,
 }))
@@ -189,6 +196,10 @@ let rafCallbacks
 let nextRafId
 
 beforeEach(() => {
+  images.snapshot.mockReset().mockResolvedValue(null)
+  images.restore.mockReset().mockResolvedValue()
+  images.canCheckpoint.mockReset().mockReturnValue(true)
+  images.dispose.mockReset()
   vi.clearAllMocks()
   xterm.terminals.length = 0
   xterm.fits.length = 0
@@ -674,6 +685,67 @@ describe('TerminalActivity', () => {
     expect(terminal.resize.mock.calls[1]).toEqual([132, 42])
     expect(terminal.write.mock.calls[0][0]).toBe('\u001b[2Jrestored')
     expect(Array.from(terminal.write.mock.calls[1][0])).toEqual([65])
+  })
+
+  it('restores image state before replaying later output', async () => {
+    let finishRestore
+    images.restore.mockImplementationOnce(() => new Promise(resolve => { finishRestore = resolve }))
+    const imageState = { images: [], uploads: [], cells: [], links: [] }
+    api.attach.mockResolvedValueOnce(snapshot({
+      checkpoint: { formatVersion: 2, cols: 80, rows: 24, throughSequence: 5,
+        data: JSON.stringify({ text: 'screen', images: imageState }) },
+      baseSequence: 5,
+      events: [{ type: 'output', sequence: 6, bytes: [65] }],
+    }))
+    const wrapper = render()
+    await flushPromises()
+    expect(images.restore).toHaveBeenCalledWith(imageState)
+    expect(xterm.terminals[0].write.mock.calls.map(call => call[0])).toEqual(['screen'])
+    finishRestore()
+    await initialize(wrapper)
+    expect(writtenBytes(xterm.terminals[0]).at(-1)).toEqual([65])
+  })
+
+  it('holds output and resize at one checkpoint boundary while encoding images', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let finishSnapshot
+    const wrapper = await initialize()
+    images.snapshot.mockImplementationOnce(() => new Promise(resolve => { finishSnapshot = resolve }))
+    vi.advanceTimersByTime(800)
+    await flushPromises()
+    const terminal = xterm.terminals[0]
+    const writes = terminal.write.mock.calls.length
+    api.callback({ type: 'resize', activityId: agent.id, sequence: 3, cols: 60, rows: 20 })
+    api.callback({ type: 'output', activityId: agent.id, sequence: 4, bytes: [65] })
+    await flushPromises()
+    expect(terminal.write).toHaveBeenCalledTimes(writes)
+    expect(terminal.resize).not.toHaveBeenCalledWith(60, 20)
+    finishSnapshot({ images: [], uploads: [], cells: [], links: [] })
+    await flushPromises()
+    expect(api.checkpoint).toHaveBeenCalledWith(expect.objectContaining({ throughSequence: 2, cols: 100, rows: 30, formatVersion: 2 }))
+    expect(terminal.resize).toHaveBeenCalledWith(60, 20)
+    expect(writtenBytes(terminal).at(-1)).toEqual([65])
+    wrapper.unmount()
+    await flushPromises()
+    vi.useRealTimers()
+  })
+
+  it('keeps the raw tail while an image transmission is incomplete', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    images.canCheckpoint.mockReturnValue(false)
+    const wrapper = await initialize()
+    vi.advanceTimersByTime(800)
+    await flushPromises()
+    expect(api.checkpoint).not.toHaveBeenCalled()
+    images.canCheckpoint.mockReturnValue(true)
+    api.callback({ type: 'output', activityId: agent.id, sequence: 3, bytes: [65] })
+    await flushPromises()
+    vi.advanceTimersByTime(800)
+    await flushPromises()
+    expect(api.checkpoint).toHaveBeenCalledWith(expect.objectContaining({ throughSequence: 3 }))
+    wrapper.unmount()
+    await flushPromises()
+    vi.useRealTimers()
   })
 
   it('reports agent attention without obscuring the terminal and renders authoritative exit state', async () => {

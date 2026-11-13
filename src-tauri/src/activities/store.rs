@@ -12,8 +12,9 @@ use super::{ActivityRecord, OutputChunk};
 const DATABASE_FILE: &str = "activities.sqlite3";
 const STORE_BATCH_WINDOW: Duration = Duration::from_millis(20);
 const STORE_QUEUE_CAPACITY: usize = 256;
-pub const TERMINAL_CHECKPOINT_FORMAT_VERSION: u32 = 1;
-const MAX_CHECKPOINT_BYTES: usize = 16 * 1024 * 1024;
+pub const TERMINAL_CHECKPOINT_FORMAT_VERSION: u32 = 2;
+// Text plus a bounded image snapshot, committed before the event tail is pruned.
+const MAX_CHECKPOINT_BYTES: usize = 48 * 1024 * 1024;
 const MAX_SEARCH_TEXT_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1126,7 +1127,7 @@ fn save_checkpoint(
     transaction: &Transaction<'_>,
     checkpoint: &SaveTerminalCheckpoint,
 ) -> Result<SavedTerminalCheckpoint, String> {
-    if checkpoint.format_version != TERMINAL_CHECKPOINT_FORMAT_VERSION {
+    if !(1..=TERMINAL_CHECKPOINT_FORMAT_VERSION).contains(&checkpoint.format_version) {
         return Err(format!(
             "Unsupported terminal checkpoint format {}",
             checkpoint.format_version
@@ -1364,6 +1365,49 @@ mod tests {
         let after = store.restore("one", "run-1").unwrap();
         assert_eq!(after.events, Vec::new());
         assert_eq!(after.checkpoint.unwrap().data, "checkpoint");
+    }
+
+    #[test]
+    fn image_checkpoints_survive_reopen_and_legacy_text_remains_readable() {
+        let directory = tempdir().unwrap();
+        let data = r#"{"text":"screen","images":{"images":[],"uploads":[],"cells":[],"links":[]}}"#;
+        {
+            let store = ActivityStore::start(directory.path()).unwrap();
+            for (id, version, content) in [("legacy", 1, "old screen"), ("images", 2, data)] {
+                store.begin_run(record(id, "run"), 1024, 80, 24);
+                store.append_event(
+                    id.into(),
+                    "run".into(),
+                    TerminalEvent::Output {
+                        sequence: 1,
+                        bytes: b"\x1b_Ga=T;payload\x1b\\".to_vec(),
+                    },
+                );
+                store
+                    .save_checkpoint(SaveTerminalCheckpoint {
+                        activity_id: id.into(),
+                        run_id: "run".into(),
+                        base_revision: 0,
+                        through_sequence: 1,
+                        cols: 80,
+                        rows: 24,
+                        format_version: version,
+                        engine_version: "6.1.0-beta.337".into(),
+                        unicode_version: "11".into(),
+                        data: content.into(),
+                        search_text: "screen".into(),
+                    })
+                    .unwrap();
+            }
+        }
+        let reopened = ActivityStore::start(directory.path()).unwrap();
+        for (id, version, content) in [("legacy", 1, "old screen"), ("images", 2, data)] {
+            let restored = reopened.restore(id, "run").unwrap();
+            assert!(restored.events.is_empty());
+            let checkpoint = restored.checkpoint.unwrap();
+            assert_eq!(checkpoint.format_version, version);
+            assert_eq!(checkpoint.data, content);
+        }
     }
 
     #[test]

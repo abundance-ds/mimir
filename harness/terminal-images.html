@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Terminal image checks</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/node_modules/@xterm/xterm/css/xterm.css">
+<div id="terminal"></div>
+<pre id="result">Running terminal image checks…</pre>
+<script type="module">
+  import { runTerminalImageChecks } from './terminal-images.js'
+  window.terminalImageChecks = runTerminalImageChecks().then(result => {
+    document.querySelector('#result').textContent = JSON.stringify(result)
+    window.webkit?.messageHandlers?.result?.postMessage({ ok: true, ...result })
+    return result
+  }).catch(error => {
+    document.querySelector('#result').textContent = `${error.message}\n${error.stack}`
+    window.webkit?.messageHandlers?.result?.postMessage({ ok: false, error: `${error.message}\n${error.stack}` })
+    throw error
+  })
+</script>

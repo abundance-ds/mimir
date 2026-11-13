@@ -5,7 +5,7 @@ Generated from `src-tauri/Cargo.lock`, `bun.lock`, and the reviewed
 Regenerate it together with `SBOM.spdx.json` using
 `bun run supply-chain:generate`.
 
-Inventory: 709 Cargo packages, 325 npm packages, and 9 reviewed embedded/downloadable assets.
+Inventory: 709 Cargo packages, 326 npm packages, and 9 reviewed embedded/downloadable assets.
 
 A license expression is accepted only when the policy contains a permitted
 choice. Unknown identifiers and expressions with no permitted choice fail the
@@ -919,12 +919,13 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | npm:@vue/server-renderer@3.5.43 | MIT | https://registry.npmjs.org/@vue/server-renderer/-/server-renderer-3.5.43.tgz | 9766208eff4d7a157de0f481c4d5ac0070b48ff78820a6e7f76981b965c03c62e79fa1df27a307e6e6ec77e364d18a19e4546ec562353f6552a21f9d6cf42109 |
 | npm:@vue/shared@3.5.43 | MIT | https://registry.npmjs.org/@vue/shared/-/shared-3.5.43.tgz | ba4b12ed818c479359cabe0936ad11a7e4322e7b34b9e6b3db42b0cc83d6f51d0b1f5567b7813e5d4336f4f36c7846dfd70c30da03ae86e0e2e4028e2176a0f5 |
 | npm:@vue/test-utils@2.4.10 | MIT | https://registry.npmjs.org/@vue/test-utils/-/test-utils-2.4.10.tgz | 4a6a19e4403591888016cf4d918762145405f9c4a75309ef95811b63e0e8816419522a8e9bf636f5e49b7394faca2ef94a0485f7ceb74817979e2204a0f6a308 |
-| npm:@xterm/addon-fit@0.11.0 | MIT | https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz | 8d87204fac6d558867860c61dd08180e79cd3184dc7fc1256f1c45cd7d08668faf69b42a48f0230b7735c09aca079135f55c107a2f3d40289964ff3a0c23c5ee |
-| npm:@xterm/addon-serialize@0.14.0 | MIT | https://registry.npmjs.org/@xterm/addon-serialize/-/addon-serialize-0.14.0.tgz | bad7b24d4d4492b41ad94c7a3ffb859767f3997238ea3cb9ba840c28438cd1f293ca25bb7129f45ab15e9c79b9bcee6e1175ff1a9c16fc58082efbf7af459b90 |
-| npm:@xterm/addon-unicode11@0.9.0 | MIT | https://registry.npmjs.org/@xterm/addon-unicode11/-/addon-unicode11-0.9.0.tgz | 1710e761ccae5e1365f974aa1992ffb7453d7a235bfeadc4593e6b624413ff3ba283c1b3fd56a09d000d287743585336953324f65cb4105431c71b5952845eb7 |
-| npm:@xterm/addon-web-links@0.12.0 | MIT | https://registry.npmjs.org/@xterm/addon-web-links/-/addon-web-links-0.12.0.tgz | e129a89b744fc95a7b64c60e603a02ffd78624926a6219cf2c61aa27ac0e05f07c5713d588935229d81161bf0da5a33a6127a510a6c0d924ad0fb946caa6a86f |
-| npm:@xterm/addon-webgl@0.19.0 | MIT | https://registry.npmjs.org/@xterm/addon-webgl/-/addon-webgl-0.19.0.tgz | 6f77cc3acc8b56e09e3495b1a25002114103d2f9bba82d1ccb8c11bdfde85114b30d361542218f8539e1599c081ddbc2e3c63ea0b86f6179d8e170d73e8268e8 |
-| npm:@xterm/xterm@6.0.0 | MIT | https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz | 4d0c037501adc300edfb67202832e7d0845a4b162ed6d4948e029aad20e450cd193624915c5a63c44b2f73f66073992ae68989f95d1af3f908336583dec30e62 |
+| npm:@xterm/addon-fit@0.12.0-beta.333 | MIT | https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.12.0-beta.333.tgz | 9255cb73ce1afdf53772df5256233457d14fd4172b5ae926dd4b06b69a556e2de7b9736277f39eed38731dd0e3aea2aec484a5d04350da990885ae8202753d93 |
+| npm:@xterm/addon-image@0.10.0-beta.332 | MIT | https://registry.npmjs.org/@xterm/addon-image/-/addon-image-0.10.0-beta.332.tgz | f4dcb75f6c38d614e7af8a53ada5743e4c214b8ac4b5447a5246c15890aedb6a67833a126fb45d2c30e2db6d5a69cb082a22ad43040220356ade6eb01a1c3d32 |
+| npm:@xterm/addon-serialize@0.15.0-beta.331 | MIT | https://registry.npmjs.org/@xterm/addon-serialize/-/addon-serialize-0.15.0-beta.331.tgz | 5102f6e931705ae95b86bbdd2c4db5871df6863bb907a07db538a1aaf7755f07c1ec56e37b8e7dfe00b61216b60da9deed853e499f8f21cb25a00e737780309d |
+| npm:@xterm/addon-unicode11@0.10.0-beta.331 | MIT | https://registry.npmjs.org/@xterm/addon-unicode11/-/addon-unicode11-0.10.0-beta.331.tgz | 196d8438ffb8f995d04bf29f4e0ae23f64310ce48c7bd7df9c492aeed808c007e24d4704dd7fe8c67eb004d772c6e33fe662f22bbc338b53bcc9c57cdf20183f |
+| npm:@xterm/addon-web-links@0.13.0-beta.331 | MIT | https://registry.npmjs.org/@xterm/addon-web-links/-/addon-web-links-0.13.0-beta.331.tgz | 6a0c418df63ed62cb7e61c82fcf99b5b160baf561f3341c91aecbb2ae28149572ed34c854857a1369502dd503a172ebba29e8bacea78a35bf6ee80be4837bce5 |
+| npm:@xterm/addon-webgl@0.20.0-beta.330 | MIT | https://registry.npmjs.org/@xterm/addon-webgl/-/addon-webgl-0.20.0-beta.330.tgz | 81cc5e9aeb4e969182127c597244b047ca19fedc195eb710c3a37769170356b3e0b8832bf58bebcde81f9650a8e16c519ce7388169078630f5b685f77a6ba0dc |
+| npm:@xterm/xterm@6.1.0-beta.337 | MIT | https://registry.npmjs.org/@xterm/xterm/-/xterm-6.1.0-beta.337.tgz | cecb5cccd0404ff15a696cc20a82f1dc36af45c016d2774aee0fd8d3cf779cfbd9c169a3314f167aea8962a3115689a61b0bf5291a3176538eb742ae9311da74 |
 | npm:abbrev@2.0.0 | ISC | https://registry.npmjs.org/abbrev/-/abbrev-2.0.0.tgz | ebf9a1d44daed98804b021dd634631e685beeb581953ed6f5daa221c7ae929eb9134d805bd2fbf8ebc07890841e5aa407f9a01ed407b135f689764762ca1fc85 |
 | npm:ai@6.0.214 | Apache-2.0 | https://registry.npmjs.org/ai/-/ai-6.0.214.tgz | f4c95e3c45d3e695ed42fe1f5ea9a2474446dc3654e036effa453d92d1090b608e8b6447d96bc8d868b21bd32e0aa80f208e9fd70fb9901e5f348880aea3f369 |
 | npm:ansi-regex@5.0.1 | MIT | https://registry.npmjs.org/ansi-regex/-/ansi-regex-5.0.1.tgz | aae2505e54d25062f62c7f52517a3c570b18e2ca1a9e1828e8b3529bce04d4b05c13cb373b4c29762473c91f73fd9649325316bf7eea38e6fda5d26531410a15 |
