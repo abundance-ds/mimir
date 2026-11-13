@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, str::FromStr};
 
-pub const TRACKER_SCHEMA_VERSION: i64 = 1;
+pub const TRACKER_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ActivityCategory {
@@ -251,6 +251,15 @@ impl Observation {
         {
             return format!("{} | mimir:{}", self.classification_key(), context);
         }
+        if self.domain.is_some()
+            || super::classification::is_browser(self.bundle_id.as_deref(), &self.app_name)
+        {
+            return format!(
+                "{} | {}",
+                self.classification_key(),
+                super::classification::normalize_title(self.window_title.as_deref().unwrap_or(""))
+            );
+        }
         self.classification_key()
     }
 }
@@ -310,19 +319,6 @@ pub struct ClassificationUpdate {
 pub struct ArgusImportRequest {
     pub source_directory: Option<String>,
     pub timezone: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ClassificationJob {
-    pub key: String,
-    pub app_name: String,
-    pub domain: Option<String>,
-    pub window_title: Option<String>,
-    pub first_seen_ms: i64,
-    pub last_seen_ms: i64,
-    pub attempts: u32,
-    pub retry_after_ms: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

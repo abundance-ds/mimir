@@ -1,6 +1,6 @@
 use super::model::{
-    ActivityBlock, ActivityCategory, ActivityPage, Classification, ClassificationJob, RuntimeState,
-    TrackerConfig, TrackerQuery, TRACKER_SCHEMA_VERSION,
+    ActivityBlock, ActivityCategory, ActivityPage, Classification, RuntimeState, TrackerConfig,
+    TrackerQuery, TRACKER_SCHEMA_VERSION,
 };
 use chrono::Utc;
 use rusqlite::{
@@ -12,7 +12,7 @@ use std::{
 };
 
 pub struct TrackerStore {
-    connection: Connection,
+    pub(super) connection: Connection,
     path: PathBuf,
     startup_diagnostic: Option<String>,
 }
@@ -47,7 +47,11 @@ impl TrackerStore {
     pub fn open(path: &Path) -> Result<Self, String> {
         match Self::open_once(path) {
             Ok(store) => Ok(store),
-            Err(error) if path.is_file() && !error.contains("newer than this build supports") => {
+            Err(error)
+                if path.is_file()
+                    && (error.contains("not a database")
+                        || error.contains("database disk image is malformed")) =>
+            {
                 let quarantined = quarantine_database(path).map_err(|quarantine_error| {
                     format!(
                         "{error} The database also could not be quarantined: {quarantine_error}"
@@ -206,11 +210,15 @@ impl TrackerStore {
                 )
                 .map_err(|error| format!("Could not create Tracker schema: {error}"))?;
             transaction
-                .pragma_update(None, "user_version", TRACKER_SCHEMA_VERSION)
+                .pragma_update(None, "user_version", 1)
                 .map_err(|error| format!("Could not record Tracker schema version: {error}"))?;
             transaction
                 .commit()
                 .map_err(|error| format!("Could not commit Tracker schema migration: {error}"))?;
+        }
+
+        if version < 2 {
+            self.migrate_classification()?;
         }
 
         if self
@@ -556,13 +564,11 @@ impl TrackerStore {
         let mut pending_statement = self
             .connection
             .prepare(
-                "SELECT jobs.key, jobs.first_seen_ms, jobs.last_seen_ms
-                 FROM classification_jobs AS jobs
-                 WHERE NOT EXISTS (
-                   SELECT 1 FROM classifications AS rules
-                   WHERE rules.key = jobs.key
-                      OR instr(jobs.key, rules.key || ' | ') = 1
-                 )",
+                "SELECT b.classification_key,min(b.start_ms),max(b.end_ms)
+                 FROM interval_jobs j JOIN activity_blocks b ON b.id=j.block_id
+                 WHERE b.classification_key IS NOT NULL
+                 AND NOT EXISTS(SELECT 1 FROM classifications c WHERE c.key=b.classification_key)
+                 GROUP BY b.classification_key",
             )
             .map_err(|error| format!("Could not prepare pending classification query: {error}"))?;
         let pending = pending_statement
@@ -603,7 +609,6 @@ impl TrackerStore {
         let now = now_ms();
         let existing = self.classification(key)?;
         if existing.as_ref().is_some_and(|value| value.manual) && !manual {
-            self.clear_classification_jobs_for_rule(key)?;
             return existing.ok_or_else(|| "Classification disappeared.".into());
         }
         self.connection
@@ -638,7 +643,7 @@ impl TrackerStore {
                        classification_key = ?1
                        OR (?6 = 1 AND instr(classification_key, ?1 || ' | ') = 1)
                      )
-                       AND activity NOT IN ('AFK', 'OFF', 'Break')",
+                       AND activity NOT IN ('AFK', 'OFF', 'Break') AND source != 'correction'",
                     params![
                         key,
                         activity.as_str(),
@@ -650,116 +655,8 @@ impl TrackerStore {
                 )
                 .map_err(|error| format!("Could not reclassify Tracker history: {error}"))?;
         }
-        self.clear_classification_jobs_for_rule(key)?;
         self.classification(key)?
             .ok_or_else(|| "Saved Tracker classification could not be reloaded.".into())
-    }
-
-    fn clear_classification_jobs_for_rule(&self, key: &str) -> Result<(), String> {
-        let app_scope = !key.contains(" | ");
-        self.connection
-            .execute(
-                "DELETE FROM classification_jobs
-                 WHERE key = ?1
-                    OR (?2 = 1 AND instr(key, ?1 || ' | ') = 1)",
-                params![key, app_scope],
-            )
-            .map_err(|error| format!("Could not clear classification job: {error}"))?;
-        Ok(())
-    }
-
-    pub fn queue_classification(
-        &self,
-        observation: &super::model::Observation,
-    ) -> Result<(), String> {
-        let key = observation.classification_key();
-        self.connection
-            .execute(
-                "INSERT INTO classification_jobs(
-                   key, app_name, domain, window_title, first_seen_ms,
-                   last_seen_ms, attempts, retry_after_ms
-                 ) VALUES(?1, ?2, ?3, ?4, ?5, ?5, 0, 0)
-                 ON CONFLICT(key) DO UPDATE SET
-                   app_name = excluded.app_name,
-                   domain = excluded.domain,
-                   window_title = COALESCE(excluded.window_title, classification_jobs.window_title),
-                   last_seen_ms = excluded.last_seen_ms",
-                params![
-                    key,
-                    observation.app_name.trim(),
-                    clean(observation.domain.as_deref()),
-                    clean(observation.window_title.as_deref()),
-                    observation.observed_at_ms,
-                ],
-            )
-            .map_err(|error| format!("Could not queue Tracker classification: {error}"))?;
-        Ok(())
-    }
-
-    pub fn due_classification_jobs(
-        &self,
-        now_ms: i64,
-        limit: u64,
-    ) -> Result<Vec<ClassificationJob>, String> {
-        let mut statement = self
-            .connection
-            .prepare(
-                "SELECT key, app_name, domain, window_title, first_seen_ms,
-                        last_seen_ms, attempts, retry_after_ms
-                 FROM classification_jobs AS jobs
-                 WHERE retry_after_ms <= ?1
-                   AND attempts < 5
-                   AND NOT EXISTS (
-                     SELECT 1 FROM classifications AS rules
-                     WHERE rules.key = jobs.key
-                        OR instr(jobs.key, rules.key || ' | ') = 1
-                   )
-                 ORDER BY first_seen_ms ASC
-                 LIMIT ?2",
-            )
-            .map_err(|error| format!("Could not prepare classification job query: {error}"))?;
-        let rows = statement
-            .query_map(params![now_ms, limit.clamp(1, 100)], |row| {
-                Ok(ClassificationJob {
-                    key: row.get(0)?,
-                    app_name: row.get(1)?,
-                    domain: row.get(2)?,
-                    window_title: row.get(3)?,
-                    first_seen_ms: row.get(4)?,
-                    last_seen_ms: row.get(5)?,
-                    attempts: row.get::<_, u32>(6)?,
-                    retry_after_ms: row.get(7)?,
-                })
-            })
-            .map_err(|error| format!("Could not query classification jobs: {error}"))?;
-        rows.collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("Could not read classification jobs: {error}"))
-    }
-
-    pub fn defer_classification_jobs(
-        &self,
-        keys: &[String],
-        retry_after_ms: i64,
-    ) -> Result<(), String> {
-        for key in keys {
-            self.connection
-                .execute(
-                    "UPDATE classification_jobs
-                     SET attempts = attempts + 1, retry_after_ms = ?2
-                     WHERE key = ?1",
-                    params![key, retry_after_ms],
-                )
-                .map_err(|error| format!("Could not defer classification job: {error}"))?;
-        }
-        Ok(())
-    }
-
-    pub fn queued_classification_count(&self) -> Result<u64, String> {
-        self.connection
-            .query_row("SELECT COUNT(*) FROM classification_jobs", [], |row| {
-                row.get::<_, u64>(0)
-            })
-            .map_err(|error| format!("Could not count classification jobs: {error}"))
     }
 
     pub fn record_ai_usage(&self, usage: AiUsageRecord<'_>) -> Result<(), String> {
@@ -924,7 +821,7 @@ pub fn save_classification_transaction(
     Ok(())
 }
 
-fn block_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityBlock> {
+pub(super) fn block_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityBlock> {
     let start_ms = row.get::<_, i64>(1)?;
     let end_ms = row.get::<_, i64>(2)?;
     let activity = ActivityCategory::from_str(&row.get::<_, String>(3)?).map_err(|message| {
@@ -1185,42 +1082,6 @@ mod tests {
             .iter()
             .all(|block| block.activity == ActivityCategory::Leisure));
         assert!(blocks.iter().all(|block| block.source == "manual"));
-    }
-
-    #[test]
-    fn manual_rules_clear_stale_jobs_and_retry_exhaustion_stops_ai_work() {
-        let (_directory, store) = store();
-        let observation = super::super::model::Observation {
-            observed_at_ms: 1_000,
-            idle_seconds: 0,
-            app_name: "Ghostty".into(),
-            bundle_id: Some("com.example.Ghostty".into()),
-            domain: None,
-            window_title: None,
-            mimir_context: None,
-        };
-        store.queue_classification(&observation).unwrap();
-        for attempt in 0..5 {
-            store
-                .defer_classification_jobs(&["com.example.Ghostty".into()], attempt)
-                .unwrap();
-        }
-        assert!(store
-            .due_classification_jobs(10_000, 25)
-            .unwrap()
-            .is_empty());
-
-        store
-            .save_classification(
-                "com.example.Ghostty",
-                ActivityCategory::Unknown,
-                None,
-                "manual",
-                true,
-                false,
-            )
-            .unwrap();
-        assert_eq!(store.queued_classification_count().unwrap(), 0);
     }
 
     #[test]

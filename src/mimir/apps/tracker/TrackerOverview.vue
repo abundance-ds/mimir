@@ -15,7 +15,7 @@
     <section class="tracker-shape grid border-b border-rule">
       <div class="tracker-shape-days border-b border-rule">
         <header class="flex h-7 items-center border-b border-rule-light px-3">
-          <h2 class="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-2">Day shape</h2>
+          <h2 class="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-2">Daily active time</h2>
           <span class="ml-auto font-mono text-[9px] text-ink-4">{{ report.days.length }} day{{ report.days.length === 1 ? '' : 's' }}</span>
         </header>
         <div v-if="report.days.length" class="max-h-[300px] overflow-y-auto">
@@ -51,7 +51,7 @@
             class="grid grid-cols-[12px_minmax(0,1fr)_auto] items-center gap-2 px-3 py-2"
           >
             <span class="size-2 border border-rule" :class="`category-mark-${slug(category.name)}`" />
-            <span class="text-[10px] font-semibold text-ink-2">{{ category.name }}</span>
+            <span class="text-[10px] font-semibold text-ink-2">{{ category.name === 'UNKNOWN' ? 'Pending' : category.name === 'AFK' ? 'Away' : category.name }}</span>
             <span class="font-mono text-[10px] tabular-nums text-ink">{{ duration(category.seconds) }}</span>
           </article>
         </div>
@@ -67,7 +67,7 @@
       </div>
       <div>
         <header class="flex h-7 items-center border-b border-rule-light px-3">
-          <h2 class="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-2">Work types</h2>
+          <h2 class="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-2">Activity types</h2>
         </header>
         <RankedList :items="report.subcategories" empty="No classified work types yet." />
       </div>
@@ -141,11 +141,13 @@ const RankedList = defineComponent({
 })
 
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+const activeSeconds = computed(() => ['Work', 'Leisure', 'Other', 'UNKNOWN'].reduce((sum, category) => sum + Number(props.report.totals?.[category] || 0), 0))
 const metrics = computed(() => [
+  { label: 'Active', value: duration(activeSeconds.value), detail: 'Work + Leisure + Other + Pending' },
   {
     label: 'Work',
     value: duration(props.report.totals?.Work || 0),
-    detail: `${percentage(props.report.totals?.Work || 0)} of tracked time`,
+    detail: `${percentage(props.report.totals?.Work || 0)} of active time`,
   },
   {
     label: 'Leisure',
@@ -155,14 +157,9 @@ const metrics = computed(() => [
       : `${props.report.workLeisureRatio.toFixed(1)}× work : leisure`,
   },
   {
-    label: 'Longest focus',
-    value: duration(props.report.longestWorkStreakSeconds || 0),
-    detail: 'Consecutive classified work',
-  },
-  {
-    label: 'Evidence',
-    value: Number(props.report.totalBlocks || 0).toLocaleString(),
-    detail: `${duration(props.report.totalTrackedSeconds || 0)} observed`,
+    label: 'Other / Pending',
+    value: `${duration(props.report.totals?.Other || 0)} / ${duration(props.report.totals?.UNKNOWN || 0)}`,
+    detail: 'Included in active time',
   },
 ])
 const categoryRows = computed(() => (
@@ -178,7 +175,7 @@ const heatMaximum = computed(() => Math.max(
 function dayParts(day) {
   const total = dayTotal(day)
   if (!total) return []
-  return ['Work', 'Leisure', 'Other', 'Break', 'AFK', 'UNKNOWN']
+  return ['Work', 'Leisure', 'Other', 'UNKNOWN']
     .map(category => ({
       category,
       seconds: Number(day.totals?.[category] || 0),
@@ -189,7 +186,7 @@ function dayParts(day) {
 
 function dayTotal(day) {
   return Object.entries(day.totals || {})
-    .filter(([category]) => category !== 'OFF')
+    .filter(([category]) => ['Work', 'Leisure', 'Other', 'UNKNOWN'].includes(category))
     .reduce((sum, [, seconds]) => sum + Number(seconds || 0), 0)
 }
 
@@ -214,7 +211,7 @@ function compactDate(value) {
 }
 
 function percentage(seconds) {
-  const total = Number(props.report.totalTrackedSeconds || 0)
+  const total = activeSeconds.value
   return total ? `${Math.round((seconds / total) * 100)}%` : '0%'
 }
 

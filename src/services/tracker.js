@@ -74,3 +74,16 @@ function normalizeImportRequest(request) {
     timezone: request.timezone || null,
   }
 }
+
+export function trackerClassificationProgress() {
+  return invoke('tracker_classification_progress')
+}
+export function classifyTrackerNow() {
+  return invoke('tracker_classify_now')
+}
+export function correctTrackerActivity(request) {
+  return invoke('tracker_correct_activity', { request })
+}
+export function undoTrackerCorrection(token) {
+  return invoke('tracker_undo_correction', { token })
+}

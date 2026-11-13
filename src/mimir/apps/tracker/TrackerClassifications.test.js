@@ -20,7 +20,7 @@ describe('TrackerClassifications', () => {
     const row = wrapper.get('[data-tracker-classification="com.mitchellh.ghostty"]')
     expect(row.text()).toContain('pending')
     expect(row.find('select').exists()).toBe(false)
-    expect(row.get('[data-tracker-category-trigger]').text()).toContain('UNKNOWN')
+    expect(row.get('[data-tracker-category-trigger]').text()).toContain('Automatic')
     wrapper.unmount()
   })
 

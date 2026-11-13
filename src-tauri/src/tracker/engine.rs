@@ -25,6 +25,10 @@ pub struct TrackerEngine {
 }
 
 impl TrackerEngine {
+    pub fn current_id(&self) -> Option<i64> {
+        self.current.as_ref().map(|block| block.block_id)
+    }
+
     pub fn observe(
         &mut self,
         store: &TrackerStore,
@@ -210,9 +214,6 @@ impl TrackerEngine {
     ) -> Result<bool, String> {
         let classification_key = observation.classification_key();
         let (activity, subcategory, source) = classification_for_observation(store, &observation)?;
-        if activity == ActivityCategory::Unknown && source == "unclassified" {
-            store.queue_classification(&observation)?;
-        }
         let transition_ms = self
             .current
             .as_ref()
@@ -429,7 +430,7 @@ mod tests {
         let block = store.current_block().unwrap().unwrap();
         assert_eq!(block.activity, ActivityCategory::Work);
         assert_eq!(block.subcategory.as_deref(), Some("Writing"));
-        assert_eq!(store.queued_classification_count().unwrap(), 0);
+        assert_eq!(store.pending_progress().unwrap().pending, 0);
     }
 
     #[test]
@@ -457,7 +458,7 @@ mod tests {
             .observe(&store, &config, observation(1_000, 0, "Ghostty"))
             .unwrap();
 
-        assert_eq!(store.queued_classification_count().unwrap(), 1);
+        assert_eq!(store.pending_progress().unwrap().pending, 1);
         let classifications = store.classifications().unwrap();
         assert_eq!(classifications.len(), 1);
         assert_eq!(classifications[0].activity, ActivityCategory::Unknown);
@@ -482,7 +483,7 @@ mod tests {
             .observe(&store, &config, observation(1_000, 0, "Ghostty"))
             .unwrap();
 
-        assert_eq!(store.queued_classification_count().unwrap(), 0);
+        assert_eq!(store.pending_progress().unwrap().pending, 0);
         assert_eq!(store.current_block().unwrap().unwrap().source, "manual");
     }
 }

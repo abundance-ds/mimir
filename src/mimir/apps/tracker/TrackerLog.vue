@@ -43,10 +43,10 @@
             <td class="px-3 py-2 font-mono tabular-nums text-ink-3">{{ startLabel(block.startMs) }}</td>
             <td class="px-2 py-2 font-mono tabular-nums">{{ duration(block.durationSeconds) }}</td>
             <td class="px-2 py-2">
-              <span class="inline-flex items-center gap-1.5">
-                <span class="size-1.5 border border-rule" :class="`block-mark-${slug(block.activity)}`" />
-                {{ block.activity }}
-              </span>
+              <span v-if="['AFK', 'OFF', 'Break'].includes(block.activity)">{{ block.activity === 'AFK' ? 'Away' : block.activity }}</span>
+              <div v-else :inert="correcting" @click.stop @keydown.stop>
+                <TrackerCategorySelect :model-value="block.activity === 'UNKNOWN' ? 'Pending' : block.activity" :options="['Work', 'Leisure', 'Other']" :aria-label="`Category for ${block.appName || 'activity'}`" @update:model-value="$emit('correct', { block, activity: $event })" />
+              </div>
             </td>
             <td class="truncate px-2 py-2" :title="block.appName || block.offReason || ''">
               {{ block.appName || systemLabel(block) }}
@@ -92,6 +92,7 @@
 
 <script setup>
 import { IconSearch } from '@tabler/icons-vue'
+import TrackerCategorySelect from './TrackerCategorySelect.vue'
 
 defineProps({
   page: {
@@ -99,9 +100,10 @@ defineProps({
     default: () => ({ blocks: [], total: 0, offset: 0, limit: 100 }),
   },
   search: { type: String, default: '' },
+  correcting: { type: Boolean, default: false },
 })
 
-defineEmits(['select', 'search', 'page'])
+defineEmits(['select', 'search', 'page', 'correct'])
 
 function startLabel(value) {
   return new Intl.DateTimeFormat(undefined, {

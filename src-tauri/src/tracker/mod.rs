@@ -1,3 +1,4 @@
+mod classification;
 mod engine;
 mod import;
 mod model;

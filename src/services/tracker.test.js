@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
 import {
   importArgus,
+  trackerClassificationProgress, classifyTrackerNow, correctTrackerActivity, undoTrackerCorrection,
   setTrackerEnabled,
   trackerQuery,
   trackerReport,
@@ -12,6 +13,19 @@ import {
 describe('tracker service', () => {
   beforeEach(() => {
     vi.mocked(invoke).mockReset().mockResolvedValue({})
+  })
+
+  it('sends correction scope and Undo tokens without changing evidence', async () => {
+    const request = { blockId: 103, activity: 'Work', scope: 'title', replaces: 'previous' }
+    await correctTrackerActivity(request)
+    await undoTrackerCorrection('saved-token')
+    await classifyTrackerNow()
+    await trackerClassificationProgress()
+    expect(invoke.mock.calls).toEqual([
+      ['tracker_correct_activity', { request }],
+      ['tracker_undo_correction', { token: 'saved-token' }],
+      ['tracker_classify_now'], ['tracker_classification_progress'],
+    ])
   })
 
   it('keeps every native command behind an explicit Tracker namespace', async () => {

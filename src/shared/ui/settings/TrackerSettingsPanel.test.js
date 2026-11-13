@@ -65,11 +65,11 @@ describe('TrackerSettingsPanel', () => {
     wrapper.unmount()
   })
 
-  it('keeps the disabled state to one setting and the optional import action', () => {
+  it('keeps AI controls available when recording is off', () => {
     tracker.enabled = false
     const wrapper = mount(TrackerSettingsPanel)
 
-    expect(wrapper.findAll('[role="switch"]')).toHaveLength(1)
+    expect(wrapper.find('[role="switch"][aria-label="AI categorisation"]').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('Collect activity')
     expect(wrapper.text()).toContain('Import Argus history…')
     wrapper.unmount()

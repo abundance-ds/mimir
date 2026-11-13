@@ -1,4 +1,5 @@
 use super::{
+    classification::{self, ClassificationProgress, CorrectionReceipt, CorrectionRequest},
     engine::TrackerEngine,
     import,
     model::{
@@ -12,7 +13,7 @@ use super::{
 use crate::ai::{self, AiGenerateRequest, AiGenerateResponse, AiMessage};
 use chrono::{DateTime, LocalResult, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
-use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::{
     path::PathBuf,
     sync::{
@@ -150,6 +151,10 @@ struct TrackerRuntimeInner {
     classification_running: AtomicBool,
     nudge_running: AtomicBool,
     sampling_allowed: AtomicBool,
+    classification_epoch: AtomicU64,
+    history_revision: AtomicU64,
+    classification_cancel: tokio::sync::Notify,
+    classification_message: Mutex<Option<String>>,
 }
 
 struct TrackerWorker {
@@ -160,21 +165,6 @@ struct TrackerWorker {
 struct NudgeWindow {
     day_start_ms: i64,
     leisure_minutes: i64,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClassificationBatch {
-    #[serde(default)]
-    classifications: Vec<ClassificationAnswer>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ClassificationAnswer {
-    key: String,
-    activity: String,
-    subcategory: Option<String>,
 }
 
 impl TrackerRuntime {
@@ -208,6 +198,10 @@ impl TrackerRuntime {
                 classification_running: AtomicBool::new(false),
                 nudge_running: AtomicBool::new(false),
                 sampling_allowed: AtomicBool::new(sampling_allowed),
+                classification_epoch: AtomicU64::new(0),
+                history_revision: AtomicU64::new(1),
+                classification_cancel: tokio::sync::Notify::new(),
+                classification_message: Mutex::new(None),
             }),
         })
     }
@@ -227,13 +221,17 @@ impl TrackerRuntime {
             if lock(&self.inner.config).nudges_enabled {
                 self.request_notification_permission();
             }
-            self.start()?;
         }
+        self.start()?;
         Ok(())
     }
 
     pub fn start(&self) -> Result<(), String> {
-        if !lock(&self.inner.config).enabled {
+        let config = lock(&self.inner.config).clone();
+        if !config.enabled
+            && (!config.classification_enabled
+                || lock(&self.inner.store).pending_progress()?.pending == 0)
+        {
             return Ok(());
         }
         let (stop_tx, stop_rx) = mpsc::channel();
@@ -263,8 +261,10 @@ impl TrackerRuntime {
     }
 
     pub fn shutdown(&self) -> Result<(), String> {
+        self.cancel_classification();
         self.inner.sampling_allowed.store(false, Ordering::Release);
         self.stop_worker()?;
+        self.cancel_classification();
         let now = now_ms();
         {
             let store = lock(&self.inner.store);
@@ -325,7 +325,7 @@ impl TrackerRuntime {
                 .break_end_ms
                 .filter(|end| *end > now)
                 .map(|end| (end - now + 999) / 1000),
-            queued_classifications: store.queued_classification_count()?,
+            queued_classifications: store.pending_progress()?.pending,
             today_cost_usd: store.ai_cost_since(day_start)?,
             launch_at_login_active: self.autostart_active(),
             autostart_diagnostic: lock(&self.inner.autostart_diagnostic).clone(),
@@ -350,7 +350,11 @@ impl TrackerRuntime {
                 return Err(error);
             }
         };
-        *lock(&self.inner.config) = config.clone();
+        {
+            let mut current = lock(&self.inner.config);
+            self.cancel_classification();
+            *current = config.clone();
+        }
         self.inner
             .sampling_allowed
             .store(should_sample, Ordering::Release);
@@ -370,7 +374,6 @@ impl TrackerRuntime {
         }
         self.sync_autostart();
         if previous.enabled && !config.enabled {
-            self.stop_worker()?;
             self.clear_break_state()?;
             self.pause_at(now_ms(), "disabled")?;
             self.remove_tray();
@@ -386,6 +389,7 @@ impl TrackerRuntime {
                 self.pause_at(now_ms(), "paused")?;
             }
         }
+        self.start_with_diagnostic()?;
         self.publish();
         self.status()
     }
@@ -441,13 +445,41 @@ impl TrackerRuntime {
     }
 
     pub fn classifications(&self) -> Result<Vec<Classification>, String> {
-        lock(&self.inner.store).classifications()
+        let store = lock(&self.inner.store);
+        let mut rules = store.classifications()?;
+        rules.extend(store.correction_rules()?);
+        Ok(rules)
     }
 
     pub fn update_classification(
         &self,
         update: ClassificationUpdate,
     ) -> Result<Classification, String> {
+        if update.activity == ActivityCategory::Unknown {
+            lock(&self.inner.store).remove_classification_rule(&update.key)?;
+            self.inner.history_revision.fetch_add(1, Ordering::AcqRel);
+            self.start()?;
+            self.publish();
+            return Ok(Classification {
+                key: update.key,
+                activity: ActivityCategory::Unknown,
+                subcategory: None,
+                classified_by: "pending".into(),
+                manual: false,
+                created_at_ms: 0,
+                updated_at_ms: 0,
+            });
+        }
+        if let Some(key) = update.key.strip_prefix("rule:") {
+            lock(&self.inner.store).edit_correction_rule(key, update.activity)?;
+            self.inner.history_revision.fetch_add(1, Ordering::AcqRel);
+            self.publish();
+            return self
+                .classifications()?
+                .into_iter()
+                .find(|r| r.key == update.key)
+                .ok_or("Rule not found".into());
+        }
         let result = lock(&self.inner.store).save_classification(
             &update.key,
             update.activity,
@@ -456,6 +488,7 @@ impl TrackerRuntime {
             true,
             update.apply_history,
         )?;
+        self.inner.history_revision.fetch_add(1, Ordering::AcqRel);
         self.publish();
         Ok(result)
     }
@@ -491,10 +524,12 @@ impl TrackerRuntime {
     fn worker_loop(&self, stop: mpsc::Receiver<()>) {
         loop {
             let config = lock(&self.inner.config).clone();
-            if !config.enabled {
-                break;
-            }
-            if let Err(error) = self.tick(&config) {
+            self.maybe_classify(&config, now_ms());
+            if let Err(error) = if config.enabled {
+                self.tick(&config)
+            } else {
+                Ok(())
+            } {
                 self.set_diagnostic(format!("Tracker collection is waiting to retry: {error}"));
             }
             match stop.recv_timeout(Duration::from_secs(config.poll_interval_seconds)) {
@@ -547,7 +582,6 @@ impl TrackerRuntime {
         if changed {
             self.publish();
         }
-        self.maybe_classify(config, now);
         self.maybe_nudge(config, now)?;
         Ok(())
     }
@@ -633,33 +667,72 @@ impl TrackerRuntime {
         Ok(())
     }
 
+    fn cancel_classification(&self) {
+        self.inner
+            .classification_epoch
+            .fetch_add(1, Ordering::AcqRel);
+        self.inner.classification_cancel.notify_one();
+    }
+
+    pub fn classification_progress(&self) -> Result<ClassificationProgress, String> {
+        let mut progress = lock(&self.inner.store).pending_progress()?;
+        progress.revision = self.inner.history_revision.load(Ordering::Acquire);
+        progress.running = self.inner.classification_running.load(Ordering::Acquire);
+        progress.message = lock(&self.inner.classification_message).clone();
+        Ok(progress)
+    }
+
+    pub fn classify_now(&self) -> Result<(), String> {
+        if !lock(&self.inner.config).classification_enabled {
+            return Err("Turn on AI categorisation first.".into());
+        }
+        lock(&self.inner.store).request_classification(now_ms())?;
+        self.inner
+            .last_classification_ms
+            .store(0, Ordering::Release);
+        self.start()?;
+        self.publish();
+        Ok(())
+    }
+
     fn maybe_classify(&self, config: &TrackerConfig, now: i64) {
+        let epoch = {
+            let current = lock(&self.inner.config);
+            if *current != *config {
+                return;
+            }
+            self.inner.classification_epoch.load(Ordering::Acquire)
+        };
         if !config.classification_enabled
-            || self.inner.classification_running.load(Ordering::Relaxed)
+            || self.inner.nudge_running.load(Ordering::Acquire)
+            || self.inner.classification_running.load(Ordering::Acquire)
+            || now.saturating_sub(self.inner.last_classification_ms.load(Ordering::Relaxed))
+                < 30_000
         {
             return;
         }
-        let jobs = match self.classification_batch(config, now) {
-            Ok(jobs) if !jobs.is_empty() => jobs,
+        self.inner
+            .last_classification_ms
+            .store(now, Ordering::Release);
+        let result = (|| {
+            let day_start = local_day_start_ms(now, &config.timezone)?;
+            let store = lock(&self.inner.store);
+            if store.ai_cost_since(day_start)? >= config.daily_cost_cap_usd {
+                *lock(&self.inner.classification_message) =
+                    Some("Daily AI budget reached. History will resume tomorrow.".into());
+                return Ok(Vec::new());
+            }
+            let active = lock(&self.inner.engine).current_id();
+            store.interval_batch(now, day_start, active, &config.timezone)
+        })();
+        let blocks = match result {
+            Ok(blocks) if !blocks.is_empty() => blocks,
             Ok(_) => return,
             Err(error) => {
-                self.set_diagnostic(error);
+                *lock(&self.inner.classification_message) = Some(error);
                 return;
             }
         };
-        let day_start = match local_day_start_ms(now, &config.timezone) {
-            Ok(value) => value,
-            Err(error) => {
-                self.set_diagnostic(error);
-                return;
-            }
-        };
-        let current_cost = lock(&self.inner.store)
-            .ai_cost_since(day_start)
-            .unwrap_or(config.daily_cost_cap_usd);
-        if current_cost >= config.daily_cost_cap_usd {
-            return;
-        }
         if self
             .inner
             .classification_running
@@ -668,126 +741,120 @@ impl TrackerRuntime {
         {
             return;
         }
-
+        *lock(&self.inner.classification_message) = None;
+        self.publish();
         let runtime = self.clone();
         let config = config.clone();
         tauri::async_runtime::spawn(async move {
-            let result = runtime.classify_jobs(&config, &jobs).await;
+            // Discard a notification left by an earlier configuration change.
+            let _ = tokio::time::timeout(
+                Duration::ZERO,
+                runtime.inner.classification_cancel.notified(),
+            )
+            .await;
+            if runtime.inner.classification_epoch.load(Ordering::Acquire) != epoch {
+                runtime
+                    .inner
+                    .classification_running
+                    .store(false, Ordering::Release);
+                return;
+            }
+            let result = tokio::select! {
+                biased;
+                _ = runtime.inner.classification_cancel.notified() => Ok(()),
+                result = tokio::time::timeout(Duration::from_secs(90), runtime.classify_intervals(&config, &blocks, epoch)) =>
+                    result.unwrap_or_else(|_| Err("Classification request timed out.".into()))
+            };
             if let Err(error) = result {
-                let keys = jobs.iter().map(|job| job.key.clone()).collect::<Vec<_>>();
-                let retry = now.saturating_add((config.classification_retry_seconds as i64) * 1000);
-                let _ = lock(&runtime.inner.store).defer_classification_jobs(&keys, retry);
-                runtime.set_diagnostic(format!("AI classification is waiting to retry: {error}"));
-            } else {
-                runtime.clear_diagnostic_prefix("AI classification is waiting to retry:");
-                runtime.publish();
+                let _ = lock(&runtime.inner.store).finish_interval_batch(
+                    &blocks,
+                    &BTreeMap::new(),
+                    now_ms(),
+                );
+                *lock(&runtime.inner.classification_message) =
+                    Some(format!("Waiting to retry: {error}"));
             }
             runtime
                 .inner
                 .classification_running
                 .store(false, Ordering::Release);
+            runtime.publish();
         });
     }
 
-    fn classification_batch(
+    async fn classify_intervals(
         &self,
         config: &TrackerConfig,
-        now: i64,
-    ) -> Result<Vec<super::model::ClassificationJob>, String> {
-        if now.saturating_sub(self.inner.last_classification_ms.load(Ordering::Relaxed))
-            < (config.classification_batch_seconds as i64) * 1000
-        {
-            return Ok(Vec::new());
-        }
-        let jobs = lock(&self.inner.store).due_classification_jobs(now, 25)?;
-        // An empty startup scan must not make the first unknown application
-        // wait through a complete batching interval.
-        if !jobs.is_empty() {
-            self.inner
-                .last_classification_ms
-                .store(now, Ordering::Relaxed);
-        }
-        Ok(jobs)
-    }
-
-    async fn classify_jobs(
-        &self,
-        config: &TrackerConfig,
-        jobs: &[super::model::ClassificationJob],
+        blocks: &[super::model::ActivityBlock],
+        epoch: u64,
     ) -> Result<(), String> {
-        let items = jobs
-            .iter()
-            .map(|job| {
-                let mut value = serde_json::json!({
-                    "key": job.key,
-                    "app": job.app_name,
-                    "domain": job.domain,
-                });
-                if config.include_window_titles_in_ai {
-                    value["windowTitle"] = serde_json::json!(job.window_title);
-                }
-                value
-            })
-            .collect::<Vec<_>>();
+        let context = lock(&self.inner.store).batch_context(blocks)?;
+        let registry = crate::ai_models::load_registry()?;
+        let model = ai::resolve_generation_model(
+            &registry,
+            "extract",
+            concrete_model(&config.classification_model).as_deref(),
+        )?;
+        let prompt = classification::batch_prompt(
+            blocks,
+            &context,
+            config.include_window_titles_in_ai,
+            &config.timezone,
+        );
+        let output_limit = model.min_output_tokens.unwrap_or(0).max(1500);
+        // UTF-8 bytes bound ordinary text token counts conservatively; include
+        // framing and cache-write headroom. Catalog prices remain estimates.
+        let input_price = model
+            .pricing
+            .input_per_million
+            .max(model.pricing.cache_write_input_per_million)
+            .max(model.pricing.input_per_million * 1.25);
+        let estimate = ((prompt.len() + classification::PROMPT.len() + 1024) as f64 * input_price
+            + output_limit as f64 * model.pricing.output_per_million)
+            / 1_000_000.0;
+        let reservation = {
+            let current = lock(&self.inner.config);
+            if self.inner.classification_epoch.load(Ordering::Acquire) != epoch
+                || !current.classification_enabled
+            {
+                return Ok(());
+            }
+            let store = lock(&self.inner.store);
+            store.reserve_classification_cost(
+                local_day_start_ms(now_ms(), &config.timezone)?,
+                now_ms(),
+                config.daily_cost_cap_usd,
+                estimate,
+            )?
+        };
+        let Some(reservation) = reservation else {
+            *lock(&self.inner.classification_message) =
+                Some("Daily AI budget reached. History will resume tomorrow.".into());
+            return Ok(());
+        };
         let request = AiGenerateRequest {
             correlation_id: None,
             feature: "extract".into(),
-            model_id: concrete_model(&config.classification_model),
+            model_id: Some(model.id),
             workspace_id: None,
             document_id: None,
-            system: Some(
-                "Classify desktop activities. Return JSON with a `classifications` array. \
-                 Each item must repeat `key`, choose activity from Work, Leisure, or Other, \
-                 and provide a concise subcategory. Work means deliberate professional or \
-                 creative effort; Leisure means entertainment/social browsing; Other means \
-                 utilities or ambiguous activity. Never invent keys."
-                    .into(),
-            ),
+            system: Some(classification::PROMPT.into()),
             messages: vec![AiMessage {
                 role: "user".into(),
-                content: serde_json::to_string(&items)
-                    .map_err(|error| format!("Could not encode classification batch: {error}"))?,
+                content: prompt,
             }],
             response_format: Some("json".into()),
             stream: Some(false),
-            max_output_tokens: Some(1200),
+            max_output_tokens: Some(output_limit),
             temperature: Some(0.0),
-            metadata: Some(serde_json::json!({ "source": "tracker" })),
+            metadata: Some(serde_json::json!({"source":"tracker"})),
             provider_options: None,
         };
         let response = ai::generate_internal(request).await?;
-        let batch = decode_classification_batch(&response)?;
-        let valid_keys = jobs
-            .iter()
-            .map(|job| job.key.as_str())
-            .collect::<std::collections::HashSet<_>>();
-        let mut saved_keys = std::collections::HashSet::new();
-        {
-            let store = lock(&self.inner.store);
-            for answer in batch.classifications {
-                if !valid_keys.contains(answer.key.as_str()) {
-                    continue;
-                }
-                let Ok(activity) = answer.activity.parse::<ActivityCategory>() else {
-                    continue;
-                };
-                if !matches!(
-                    activity,
-                    ActivityCategory::Work | ActivityCategory::Leisure | ActivityCategory::Other
-                ) {
-                    continue;
-                }
-                store.save_classification(
-                    &answer.key,
-                    activity,
-                    answer.subcategory.as_deref(),
-                    &format!("ai:{}", response.model_id),
-                    false,
-                    true,
-                )?;
-                saved_keys.insert(answer.key);
-            }
-            store.record_ai_usage(AiUsageRecord {
+        let store = lock(&self.inner.store);
+        store.settle_classification_cost(
+            reservation,
+            AiUsageRecord {
                 feature: "tracker-classification",
                 model_id: &response.model_id,
                 provider: &response.provider,
@@ -795,28 +862,29 @@ impl TrackerRuntime {
                 input_tokens: response.usage.input_tokens,
                 output_tokens: response.usage.output_tokens,
                 created_at_ms: now_ms(),
-            })?;
-            if !saved_keys.is_empty() {
-                let unresolved = jobs
-                    .iter()
-                    .filter(|job| !saved_keys.contains(&job.key))
-                    .map(|job| job.key.clone())
-                    .collect::<Vec<_>>();
-                if !unresolved.is_empty() {
-                    let retry = now_ms()
-                        .saturating_add((config.classification_retry_seconds as i64) * 1000);
-                    store.defer_classification_jobs(&unresolved, retry)?;
-                }
-            }
+            },
+        )?;
+        if self.inner.classification_epoch.load(Ordering::Acquire) != epoch {
+            return Ok(());
         }
-        if saved_keys.is_empty() {
-            return Err("The model returned no usable classifications.".into());
+        let answers = decode_classification_batch(&response)?;
+        let saved = store.finish_interval_batch(blocks, &answers, now_ms())?;
+        if saved > 0 {
+            self.inner.history_revision.fetch_add(1, Ordering::AcqRel);
         }
+        *lock(&self.inner.classification_message) = if saved == 0 {
+            Some("No usable answers. Waiting to retry.".into())
+        } else {
+            None
+        };
         Ok(())
     }
 
     fn maybe_nudge(&self, config: &TrackerConfig, now: i64) -> Result<(), String> {
-        if !config.nudges_enabled || self.inner.nudge_running.load(Ordering::Relaxed) {
+        if !config.nudges_enabled
+            || self.inner.nudge_running.load(Ordering::Relaxed)
+            || self.inner.classification_running.load(Ordering::Acquire)
+        {
             return Ok(());
         }
         let current = match lock(&self.inner.store).current_block()? {
@@ -1249,13 +1317,13 @@ fn eligible_nudge_window(
 
 fn decode_classification_batch(
     response: &AiGenerateResponse,
-) -> Result<ClassificationBatch, String> {
-    if let Some(json) = &response.json {
-        return serde_json::from_value(json.clone())
-            .map_err(|error| format!("Classification response JSON is invalid: {error}"));
-    }
-    serde_json::from_str(response.text.trim())
-        .map_err(|error| format!("Classification response text is not JSON: {error}"))
+) -> Result<BTreeMap<String, String>, String> {
+    let value = match &response.json {
+        Some(value) => value.clone(),
+        None => serde_json::from_str(response.text.trim())
+            .map_err(|error| format!("Classification response is not JSON: {error}"))?,
+    };
+    classification::decode_labels(value)
 }
 
 fn concrete_model(value: &str) -> Option<String> {
@@ -1317,10 +1385,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[tauri::command]
-pub fn tracker_status(
+pub async fn tracker_status(
     state: tauri::State<'_, TrackerRuntimeState>,
 ) -> Result<TrackerStatus, String> {
-    state.status()
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || state.status())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1363,36 +1434,48 @@ pub fn tracker_end_break(
 }
 
 #[tauri::command]
-pub fn tracker_query(
+pub async fn tracker_query(
     state: tauri::State<'_, TrackerRuntimeState>,
     query: TrackerQuery,
 ) -> Result<ActivityPage, String> {
-    state.runtime()?.query(query)
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.query(query))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tracker_report(
+pub async fn tracker_report(
     state: tauri::State<'_, TrackerRuntimeState>,
     start_ms: i64,
     end_ms: i64,
     timezone: Option<String>,
 ) -> Result<TrackerReport, String> {
-    state.runtime()?.report(start_ms, end_ms, timezone)
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.report(start_ms, end_ms, timezone))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tracker_classifications(
+pub async fn tracker_classifications(
     state: tauri::State<'_, TrackerRuntimeState>,
 ) -> Result<Vec<Classification>, String> {
-    state.runtime()?.classifications()
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.classifications())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
-pub fn tracker_classification_update(
+pub async fn tracker_classification_update(
     state: tauri::State<'_, TrackerRuntimeState>,
     update: ClassificationUpdate,
 ) -> Result<Classification, String> {
-    state.runtime()?.update_classification(update)
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.update_classification(update))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -1589,39 +1672,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn empty_scan_does_not_delay_the_first_classification_job() {
-        let (_directory, runtime) = runtime();
-        let config = TrackerConfig::default();
-        let first_scan = 1_000_000;
-        assert!(runtime
-            .classification_batch(&config, first_scan)
-            .unwrap()
-            .is_empty());
-        assert_eq!(
-            runtime.inner.last_classification_ms.load(Ordering::Relaxed),
-            0
-        );
-
-        let observation = super::super::model::Observation {
-            observed_at_ms: first_scan + 1,
-            idle_seconds: 0,
-            app_name: "Ghostty".into(),
-            bundle_id: Some("com.mitchellh.ghostty".into()),
-            domain: None,
-            window_title: None,
-            mimir_context: None,
-        };
-        lock(&runtime.inner.store)
-            .queue_classification(&observation)
-            .unwrap();
-        let jobs = runtime
-            .classification_batch(&config, first_scan + 1)
-            .unwrap();
-        assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].key, "com.mitchellh.ghostty");
-    }
-
     fn nudge_block(
         id: i64,
         start_ms: i64,
@@ -1738,4 +1788,59 @@ mod tests {
                 .is_none()
         );
     }
+}
+
+#[tauri::command]
+pub async fn tracker_classification_progress(
+    state: tauri::State<'_, TrackerRuntimeState>,
+) -> Result<ClassificationProgress, String> {
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.classification_progress())
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn tracker_classify_now(
+    state: tauri::State<'_, TrackerRuntimeState>,
+) -> Result<(), String> {
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || runtime.classify_now())
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn tracker_correct_activity(
+    state: tauri::State<'_, TrackerRuntimeState>,
+    request: CorrectionRequest,
+) -> Result<CorrectionReceipt, String> {
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = lock(&runtime.inner.store).correct_activity(request)?;
+        runtime
+            .inner
+            .history_revision
+            .fetch_add(1, Ordering::AcqRel);
+        runtime.publish();
+        Ok(result)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn tracker_undo_correction(
+    state: tauri::State<'_, TrackerRuntimeState>,
+    token: String,
+) -> Result<(), String> {
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        lock(&runtime.inner.store).undo_correction(&token)?;
+        runtime
+            .inner
+            .history_revision
+            .fetch_add(1, Ordering::AcqRel);
+        runtime.publish();
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

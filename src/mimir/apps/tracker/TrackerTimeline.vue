@@ -114,7 +114,7 @@
           :class="`legend-${slug(category)}`"
           aria-hidden="true"
         />
-        {{ category }}
+        {{ categoryLabel(category) }}
       </span>
     </footer>
   </section>
@@ -150,7 +150,7 @@ const segments = computed(() => props.blocks
       ...lane,
       clipId: `tracker-segment-${block.id}`,
       shortLabel: String(app || block.activity).slice(0, 28),
-      label: `${block.activity}, ${formatClock(start)}–${formatClock(end)}, ${formatDuration((end - start) / 1000)}${app ? `, ${app}` : ''}`,
+      label: `${categoryLabel(block.activity)}, ${formatClock(start)}–${formatClock(end)}, ${formatDuration((end - start) / 1000)}${app ? `, ${app}` : ''}`,
     }
   })
   .filter(Boolean))
@@ -206,6 +206,10 @@ function slug(value) {
 
 function percent(value) {
   return `${Math.max(0, Math.min(1, Number(value || 0))) * 100}%`
+}
+
+function categoryLabel(category) {
+  return category === 'UNKNOWN' ? 'Pending' : category === 'AFK' ? 'Away' : category
 }
 
 function laneGeometry(activity) {

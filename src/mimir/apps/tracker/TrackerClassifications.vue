@@ -36,17 +36,18 @@
             class="border-b border-rule-light text-[10px]"
             :data-tracker-classification="rule.key"
           >
-            <td class="truncate px-3 py-2 font-mono text-ink-2" :title="rule.key">{{ rule.key }}</td>
+            <td class="truncate px-3 py-2 font-mono text-ink-2" :title="rule.classifiedBy === 'correction' ? rule.subcategory : rule.key">{{ rule.classifiedBy === 'correction' ? rule.subcategory : rule.key }}</td>
             <td class="px-2 py-1.5">
               <TrackerCategorySelect
-                :model-value="draft(rule).activity"
+                :model-value="draft(rule).activity === 'UNKNOWN' ? 'Automatic' : draft(rule).activity"
                 :options="categories"
                 :aria-label="`Category for ${rule.key}`"
-                @update:model-value="patch(rule, { activity: $event })"
+                @update:model-value="patch(rule, { activity: $event === 'Automatic' ? 'UNKNOWN' : $event })"
               />
             </td>
             <td class="px-2 py-1.5">
-              <input autocomplete="off" writingsuggestions="false"
+              <span v-if="rule.classifiedBy === 'correction'" class="text-ink-3">Past and future matches</span>
+              <input v-else autocomplete="off" writingsuggestions="false"
                 :value="draft(rule).subcategory"
                 class="h-7 w-full border border-rule bg-surface px-1.5 text-[10px] text-ink outline-none focus:border-accent"
                 placeholder="Uncategorized"
@@ -81,7 +82,7 @@
       </table>
     </div>
     <footer class="flex min-h-9 items-center border-t border-rule-light px-3 text-[9px] text-ink-4">
-      Saving updates matching history. System intervals (AFK, OFF, Break) are never reclassified.
+      Saving updates matching history. Automatic removes this rule. Away, Off, and Break stay unchanged.
       <span class="ml-auto font-mono">{{ filtered.length }}/{{ rules.length }}</span>
     </footer>
   </section>
@@ -98,7 +99,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['saved'])
-const categories = ['Work', 'Leisure', 'Other', 'UNKNOWN']
+const categories = ['Work', 'Leisure', 'Other', 'Automatic']
 const query = ref('')
 const drafts = reactive({})
 const saving = reactive(new Set())

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { loadIpcFixture } from '../../test/ipcFixtures.js'
 import {
+  correctTrackerActivity, undoTrackerCorrection,
   listenToTrackerChanges,
   listenToTrackerOpen,
   setTrackerEnabled,
@@ -13,6 +14,8 @@ import TrackerApp from './TrackerApp.vue'
 
 vi.mock('../../services/tracker.js', () => ({
   endTrackerBreak: vi.fn(),
+  trackerClassificationProgress: vi.fn().mockResolvedValue({ pending: 0, pendingDays: 0, running: false, revision: 1 }),
+  classifyTrackerNow: vi.fn(), correctTrackerActivity: vi.fn(), undoTrackerCorrection: vi.fn(),
   importArgus: vi.fn(),
   listenToTrackerChanges: vi.fn(),
   listenToTrackerOpen: vi.fn(),
@@ -51,7 +54,7 @@ function mountTracker() {
       stubs: {
         TrackerTimeline: { template: '<div data-timeline />' },
         TrackerOverview: { template: '<div data-overview />' },
-        TrackerLog: { template: '<div data-log />' },
+        TrackerLog: { name: 'TrackerLog', template: '<div data-log />' },
         TrackerClassifications: { template: '<div data-classifications />' },
       },
     },
@@ -73,6 +76,29 @@ describe('TrackerApp', () => {
     vi.mocked(trackerQuery).mockResolvedValue(loadIpcFixture('tracker_query'))
     vi.mocked(trackerReport).mockResolvedValue(loadIpcFixture('tracker_report'))
     vi.mocked(setTrackerEnabled).mockResolvedValue(enabledStatus())
+  })
+
+  it('applies a direct correction, changes its scope atomically, and supports Undo', async () => {
+    vi.mocked(correctTrackerActivity).mockResolvedValueOnce({ token: 'first', affected: 34, scope: 'title' })
+      .mockResolvedValueOnce({ token: 'second', affected: 1, scope: 'occurrence' })
+    vi.mocked(undoTrackerCorrection).mockResolvedValue()
+    const wrapper = mountTracker()
+    await flushPromises()
+    const block = { ...loadIpcFixture('tracker_query').blocks[0], windowTitle: 'A useful page title', domain: 'youtube.com' }
+    wrapper.findComponent({ name: 'TrackerLog' }).vm.$emit('correct', { block, activity: 'Leisure' })
+    await flushPromises()
+    expect(correctTrackerActivity).toHaveBeenLastCalledWith({ blockId: block.id, activity: 'Leisure', scope: null, replaces: null })
+    expect(wrapper.get('[data-tracker-correction-result]').text()).toContain('Updated 34 matching activities.')
+    const button = text => wrapper.findAll('[data-tracker-correction-result] button').find(b => b.text() === text)
+    await button('Change scope').trigger('click')
+    await button('Only this occurrence').trigger('click')
+    await flushPromises()
+    expect(correctTrackerActivity).toHaveBeenLastCalledWith({ blockId: block.id, activity: 'Leisure', scope: 'occurrence', replaces: 'first' })
+    await button('Undo').trigger('click')
+    await flushPromises()
+    expect(undoTrackerCorrection).toHaveBeenCalledWith('second')
+    expect(wrapper.find('[data-tracker-correction-result]').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('renders the native report surface from golden Rust response shapes', async () => {
@@ -161,15 +187,15 @@ describe('TrackerApp', () => {
     wrapper.unmount()
   })
 
-  it('does no report work while disabled and can opt in from the empty state', async () => {
+  it('keeps saved history available with recording off', async () => {
     vi.mocked(trackerStatus)
       .mockResolvedValueOnce(disabledStatus())
       .mockResolvedValue(enabledStatus())
     const wrapper = mountTracker()
     await flushPromises()
 
-    expect(wrapper.get('[data-tracker-enable-empty]').text()).toContain('Enable Tracker')
-    expect(trackerReport).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-tracker-enable-empty]').text()).toContain('Record activity')
+    expect(trackerReport).toHaveBeenCalled()
 
     await wrapper.get('[data-tracker-enable-empty]').trigger('click')
     await flushPromises()

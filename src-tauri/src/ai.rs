@@ -93,12 +93,7 @@ pub(crate) async fn generate_internal(
     }
 
     let registry = load_registry()?;
-    let model_id = request.model_id.as_deref();
-    let model = if model_id.is_none_or(|id| id.trim().is_empty() || id == "auto") {
-        resolve_auto_model(&registry, &request.feature, &key_status(&registry))?
-    } else {
-        resolve_model(&registry, &request.feature, model_id)?
-    };
+    let model = resolve_generation_model(&registry, &request.feature, request.model_id.as_deref())?;
     let provider = registry
         .providers
         .get(&model.provider)
@@ -128,6 +123,18 @@ pub(crate) async fn generate_internal(
         json: parsed.json,
         usage: parsed.usage,
     })
+}
+
+pub(crate) fn resolve_generation_model(
+    registry: &ModelRegistry,
+    feature: &str,
+    model_id: Option<&str>,
+) -> Result<AiModelConfig, String> {
+    if model_id.is_none_or(|id| id.trim().is_empty() || id == "auto") {
+        resolve_auto_model(registry, feature, &key_status(registry))
+    } else {
+        resolve_model(registry, feature, model_id)
+    }
 }
 
 fn resolve_auto_model(

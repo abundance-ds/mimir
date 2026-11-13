@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
   endTrackerBreak,
+  trackerClassificationProgress, classifyTrackerNow, correctTrackerActivity, undoTrackerCorrection,
   importArgus,
   listenToTrackerChanges,
   listenToTrackerOpen,
@@ -71,6 +72,11 @@ export const DEFAULT_TRACKER_STATUS = Object.freeze({
 
 export const useTrackerStore = defineStore('tracker', () => {
   const status = ref(cloneStatus(DEFAULT_TRACKER_STATUS))
+  const classificationProgress = ref({ pending: 0, pendingDays: 0, running: false, message: null })
+  async function refreshClassificationProgress() {
+    const value = await trackerClassificationProgress()
+    if (value) classificationProgress.value = value
+  }
   const initialized = ref(false)
   const loading = ref(false)
   const error = ref('')
@@ -97,6 +103,7 @@ export const useTrackerStore = defineStore('tracker', () => {
           })
         }
         applyStatus(await trackerStatus())
+        await refreshClassificationProgress()
         initialized.value = true
         return status.value
       } catch (cause) {
@@ -150,6 +157,7 @@ export const useTrackerStore = defineStore('tracker', () => {
   }
 
   function onChanged(payload) {
+    void refreshClassificationProgress().catch(cause => { error.value = message(cause) })
     if (payload?.status) applyStatus(payload.status)
     else void refresh().catch(cause => { error.value = message(cause) })
   }
@@ -198,6 +206,8 @@ export const useTrackerStore = defineStore('tracker', () => {
 
   return {
     status,
+    classificationProgress, refreshClassificationProgress,
+    classifyNow: classifyTrackerNow, correctActivity: correctTrackerActivity, undoCorrection: undoTrackerCorrection,
     initialized,
     loading,
     error,

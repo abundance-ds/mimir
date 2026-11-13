@@ -47,7 +47,7 @@
       </div>
     </Teleport>
 
-    <div v-if="tracker.enabled" data-tracker-rangebar class="pane-bar">
+    <div data-tracker-rangebar class="pane-bar">
       <nav class="flex" aria-label="Tracker range">
         <button
           v-for="tab in tabs"
@@ -123,26 +123,24 @@
       </button>
     </div>
 
-    <div v-if="!tracker.enabled" class="grid min-h-0 flex-1 place-items-center px-6 text-center">
-      <div class="max-w-md border-y border-rule py-8">
-        <IconTimeline :size="24" class="mx-auto text-ink-4" />
-        <h2 class="mt-3 text-[12px] font-semibold">Tracker is off</h2>
-        <p class="mt-1 text-[9px] leading-relaxed text-ink-3">
-          Enabling starts the native collector and adds its menu-bar control. Nothing is sampled while off.
-        </p>
-        <button
-          type="button"
-          data-tracker-enable-empty
-          class="mt-4 h-8 border border-accent/40 bg-accent px-3 text-[9px] font-semibold text-accent-ink hover:bg-accent-2"
-          @click="enable"
-        >
-          Enable Tracker
-        </button>
-      </div>
+    <div v-if="!tracker.enabled" class="flex items-center gap-3 border-b border-rule px-3 py-2 text-[10px] text-ink-3">
+      Recording is off. Saved history remains available.
+      <button type="button" data-tracker-enable-empty class="text-accent hover:underline" @click="enable">Record activity</button>
+    </div>
+    <div class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px] text-ink-3" role="status" data-tracker-classification-progress>
+      <span>{{ classificationStatus }}</span>
+      <button type="button" class="ml-auto text-accent hover:underline disabled:opacity-40" :disabled="!tracker.status.config.classificationEnabled || tracker.classificationProgress.running" @click="classifyNow">Classify now</button>
+    </div>
+    <div v-if="correction" class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px]" role="status" data-tracker-correction-result>
+      <span>Updated {{ correction.affected }} matching activities.</span>
+      <button type="button" class="text-accent hover:underline" :disabled="correcting" @click="undoCorrection">Undo</button>
+      <button type="button" class="text-accent hover:underline" @click="scopeOpen = !scopeOpen">Change scope</button>
+      <template v-if="scopeOpen">
+        <button v-for="scope in correctionScopes" :key="scope.value" type="button" class="border border-rule px-2 py-1 hover:bg-chrome-mid disabled:opacity-40" :disabled="correcting || scope.value === correction.scope" @click="changeCorrectionScope(scope.value)">{{ scope.label }}</button>
+      </template>
     </div>
 
     <TrackerClassifications
-      v-if="tracker.enabled"
       v-show="selectedTab === 'classifications'"
       :rules="rules"
       :save-rule="saveClassification"
@@ -150,7 +148,6 @@
     />
 
     <main
-      v-if="tracker.enabled"
       v-show="selectedTab !== 'classifications'"
       class="min-h-0 flex-1 overflow-y-auto"
       data-tracker-report
@@ -179,6 +176,9 @@
             {{ duration(selectedBlock.durationSeconds) }} · {{ selectedBlock.source }}
           </p>
         </div>
+        <div v-if="!['AFK', 'OFF', 'Break'].includes(selectedBlock.activity)" class="mt-2 max-w-[150px]" :inert="correcting">
+          <TrackerCategorySelect :model-value="selectedBlock.activity === 'UNKNOWN' ? 'Pending' : selectedBlock.activity" :options="['Work', 'Leisure', 'Other']" aria-label="Correct activity category" @update:model-value="correctActivity({ block: selectedBlock, activity: $event })" />
+        </div>
         <button
           type="button"
           aria-label="Close block detail"
@@ -193,6 +193,8 @@
       <TrackerLog
         :page="page"
         :search="search"
+        :correcting="correcting"
+        @correct="correctActivity"
         @select="selectedBlock = $event"
         @search="setSearch"
         @page="setOffset"
@@ -215,6 +217,7 @@ import {
 import { useTrackerStore } from '../../stores/tracker.js'
 import TrackerClassifications from './tracker/TrackerClassifications.vue'
 import TrackerLog from './tracker/TrackerLog.vue'
+import TrackerCategorySelect from './tracker/TrackerCategorySelect.vue'
 import TrackerOverview from './tracker/TrackerOverview.vue'
 import TrackerTimeline from './tracker/TrackerTimeline.vue'
 import { moveRangeAnchor, reportRange } from './tracker/trackerDateRange.js'
@@ -248,10 +251,64 @@ const tabs = [
   { id: 'week', label: 'Week' },
   { id: 'month', label: 'Month' },
   { id: 'all', label: 'All' },
-  { id: 'classifications', label: 'Classifications' },
+  { id: 'classifications', label: 'Rules' },
 ]
 const range = computed(() => reportRange(selectedTab.value, anchor.value))
 const rangeTitle = computed(() => formatRangeTitle(selectedTab.value, range.value))
+const correction = ref(null)
+const correctionInput = ref(null)
+const correcting = ref(false)
+const scopeOpen = ref(false)
+const classificationStatus = computed(() => {
+  const progress = tracker.classificationProgress
+  if (!tracker.status.config.classificationEnabled) return 'AI categorisation is off'
+  if (progress.message) return progress.message
+  if (progress.pending) return `${progress.running ? 'Updating history' : 'Pending'} · ${progress.pending} activities across ${progress.pendingDays} days`
+  return 'History is up to date · completed days are classified automatically'
+})
+const correctionScopes = computed(() => [
+  { value: 'occurrence', label: 'Only this occurrence' },
+  ...(correctionInput.value?.block.windowTitle ? [{ value: 'title', label: 'Matching title' }] : []),
+  ...(correctionInput.value?.block.domain ? [{ value: 'website', label: 'Entire website' }] : []),
+  { value: 'app', label: 'Entire app' },
+].filter(scope => !correction.value?.availableScopes || correction.value.availableScopes.includes(scope.value)))
+async function correctActivity(input, scope = null, replaces = null) {
+  if (correcting.value) return
+  correcting.value = true
+  error.value = ''
+  try {
+    const receipt = await tracker.correctActivity({ blockId: input.block.id, activity: input.activity, scope, replaces })
+    correction.value = receipt
+    correctionInput.value = input
+    scopeOpen.value = false
+    if (selectedBlock.value?.id === input.block.id) selectedBlock.value = { ...selectedBlock.value, activity: input.activity }
+    await refreshData({ quiet: true })
+    await tracker.refreshClassificationProgress()
+  } catch (cause) { error.value = message(cause) }
+  finally { correcting.value = false }
+}
+async function changeCorrectionScope(scope) {
+  await correctActivity(correctionInput.value, scope, correction.value.token)
+}
+async function undoCorrection() {
+  if (correcting.value) return
+  correcting.value = true
+  try {
+    await tracker.undoCorrection(correction.value.token)
+    correction.value = null
+    selectedBlock.value = null
+    await refreshData({ quiet: true })
+    await tracker.refreshClassificationProgress()
+  } catch (cause) { error.value = message(cause) }
+  finally { correcting.value = false }
+}
+async function classifyNow() {
+  try {
+    await tracker.classifyNow()
+    await tracker.refreshClassificationProgress()
+  } catch (cause) { error.value = message(cause) }
+}
+
 const statusLine = computed(() => {
   if (!tracker.enabled) return 'Disabled · no collector running'
   if (tracker.mode === 'break') return `Break · ${duration(tracker.status.breakRemainingSeconds || 0)} remaining`
@@ -288,8 +345,11 @@ watch(
 )
 watch(() => tracker.status.revision, () => {
   if (!ready.value || !props.active) return
-  if (selectedTab.value === 'day') void refreshData({ quiet: true })
-  else if (selectedTab.value === 'classifications') void loadClassifications()
+  if (selectedTab.value === 'classifications') void loadClassifications()
+  else if (selectedTab.value === 'day') void refreshData({ quiet: true })
+})
+watch(() => tracker.classificationProgress.revision, () => {
+  if (ready.value && props.active && !['day', 'classifications'].includes(selectedTab.value)) void refreshData({ quiet: true })
 })
 watch(() => props.active, (active) => {
   if (ready.value && active) void refreshAll()
@@ -302,6 +362,7 @@ onMounted(async () => {
   else await refreshData()
   tickTimer = window.setInterval(() => {
     now.value = Date.now()
+    if (props.active) void tracker.refreshClassificationProgress().catch(cause => { error.value = message(cause) })
     if (props.active && tracker.enabled && selectedTab.value === 'day') {
       void refreshData({ quiet: true })
     }
@@ -326,7 +387,6 @@ async function refreshAll() {
 }
 
 async function refreshData({ quiet = false } = {}) {
-  if (!tracker.enabled) return
   const generation = ++refreshGeneration
   if (!quiet) loading.value = true
   error.value = ''
