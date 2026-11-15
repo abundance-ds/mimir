@@ -37,11 +37,12 @@ must never replace or disturb the mounted Editor document and review state.
 
 ## Sidebar and main tabs
 
-- The Sidebar contains the project switcher, Tools, Activities, Files, and
+- The Sidebar contains the project switcher, Tools, Chats, Activities, Files, and
   Settings. Tools and Activities remain open and share one scroll area. Each
   heading and navigation row keeps its height when the available space changes.
   [files.md](files.md) owns the file browser controls.
-- Files is the only collapsible section. Drag its top edge to resize; dragging
+  [chat.md](chat.md) owns conversation navigation and unread behavior.
+- Chats and Files can collapse independently. Drag the Files top edge to resize; dragging
   below half the minimum snaps it closed. `sidebarFilesCollapsed` and
   `sidebarFilesHeight` persist through Settings. Window shrinking limits the
   displayed height without replacing the saved height. Sidebar rail mode

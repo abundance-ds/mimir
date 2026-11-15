@@ -2,22 +2,31 @@
   <section v-if="chat.config.enabled" data-chat-navigation class="chat-navigation" aria-label="Chats" @keydown="navigateRows">
     <template v-if="!collapsed">
       <div class="chat-heading">
-        <span>Chats</span>
+        <button type="button" class="chat-disclosure" data-chat-toggle :aria-expanded="!settings.sidebarChatsCollapsed"
+          aria-controls="sidebar-chat-rooms" :aria-label="settings.sidebarChatsCollapsed ? 'Expand Chats' : 'Collapse Chats'"
+          @click="settings.set('sidebarChatsCollapsed', !settings.sidebarChatsCollapsed)">
+          <span>Chats</span><IconChevronRight v-if="settings.sidebarChatsCollapsed" :size="12" /><IconChevronDown v-else :size="12" />
+        </button>
+        <button v-if="settings.sidebarChatsCollapsed && unreadRooms.length" type="button" class="collapsed-unread"
+          data-chat-unread :aria-label="unreadLabel" :title="unreadLabel" @click="showDirectory('unread')">{{ unreadRooms.length }}</button>
         <button type="button" class="pane-icon-button" aria-label="New channel or message" title="New channel or message" @click="newChat"><IconPlus :size="14" /></button>
       </div>
-      <SidebarRow v-for="room in sidebarRooms" :key="room.id" compact :label="roomLabel(room)"
-        :data-chat-room="room.id" :active="active && chat.activeTarget === room.id" :muted="room.muted"
-        :title="roomLabel(room)" :aria-label="`${roomLabel(room)}${room.unreadCount > 0 ? ', unread messages' : ''}`"
-        @click="openRoom(room)">
-        <IconHash v-if="room.kind === 'channel'" :size="15" /><IconUser v-else :size="15" />
-        <template #label><span :class="{ 'font-semibold': room.unreadCount > 0 }">{{ room.kind === 'channel' ? room.id.slice(1) : roomLabel(room) }}</span></template>
-        <template #trailing><span v-if="room.unreadCount > 0" class="unread-dot" aria-hidden="true" /></template>
-      </SidebarRow>
-      <button v-if="currentProject && !currentChannel" type="button" class="chat-nav-action" data-project-chat-setup
-        :title="`Set up chat for ${currentProject.title}`" @click="showProjectSetup">Set up project chat…</button>
-      <button v-if="unreadRooms.length" type="button" class="chat-nav-action unread-action" data-chat-unread
-        @click="showDirectory('unread')">{{ unreadLabel }}</button>
-      <button type="button" class="chat-nav-action" data-chat-all @click="showDirectory('all')">All chats…</button>
+      <nav v-if="!settings.sidebarChatsCollapsed" id="sidebar-chat-rooms" aria-label="Chat rooms">
+        <button v-if="unreadRooms.length" type="button" class="chat-nav-action unread-action" data-chat-unread
+          :title="unreadLabel" @click="showDirectory('unread')"><span class="nav-icon"><IconInbox :size="16" /></span><span class="nav-label">{{ unreadLabel }}</span><IconChevronRight :size="12" class="nav-end" /></button>
+        <button v-for="room in sidebarRooms" :key="room.id" type="button" class="chat-room"
+          :data-chat-room="room.id" :aria-current="active && chat.activeTarget === room.id ? 'page' : undefined"
+          :class="{ 'is-unread': room.unreadCount > 0 }"
+          :title="roomDescription(room)" :aria-label="`${roomDescription(room)}${room.unreadCount > 0 ? ', unread messages' : ''}`"
+          @click="openRoom(room)">
+          <span class="nav-icon"><IconHash v-if="room.kind === 'channel'" :size="16" /><IconUser v-else :size="16" /></span>
+          <span class="room-copy"><span class="nav-label">{{ roomTitle(room) }}</span><span class="room-context">{{ roomContext(room) }}</span></span>
+          <span v-if="room.unreadCount > 0" class="unread-dot" aria-hidden="true" />
+        </button>
+        <button v-if="currentProject && !currentChannel" type="button" class="chat-nav-action" data-project-chat-setup
+          :title="`Set up chat for ${currentProject.title}`" @click="showProjectSetup"><span class="nav-icon"><IconMessagePlus :size="16" /></span><span class="nav-label">Set up project chat…</span></button>
+        <button type="button" class="chat-nav-action" data-chat-all @click="showDirectory('all')"><span class="nav-icon"><IconMessages :size="16" /></span><span class="nav-label">All chats</span><IconChevronRight :size="12" class="nav-end" /></button>
+      </nav>
     </template>
     <SidebarRow v-else compact label="Chats" :collapsed="true" :active="active" data-chat-rail
       :aria-label="`Chats${unreadRooms.length ? `, ${unreadLabel}` : ''}`" title="Chats" @click="showDirectory(unreadRooms.length ? 'unread' : 'all')">
@@ -29,34 +38,45 @@
         <section ref="dialog" class="chat-directory" role="dialog" aria-modal="true" aria-labelledby="chat-directory-title"
           tabindex="-1" @keydown="dialogKeydown">
           <header class="dialog-header">
-            <h2 id="chat-directory-title">{{ panel === 'project' ? 'Project chat' : filter === 'unread' ? 'Unread chats' : 'All chats' }}</h2>
+            <h2 id="chat-directory-title">{{ panel === 'project' ? 'Project chat' : 'Chats' }}</h2>
+            <button v-if="panel === 'directory'" type="button" class="directory-new" :disabled="busy" title="New channel or message" @click="newChat"><IconPlus :size="14" />New chat</button>
             <button type="button" class="pane-icon-button" aria-label="Close chat list" :disabled="busy" @click="closePanel"><IconX :size="15" /></button>
           </header>
           <template v-if="panel === 'directory'">
             <div class="directory-controls">
-              <div class="directory-filters" aria-label="Chat filter">
-                <button type="button" :aria-pressed="filter === 'unread'" @click="filter = 'unread'">Unread ({{ unreadRooms.length }})</button>
-                <button type="button" :aria-pressed="filter === 'all'" @click="filter = 'all'">All chats</button>
-              </div>
               <label class="sr-only" for="chat-directory-search">Find a chat</label>
-              <input id="chat-directory-search" v-model="query" type="search" placeholder="Find a chat or project…"
-                autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" writingsuggestions="false" />
+              <div class="directory-search"><IconSearch :size="16" aria-hidden="true" />
+                <input id="chat-directory-search" v-model="query" type="search" placeholder="Find a chat or project…"
+                  autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" writingsuggestions="false" />
+              </div>
+            </div>
+            <div class="directory-tabs" aria-label="Chat filter">
+              <button type="button" :aria-pressed="filter === 'all'" @click="filter = 'all'">All chats</button>
+              <button type="button" :aria-pressed="filter === 'unread'" @click="filter = 'unread'">Unread <span>{{ unreadRooms.length }}</span></button>
             </div>
             <p v-if="!chat.connected" class="directory-notice" role="status">{{ connectionText }}</p>
             <div class="directory-list">
               <button v-for="room in visibleRooms" :key="room.id" type="button" class="directory-room" :data-directory-room="room.id"
-                :disabled="busy" @click="openRoom(room)">
-                <span class="room-top"><strong>{{ roomLabel(room) }}</strong><span v-if="room.unreadCount > 0" class="unread-word">Unread</span><time :datetime="room.lastMessageAt || undefined">{{ messageTime(room.lastMessageAt) }}</time></span>
-                <span v-if="channelProjects[room.id]?.length" class="room-project">{{ channelProjects[room.id].join(', ') }}</span>
-                <span class="room-preview">{{ previewText(room) }}</span>
-                <span v-if="room.muted" class="room-project">Muted</span>
+                :class="{ 'is-unread': room.unreadCount > 0 }" :disabled="busy" @click="openRoom(room)">
+                <span class="directory-room-icon"><IconHash v-if="room.kind === 'channel'" :size="20" /><IconUser v-else :size="20" /></span>
+                <span class="directory-room-copy">
+                  <span class="room-top"><strong>{{ roomTitle(room) }}</strong><time :datetime="room.lastMessageAt || undefined">{{ messageTime(room.lastMessageAt) }}</time></span>
+                  <span class="room-project">{{ roomContext(room) }}<span v-if="room.muted" class="room-muted"><IconBellOff :size="11" />Muted</span></span>
+                  <span class="room-bottom"><span class="room-preview">{{ previewText(room) }}</span><span v-if="room.unreadCount > 0" class="unread-word">{{ room.unreadCount }} unread</span></span>
+                </span>
               </button>
-              <p v-if="!filteredRooms.length" class="directory-empty" role="status">{{ query.trim() ? 'No matching chats.' : filter === 'unread' ? 'No unread chats.' : 'No conversations yet. Start a channel or message.' }}</p>
+              <div v-if="!filteredRooms.length" class="directory-empty" role="status">
+                <IconSearch v-if="query.trim()" :size="24" /><IconInbox v-else :size="24" />
+                <p>{{ query.trim() ? 'No matching chats.' : filter === 'unread' ? 'No unread chats.' : 'No conversations yet.' }}</p>
+                <button v-if="query.trim()" type="button" @click="query = ''">Clear search</button>
+                <button v-else-if="filter === 'unread'" type="button" @click="filter = 'all'">View all chats</button>
+                <button v-else type="button" @click="newChat">Start a chat</button>
+              </div>
               <button v-if="visibleRooms.length < filteredRooms.length" type="button" class="directory-more" @click="limit += 50">Show more chats</button>
             </div>
-            <footer class="directory-footer">
-              <button type="button" @click="newChat"><IconPlus :size="14" /> New channel or message</button>
-              <button v-if="currentProject" type="button" @click="showProjectSetup">Project chat…</button>
+            <footer v-if="currentProject" class="directory-footer">
+              <span :title="currentProject.title">{{ currentProject.title }}</span>
+              <button type="button" :disabled="busy" @click="showProjectSetup">{{ currentChannel ? 'Manage project chat' : 'Set up project chat' }}<IconChevronRight :size="12" /></button>
             </footer>
           </template>
           <form v-else class="project-chat-form" @submit.prevent="saveProject">
@@ -83,8 +103,9 @@
 
 <script setup>
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { IconHash, IconMessages, IconPlus, IconUser, IconX } from '@tabler/icons-vue'
+import { IconBellOff, IconChevronDown, IconChevronRight, IconHash, IconInbox, IconMessagePlus, IconMessages, IconPlus, IconSearch, IconUser, IconX } from '@tabler/icons-vue'
 import { useChatStore } from '../../stores/chat.js'
+import { useSettingsStore } from '../../stores/settings.js'
 import { createChatChannel, joinChatChannel, listChatMessages } from '../../services/chat.js'
 import { normalizeChatChannel } from '../../services/projectChats.js'
 import { useProjectChats } from '../composables/useProjectChats.js'
@@ -93,6 +114,7 @@ import SidebarRow from './SidebarRow.vue'
 const props = defineProps({ collapsed: Boolean, active: Boolean })
 const emit = defineEmits(['selectChat', 'newChat'])
 const chat = useChatStore()
+const settings = useSettingsStore()
 const { currentProject, currentChannel, channelProjects, error: projectError, refresh: refreshProjects, save } = useProjectChats(chat)
 const panel = ref(''), filter = ref('unread'), query = ref(''), limit = ref(50)
 const dialog = ref(null), error = ref(''), busy = ref(false)
@@ -132,6 +154,15 @@ function roomLabel(room) {
   if (room.kind === 'channel') return room.id
   return chat.members.find(member => (member.account || member.nick)?.toLowerCase() === room.id.toLowerCase())?.displayName || room.title || room.id
 }
+function roomTitle(room) {
+  if (room.id === '#general') return 'General'
+  return channelProjects.value[room.id]?.join(', ') || roomLabel(room)
+}
+function roomContext(room) {
+  if (room.id === '#general') return 'Team chat'
+  return channelProjects.value[room.id]?.length ? roomLabel(room) : room.kind === 'direct' ? 'Direct message' : 'Team channel'
+}
+function roomDescription(room) { return `${roomTitle(room)}, ${roomContext(room)}` }
 function messageTime(value) {
   if (!value || !Number.isFinite(Date.parse(value))) return ''
   const date = new Date(value)
@@ -232,6 +263,12 @@ async function saveProject() {
 function dialogKeydown(event) {
   if (event.isComposing) return
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closePanel() }
+  const rooms = [...dialog.value.querySelectorAll('[data-directory-room]:not(:disabled)')]
+  const roomIndex = rooms.indexOf(document.activeElement)
+  if (rooms.length && (roomIndex >= 0 || document.activeElement?.id === 'chat-directory-search') && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+    event.preventDefault()
+    rooms[Math.max(0, Math.min(rooms.length - 1, roomIndex + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus()
+  }
   if (event.key !== 'Tab') return
   const items = [...dialog.value.querySelectorAll('button:not(:disabled), input:not(:disabled)')]
   const index = items.indexOf(document.activeElement)
@@ -252,35 +289,70 @@ onUnmounted(() => { previewGeneration++; chat.navigationOpen = false; if (panel.
 </script>
 
 <style scoped>
-.chat-navigation { flex-shrink: 0; min-width: 0; padding-top: 6px; }
-.chat-heading { display: flex; align-items: center; justify-content: space-between; height: 28px; padding-left: 12px; font-size: 11px; color: var(--color-ink-3); }
-.chat-nav-action { display: block; width: 100%; min-height: 24px; padding: 3px 12px; text-align: left; font-size: 11px; color: var(--color-ink-3); overflow-wrap: anywhere; }
-.chat-nav-action:hover { background: var(--color-chrome-mid); color: var(--color-ink); }
-.unread-action { color: var(--color-ink); font-weight: 600; }
-.unread-dot { display: block; width: 6px; height: 6px; margin-right: 8px; border-radius: 50%; background: var(--color-accent); }
+/* Align room icons and labels with the shell; use two lines only for room identity. */
+.chat-navigation { flex-shrink: 0; min-width: 0; padding: 6px 0 4px; }
+.chat-heading { display: flex; align-items: center; height: 28px; color: var(--color-ink-3); }
+.chat-disclosure { display: flex; align-items: center; gap: 4px; align-self: stretch; flex: 1; min-width: 0; padding-left: 12px; text-align: left; font-size: 11px; }
+.chat-disclosure:hover { color: var(--color-ink); }
+.chat-disclosure svg { flex-shrink: 0; }
+.collapsed-unread { min-width: 22px; height: 24px; font-size: 11px; font-weight: 600; color: var(--color-accent); }
+.collapsed-unread:hover { background: var(--color-accent-soft); }
+.chat-nav-action, .chat-room { display: flex; align-items: center; width: 100%; min-width: 0; text-align: left; color: var(--color-ink-2); }
+.chat-nav-action { height: 28px; font-size: 12px; }
+.chat-room { height: 40px; }
+.chat-nav-action:hover, .chat-room:hover { background: var(--color-chrome-mid); color: var(--color-ink); }
+.chat-room[aria-current='page'] { background: var(--color-accent-soft); color: var(--color-ink); }
+.nav-icon { display: grid; place-items: center; width: 28px; margin-left: 12px; margin-right: 8px; flex-shrink: 0; color: var(--color-ink-3); }
+.nav-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-nav-action > .nav-label { flex: 1; }
+.nav-end { margin: 0 10px 0 4px; flex-shrink: 0; color: var(--color-ink-3); }
+.room-copy { display: flex; flex-direction: column; min-width: 0; flex: 1; padding-right: 8px; gap: 1px; font-size: 12px; line-height: 16px; }
+.room-context { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-3); font-size: 10px; line-height: 12px; }
+.is-unread .nav-label, .unread-action { color: var(--color-ink); font-weight: 600; }
+.unread-dot { display: block; flex-shrink: 0; width: 5px; height: 5px; margin-right: 13px; border-radius: 50%; background: var(--color-accent); }
 .rail-dot { position: absolute; top: -2px; right: -4px; margin: 0; }
 .chat-directory-overlay { position: fixed; inset: 0; z-index: 220; display: grid; place-items: center; padding: 16px; background: rgb(0 0 0 / .25); }
-.chat-directory { display: flex; flex-direction: column; width: min(480px, 100%); max-height: calc(100dvh - 32px); min-height: 0; overflow: hidden; border: 1px solid var(--color-rule); border-radius: 4px; background: var(--color-surface); color: var(--color-ink); box-shadow: 0 8px 28px rgb(0 0 0 / .18); }
-.dialog-header { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; padding: 0 12px; }
-h2 { font-size: 13px; font-weight: 600; }
-.directory-controls { padding: 12px; border-bottom: 1px solid var(--color-rule-light); }
+.chat-directory { display: flex; flex-direction: column; width: min(520px, 100%); max-height: min(620px, calc(100dvh - 32px)); min-height: 0; overflow: hidden; border: 1px solid var(--color-rule); border-radius: 6px; background: var(--color-surface); color: var(--color-ink); box-shadow: 0 12px 36px rgb(0 0 0 / .18); }
+.dialog-header { gap: 12px; padding-right: 8px; }
+h2 { flex: 1; font-size: 13px; font-weight: 600; }
+.directory-new { display: flex; align-items: center; gap: 4px; min-height: 28px; padding: 0 6px; font-size: 11px; color: var(--color-ink-2); }
+.directory-new:hover { background: var(--color-chrome-mid); color: var(--color-ink); }
+.directory-controls { padding: 16px 16px 8px; }
+.directory-search { position: relative; color: var(--color-ink-3); }
+.directory-search > svg { position: absolute; top: 10px; left: 10px; pointer-events: none; }
+.directory-search input { padding: 9px 10px 9px 34px; }
+.directory-tabs { display: flex; flex-shrink: 0; gap: 20px; padding: 0 16px; border-bottom: 1px solid var(--color-rule-light); }
+.directory-tabs button { display: flex; align-items: center; gap: 7px; height: 36px; border-bottom: 2px solid transparent; font-size: 12px; color: var(--color-ink-3); }
+.directory-tabs button[aria-pressed='true'] { border-bottom-color: var(--color-accent); color: var(--color-ink); font-weight: 600; }
+.directory-tabs button:hover { color: var(--color-ink); }
+.directory-tabs button span { font-size: 10px; font-variant-numeric: tabular-nums; }
 .directory-filters { display: flex; gap: 4px; margin-bottom: 10px; }
 .directory-filters button { padding: 5px 9px; font-size: 11px; color: var(--color-ink-3); }
 .directory-filters button[aria-pressed='true'] { background: var(--color-accent-soft); color: var(--color-ink); }
 input { width: 100%; padding: 7px 9px; border: 1px solid var(--color-rule); background: var(--color-surface); font-size: 12px; }
-.directory-list { min-height: 0; overflow-y: auto; }
-.directory-room { display: block; width: 100%; padding: 12px 16px; text-align: left; border-bottom: 1px solid var(--color-rule-light); }
-.directory-room:hover { background: var(--color-chrome-high); }
-.room-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
-.room-top strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 12px; }
-.room-top time, .unread-word { font-size: 10px; color: var(--color-ink-3); }
-.unread-word { font-weight: 600; color: var(--color-ink); }
-.room-project { display: block; margin-top: 3px; font-size: 10px; color: var(--color-ink-3); overflow-wrap: anywhere; }
-.room-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--color-ink-2); }
-.directory-empty { padding: 28px 16px; font-size: 12px; color: var(--color-ink-3); }
-.directory-notice { padding: 8px 12px; font-size: 11px; background: var(--color-chrome-high); }
-.directory-footer { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 10px 12px; border-top: 1px solid var(--color-rule); }
-.directory-footer button { display: flex; align-items: center; gap: 5px; font-size: 11px; min-height: 24px; }
+.directory-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.directory-room { display: flex; gap: 12px; width: 100%; padding: 14px 16px; text-align: left; border-bottom: 1px solid var(--color-rule-light); }
+.directory-room:last-of-type { border-bottom: 0; }
+.directory-room:hover, .directory-room:focus-visible { background: var(--color-chrome-high); }
+.directory-room-icon { display: grid; place-items: center; align-self: flex-start; flex-shrink: 0; width: 28px; height: 28px; color: var(--color-ink-3); }
+.directory-room-copy { display: block; flex: 1; min-width: 0; }
+.room-top { display: flex; align-items: baseline; gap: 12px; }
+.room-top strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+.is-unread .room-top strong { font-weight: 650; }
+.room-top time { flex-shrink: 0; font-size: 10px; color: var(--color-ink-3); }
+.room-project { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 2px; font-size: 11px; color: var(--color-ink-3); overflow-wrap: anywhere; }
+.room-muted { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; }
+.room-bottom { display: flex; align-items: baseline; gap: 12px; margin-top: 6px; }
+.room-preview { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 1.5; color: var(--color-ink-2); }
+.unread-word { flex-shrink: 0; font-size: 10px; font-weight: 600; color: var(--color-ink); }
+.directory-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 36px 16px; font-size: 12px; color: var(--color-ink-3); }
+.directory-empty p { color: var(--color-ink); }
+.directory-empty button { min-height: 28px; padding: 0 8px; text-decoration: underline; text-underline-offset: 3px; }
+.directory-notice { padding: 10px 16px; font-size: 11px; background: var(--color-chrome-high); }
+.directory-footer { display: flex; flex-shrink: 0; align-items: center; gap: 12px; padding: 8px 16px; border-top: 1px solid var(--color-rule); background: var(--color-chrome); }
+.directory-footer > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--color-ink-3); }
+.directory-footer button { display: flex; align-items: center; gap: 5px; font-size: 11px; min-height: 28px; }
+.directory-footer button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .directory-more { width: 100%; padding: 10px; font-size: 11px; }
 .directory-error { padding: 10px 16px; font-size: 11px; color: var(--color-rem); overflow-wrap: anywhere; }
 .directory-error button { text-decoration: underline; }

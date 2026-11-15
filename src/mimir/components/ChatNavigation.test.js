@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { useBusinessGraphStore } from '../../stores/businessGraph.js'
 import { useChatStore } from '../../stores/chat.js'
+import { useSettingsStore } from '../../stores/settings.js'
 import ChatNavigation from './ChatNavigation.vue'
 
 const projectsApi = vi.hoisted(() => ({ loadProjectChats: vi.fn(), saveProjectChat: vi.fn() }))
@@ -48,10 +49,57 @@ async function render(props = {}) {
 const click = async selector => { document.querySelector(selector).click(); await flushPromises() }
 
 describe('Chat sidebar and unread directory', () => {
+  it('collapses with the saved setting and keeps unread and new-chat access available', async () => {
+    await render()
+    const settings = useSettingsStore()
+    const set = vi.spyOn(settings, 'set')
+    const toggle = wrapper.get('[data-chat-toggle]')
+    toggle.element.focus()
+    await toggle.trigger('click')
+    expect(set).toHaveBeenCalledWith('sidebarChatsCollapsed', true)
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(toggle.element)
+    expect(wrapper.find('[data-chat-room]').exists()).toBe(false)
+    expect(wrapper.find('[data-chat-all]').exists()).toBe(false)
+    expect(wrapper.get('[data-chat-unread]').attributes('aria-label')).toBe('2 unread chats')
+    await wrapper.get('[data-chat-unread]').trigger('click'); await flushPromises()
+    expect(document.querySelectorAll('[data-directory-room]')).toHaveLength(2)
+    expect(chat.activeTarget).toBe('#general')
+    await click('[aria-label="Close chat list"]')
+    await wrapper.get('[aria-label="New channel or message"]').trigger('click')
+    expect(wrapper.emitted('newChat')).toHaveLength(1)
+    wrapper.unmount()
+    await render()
+    expect(wrapper.get('[data-chat-toggle]').attributes('aria-expanded')).toBe('false')
+    await wrapper.setProps({ collapsed: true })
+    expect(wrapper.find('[data-chat-rail]').exists()).toBe(true)
+    await wrapper.setProps({ collapsed: false })
+    expect(wrapper.find('[data-chat-room]').exists()).toBe(false)
+    await wrapper.get('[data-chat-toggle]').trigger('click')
+    expect(wrapper.findAll('[data-chat-room]')).toHaveLength(2)
+  })
+
+  it('moves from search to rooms with the keyboard and offers a route from an empty unread list', async () => {
+    await render()
+    await wrapper.get('[data-chat-unread]').trigger('click'); await flushPromises()
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    expect(document.activeElement.dataset.directoryRoom).toBe('#website')
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    expect(document.activeElement.dataset.directoryRoom).toBe('#operations')
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }))
+    expect(document.activeElement.dataset.directoryRoom).toBe('#website')
+    chat.targets = chat.targets.map(room => ({ ...room, unreadCount: 0 }))
+    await nextTick()
+    await click('.directory-empty button')
+    expect(document.querySelectorAll('[data-directory-room]')).toHaveLength(3)
+  })
+
   it('shows General and the shared Project room directly, counting chats rather than messages', async () => {
     await render()
     expect(wrapper.findAll('[data-chat-room]').map(row => row.attributes('data-chat-room'))).toEqual(['#general', '#website'])
     expect(wrapper.get('[data-chat-unread]').text()).toBe('2 unread chats')
+    expect(wrapper.get('[data-chat-room="#website"] .nav-label').text()).toBe('Website redesign')
+    expect(wrapper.get('[data-chat-room="#website"] .room-context').text()).toBe('#website')
     await wrapper.get('[data-chat-room="#website"]').trigger('click')
     expect(wrapper.emitted('selectChat')).toEqual([['#website', { messageId: 'first-web' }]])
   })
