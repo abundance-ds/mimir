@@ -25,8 +25,8 @@ store, and the native AI bridge.
 Typing `++` within 320ms triggers a suggestion request. Tab or Right Arrow
 accepts; Alt+Right accepts one word; Up/Down cycles alternatives; Enter
 dismisses and passes through; Escape, another edit, or a pointer press cancels.
-Non-auth failures fall back to local suggestions; authentication errors remain
-visible.
+Authentication and unavailable-model errors remain visible. Other failures
+fall back to local suggestions.
 
 Primary ownership is the CodeMirror ghost extension, `services/ai/ghost.js`,
 and native generation. Models, credentials, and transport are in

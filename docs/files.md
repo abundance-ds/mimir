@@ -51,6 +51,11 @@ Layout and sizing belong to
 - `workspace_files.rs` owns the lazy directory tree, file classification, and
   mutation boundary. The tree includes directories and must not be derived
   from the index.
+- Browser visibility is separate from search exclusions. Output folders
+  (`out`, `build`, `dist`, `coverage`, `target`) appear even when empty or
+  ignored by Git. Their contents load on expansion. Search keeps its existing
+  directory and ignore-file exclusions. The watcher sends output changes to
+  loaded browser folders without rebuilding the index or restarting search.
 - `stores/files.js` owns open tabs and recents. `workspaceFiles.js` owns the
   index, Quick Open's path filter, loaded tree children, and the queue that
   keeps each presentation's native content search separate.

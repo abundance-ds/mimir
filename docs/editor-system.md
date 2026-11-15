@@ -21,6 +21,7 @@ and cleanup. `src/stores/files.js` owns open files and save state.
 - External changes replace only clean buffers. Missing dirty files recover as
   drafts; missing clean files disappear. Graph drafts retain their source identity.
 - `.html`/`.htm` tabs show **Render HTML**; see [Rendered HTML](#rendered-html).
+- AGENTS.md tabs offer an undoable default replacement; [Project instructions](agent-setup.md#project-instructions) owns its template and behavior.
 - Session hydration completes before fallback draft creation, persistence,
   native listeners, file-open draining, and Quit guards.
 - Save, rename, move, and Trash must settle pending Editor writes before paths
@@ -199,6 +200,15 @@ Workbench or native keyboard routing.
   snapshot; Result shows the current review result.
   [Comments](comments.md#discussions-in-a-review) owns clean diff text,
   separate discussion decisions, saved review records, and input drafts.
+- A review transaction supplies CodeMirror's current text-chunk count with its
+  text. Recording an edit must not rebuild the full diff. Text and pending
+  decisions remain synchronous; only persistence can wait.
+- `reviewHistory.js` stores reversible replacements of the baseline and result
+  with comment decisions and text counts. Adjacent typing and deletion join
+  within 500 ms; cursor moves, paste, view changes, and decisions end a group.
+  Version 2 review records use this compact history. The loader converts version
+  1 snapshot stacks without diffing each saved state; old text counts are
+  calculated when restored. Live discussion replies remain outside this history.
 - Pending-change buttons: 12 px icons, accessible names, keyboard activation.
   Split uses a 30 px center strip. Unified floats a compact pair with local text
   clearance. Green/red stay subtle until hover; keyboard focus stays visible.
