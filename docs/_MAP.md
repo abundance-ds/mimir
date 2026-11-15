@@ -24,9 +24,9 @@ topic; other docs link to it.
 | Workbench, navigation, Go to | [workbench-design.md](workbench-design.md) | `src/mimir/components/`, `src/mimir/composables/`, `src/mimir/quickOpenResults.js`, `src/stores/workbench.js`, `src/shared/shortcuts.js` |
 | Tokens, themes, controls | [design-system.md](design-system.md) | `src/shared/styles/`, `src/shared/ui/` |
 | Shell chrome: bars, bands, footers, layers | [chrome-ui.md](chrome-ui.md) | `src/shared/ui/chrome/`, `src/shared/styles/pane-chrome.css`, `src/mimir/paneControls.js`, `src/mimir/paneChromeInventory.js` |
-| Activities, terminals, agents | [activities.md](activities.md), [agent-setup.md](agent-setup.md) | native `activities/`, `activity_commands.rs`, `launchers.rs`, `agent_packages.rs`; renderer Activity stores and surfaces |
+| Activities, terminals, agents | [activities.md](activities.md), [agent-setup.md](agent-setup.md) | native `activities/`, `activity_commands.rs`, `launchers.rs`, `agent_packages.rs`; `bin/pi-mimir*`; renderer Activity stores and surfaces |
 | Files and Project Git | [files.md](files.md) | `file_index*.rs`, `file_open.rs`, `workspace_files.rs`, `git.rs`, `managed_git.rs`; Files Activity and stores |
-| Business graph and Team Git | [business-graph.md](business-graph.md) | native `business_graph/`, `workspace_config.rs`; graph service, store, and app |
+| Business graph, identity, and Team Git | [business-graph.md](business-graph.md) | native `business_graph/`, `graph_identity.rs`, `workspace_config.rs`; graph and identity stores, service, and app |
 | Scribe | [meetings.md](meetings.md) | native `meetings/`, `meeting_filing.rs`; Scribe service, store, and app |
 | Tracker | [tracker.md](tracker.md) | native `tracker/`; Tracker service, store, app, and settings |
 | Editor, diffs, comments | [editor-system.md](editor-system.md), [comments.md](comments.md) | `src/editor/`, file/diff/comment stores; native `document_files.rs`, `document_reviews.rs`, `spelling.rs` |

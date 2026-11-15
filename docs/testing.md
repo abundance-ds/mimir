@@ -4,6 +4,7 @@
 
 ```bash
 bun run test
+node --test bin/*.test.mjs
 bun run build
 bun run docs:check
 bun run check:commands
@@ -39,10 +40,29 @@ include Pi's full-screen renderer, mouse selection, navigation, and small
 trackpad deltas before and after checkpoint restore. This runs
 the real renderer in a browser harness, not the native macOS application.
 
+Terminal image and xterm dependency changes use
+`node scripts/check-terminal-images.mjs` with the same Chrome/Puppeteer options.
+`PI_TUI_MODULE` adds installed Pi image frames, crop/resize, and checkpoint
+recovery between redraws. `TERMINAL_IMAGE_SCREENSHOT` saves the last Pi frame.
+With a Vite server running, `swift scripts/check-terminal-images-webkit.swift`
+runs the shared fixture in a separate macOS WebView. An optional base URL is
+the first argument. These checks cover rendering, upload reuse, image recovery,
+renderer changes, and split transmissions; they do not restart the installed
+Mimir application. The owning contract is [Terminal images](activities.md#terminal-images).
+
 Activity focus changes also use `node scripts/check-activity-focus.mjs` with
 the same Chrome/Puppeteer options. It mounts the real Activity host, store,
 and xterm, then supplies status and background record updates between keyboard
 events. It does not exercise native project restoration or WKWebView focus.
+
+Chat navigation changes use `node scripts/check-chat-navigation.mjs` with the
+same Chrome/Puppeteer options. `CHAT_SCREENSHOT_DIR` selects an existing output
+directory for theme screenshots. The check mounts the real sidebar, Chat
+view, and stores with disposable replies. It checks unread previews, message
+anchors, preserved workspace and Editor state, section collapse, keyboard access, sidebar widths, rail access,
+and narrow dialogs. It does not establish native focus, live server behavior,
+or shared Project link synchronization between machines. The owning contract
+is [Chats](chat.md).
 
 Pi status has an optional check with the installed reporter and terminal
 transport through the native PTY supervisor. It uses scripted lifecycle
@@ -53,10 +73,57 @@ MIMIR_PI_PACKAGE_DIR=/absolute/path/to/@earendil-works/pi-coding-agent \
   cargo test --manifest-path src-tauri/Cargo.toml --lib installed_pi_program_status_tracks_live_pty -- --ignored
 ```
 
+Antigravity has an optional installed-CLI check through the native launcher
+and PTY supervisor. It uses an isolated home and dummy API credential, stops
+at onboarding, and verifies blocking status without a terminal capability
+reply. It does not sign in or call a model:
+
+```bash
+MIMIR_AGY_BINARY=/absolute/path/to/agy \
+  cargo test --manifest-path src-tauri/Cargo.toml --lib installed_antigravity_reports_status_without_terminal_negotiation -- --ignored
+```
+
+Pi Graph completion has a native cross-process test. It calls the real Rust
+Graph handlers through MCP, then exercises the production completion and
+injection code. With an installed Pi package, the same test also starts the
+real CLI through a native PTY in regular and full-screen modes. A test-only
+observer captures prepared prompts before model execution; it uses a temporary
+profile without user credentials.
+
+```bash
+MIMIR_PI_PACKAGE_DIR=/absolute/path/to/@earendil-works/pi-coding-agent \
+  cargo test --manifest-path src-tauri/Cargo.toml --lib pi_graph_completion_uses_native_mcp_data -- --nocapture
+```
+
+The complementary editor check covers Graph, instruction-file context, and
+native skill completion. It uses native-shaped summary fixtures and a
+controlled MCP server for delayed responses and failures. It checks stable
+composer geometry across changing result counts, loading, empty, and error
+states, preserved selection, and stale keyboard/mouse rejection. Pi's `fd`
+binary must be on `PATH`, or set `FD_PATH` to its absolute path:
+
+```bash
+MIMIR_PI_PACKAGE_DIR=/absolute/path/to/@earendil-works/pi-coding-agent \
+  node scripts/check-pi-graph.mjs
+```
+
+These checks make no model requests and do not exercise the native macOS
+WebView. Do not substitute invented search rows for native summary fixtures.
+
 - Tests cannot prove macOS permissions, signed identity, real audio, GitHub
   login, two-machine sync, or installed update behavior.
 
 ## Change routing
+
+Review typing: with `bun run dev` running, use
+`node scripts/check-review-performance.mjs`. It accepts the same `CHROME_PATH`
+and `PUPPETEER_MODULE` settings as the other browser checks. The real review
+component and store run sustained typing in both layouts. The diagnostic
+baseline repeats the old full-diff count; the fixed path must perform no full
+diff builds and must keep compact history. It reports timings without a
+machine-specific pass threshold. `harness/review-performance.html` also supports
+manual typing; `?run` runs the probe. Browser results do not prove native input
+or restart behavior.
 
 | Change | Minimum focused evidence |
 |---|---|
@@ -67,7 +134,7 @@ MIMIR_PI_PACKAGE_DIR=/absolute/path/to/@earendil-works/pi-coding-agent \
 | Files or Git | native index/workspace/Git tests and Files/Editor tests |
 | Scratchpad | `bun run test:scratchpad`; native app checks in [scratchpad.md](scratchpad.md#verification) |
 | Graph | native graph/managed-Git tests, fixtures, and affected app tests |
-| Tracker | native engine/store/report tests and affected app/settings tests |
+| Tracker | native classification/engine/store/report tests, affected renderer tests, and browser checks in [Tracker verification](tracker.md#verification) |
 | Routines or Apps | native owner tests and affected service/store/host tests |
 | AI | native model/provider/transport tests and affected renderer AI tests |
 | Scribe | `bun run check:meetings`, native meeting/audio/detection tests, and affected app tests |

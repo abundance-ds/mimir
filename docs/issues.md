@@ -5,17 +5,78 @@ task scope.
 
 ## Open
 
+- Chat navigation: verify unread-list focus, first-unread positioning, restart
+  recovery, and offline/reconnect behavior in the rebuilt macOS app. Verify
+  a shared Project chat link on two machines and confirm that both reach the
+  same channel. Renderer and browser checks use disposable replies; they do
+  not establish the installed app or live Team synchronization. Behavior is
+  defined in [Chats](chat.md); browser checks are in [testing.md](testing.md).
+
+- Tracker classification: verify permissions, browser title changes,
+  sleep/relaunch, and the selected AI provider in the rebuilt macOS app.
+  Automated tests cover backlog recovery and corrections; browser checks use
+  deterministic replies. See [Tracker verification](tracker.md#verification).
+
+- Rust lint: `cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -D warnings`
+  fails on a needless borrow in `graph_identity.rs::update_manifest`
+  at the `write_bytes_atomic` call. Remove the redundant path borrow.
+
+- Identity: verify first-open setup, Settings, shared organisation sync, and
+  Scribe participant defaults in the rebuilt macOS app. Native tests and
+  browser keyboard/layout checks pass, but do not establish WKWebView behavior.
+  The contract is in [Graph identity](business-graph.md#you-and-organisation).
+
+- Rust formatting: `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`
+  reports existing formatting differences in
+  `src-tauri/src/launchers.rs::parse_pi_models_output`.
+
+- Pi runtime integration (planned): make Pi a managed Mimir dependency without
+  a source fork or changes to the user's global Pi installation. Mimir owns
+  domain operations, validation, stored state, and review; Pi owns agent
+  execution and conversation state. Extend the Pi integration with explicit
+  context selection, commands, and rendering. Keep one capability registry;
+  MCP and the CLI remain adapters for other agents and scripts. Keep the
+  existing MCP transport during this work. Consider RPC when Mimir needs
+  direct conversation control. Agent attachment belongs to
+  [agent-setup.md](agent-setup.md).
+
 - Activity focus: verify the rebuilt macOS app after repeated project switches,
   Editor-to-Main clicks, and return from another app. The first two characters
   must arrive without another click, including during status and background
   session updates. The browser check is in [testing.md](testing.md); the
   mounted-surface constraint belongs to [Activities](activities.md#workspace-projection).
 
-- Rust dependency audit: `bun run check:advisories` reports 15 vulnerabilities
-  in the locked `quinn-proto`, `rustls`, `rustls-webpki`, `webpki-root-certs`,
-  `webpki-roots`, and `zip` versions. The same findings exist before the Gmail
-  text conversion change. Update the affected dependency paths and repeat the
+- Dependency audit: `bun audit --prod` reports the existing `zod@4.4.3`
+  collection-allocation vulnerability (GHSA-mrhx-c7xc-m3w5). `cargo audit`
+  reports 23 vulnerabilities in the unchanged Rust lockfile, including
+  `libsqlite3-sys`, `libz-sys`, `pulldown-cmark`, `quinn-proto`, `quinn-udp`,
+  `rustls`, and `zip`. These dependencies were not added by terminal images.
+  Update the affected dependency paths and repeat the
   [dependency checks](building.md#dependencies-and-licenses) before release.
+
+- Full renderer suite: Files integration has nine failures, Graph integration
+  has one close-confirmation failure, and the Pi extension test cannot resolve
+  `@mariozechner/pi-coding-agent`. These are outside the passing terminal image
+  checks. The separate Live Preview failure is listed below.
+
+- Terminal images: installed-app launch/resume and app-restart checks remain
+  open. The real Pi/browser, native WebView, PTY, and database checks cover the
+  components separately. See [Terminal images](activities.md#terminal-images)
+  and [Testing](testing.md) before updating the pinned xterm beta dependencies.
+
+- Pi Graph references: native macOS verification remains open for `@g:`
+  stable suggestion geometry, keyboard selection after launch/resume,
+  submitted context, and always-on instruction context. Pi preset controls also need a rebuilt native
+  app check after their browser verification.
+  The native contract check uses real Graph handlers, MCP, and the installed
+  Pi CLI through a PTY. The editor check covers controlled failure cases.
+  Neither establishes WebView behavior. The contract is in
+  [Pi Graph references](agent-setup.md#pi-graph-references).
+
+- Antigravity status: verify working, completion, error, approvals, and repeated
+  prompts in the macOS app. The installed-CLI check verifies blocking reports
+  without terminal negotiation; scripted PTY tests cover the remaining states.
+  The contract is in [activities.md](activities.md#agent-status-signals).
 
 - Pi status: native macOS UI verification remains open for the working
   indicator, input dialogs, and repeated prompts after launch/resume. Native
@@ -61,6 +122,8 @@ task scope.
   sandbox blocks the local preview server. Check Settings > CLI tools and
   a disposable workspace in the native app; behavior belongs to
   [agent-setup.md](agent-setup.md#project-instructions).
+  Also check the AGENTS.md default action and Cmd+Z after autosave in the
+  native app; browser keyboard checks do not establish native menu routing.
 
 - Review discussions: visual macOS checks and a real restart check of saved
   review records remain open. See
@@ -111,7 +174,8 @@ task scope.
   transitions, and signed installed-app verification need real-app records.
   See [meetings.md](meetings.md).
 
-- Files sidebar: native verification open for file-drop,
+- Files sidebar: native verification open for output-folder visibility and
+  automatic updates, file-drop,
   workspace-switch-during-search, and click/Return rename-focus.
   See [files.md](files.md#verification).
 
