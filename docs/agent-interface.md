@@ -15,7 +15,9 @@ mimir doctor
 ```
 
 MCP initially advertises only `mimir_state`, `mimir_reveal`, and
-`mimir_propose`; `mimir tools` discloses the rest.
+`mimir_propose`; `mimir tools` discloses the rest. Pi also registers
+`graph_get` as `mimir_graph_get` at startup. Its instruction-file context
+policy belongs to [agent-setup.md](agent-setup.md#pi-graph-references).
 
 ## Public tools
 
@@ -99,7 +101,9 @@ graph_resource_add
 
 `graph_get` returns authored `relations` and a separate read-only
 `bodyReferences` object (outgoing references and backlinks). Do not copy
-derived references into a relation patch. `graph_find` relation filters and
+derived references into a relation patch. `graph_find` summaries include
+`scopeId`, `sourcePath`, and `sourceRevision` so integrations can bind a selected
+record without guessing its filesystem path. `graph_find` relation filters and
 `graph_context` include body-derived connections. Context applies scope and
 sensitive-content restrictions. [Business graph](business-graph.md#inline-links-and-backlinks)
 owns Markdown syntax and editing behavior.

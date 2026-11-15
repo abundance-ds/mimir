@@ -3,10 +3,32 @@
 Mimir detects Codex, Claude, Pi, Gemini, and Antigravity (`agy`) from the
 login-shell `PATH`.
 Presets live in `~/.mimir/launchers.json` and preserve exact argv, environment,
-and working-directory policy (`workspace`, `home`, or custom). On macOS and
+and working-directory policy (`workspace`, `home`, or custom). The preset array
+order in `launchers.json` is the single ordering authority for Go to (`Cmd+P`),
+Go to agent chords (`1`–`9`), New Tab (`Cmd+T`), and agent pickers; Settings
+saves agent presets before terminal presets. On macOS and
 Linux the login-shell `PATH` is used for skill preparation and agent processes
 so desktop launches find runtimes like Node. An explicit preset `env.PATH`
 takes precedence. `~/.mimir/bin` is added to either path.
+
+## Pi launch presets
+
+Multiple named Pi presets share one detected Pi installation. Provider,
+Model, and Thinking controls edit the existing `--provider`, `--model`, and
+`--thinking` argument pairs; there is no separate model configuration store.
+`launcher_list_pi_models` queries authenticated models asynchronously with
+`pi --no-mcp --no-skills --no-prompt-templates --no-themes --no-context-files --list-models`
+on the login-shell `PATH` and parses `stdout` after the table header. Selecting
+a catalog entry writes both `--provider` and `--model` (safe for gateway model
+IDs containing `/`) and updates an untouched default preset title (`Pi N` →
+`Pi · <model>`).
+Unrelated arguments and environment values remain intact. Blank options use
+Pi's defaults. A provider requires a model because Pi ignores a provider-only
+selection. Model ids and provider names remain open text for custom providers.
+
+Saved preset changes apply to new launches. Existing Activities retain their
+recorded launch policy for resume; Pi's own in-session model controls remain
+available.
 
 ## Connection
 
@@ -32,9 +54,12 @@ command does not delete files or clear Mimir Activity history.
 
 Antigravity inherits the Activity URL through its proxy process environment.
 Its separate configuration preserves unrelated entries and refuses a conflicting
-or disabled `mimir_workbench` entry. The shared Scratchpad directory is added
-with `--add-dir`. Existing launcher files are not expanded when the catalog
-changes; the detected catalog remains available for adding presets.
+or disabled `mimir_workbench` entry. Mimir initializes an absent or blank
+configuration file (empty, or only spaces, tabs, and line endings). Invalid
+non-blank configuration blocks launch and stays unchanged.
+The shared Scratchpad directory is added with `--add-dir`. Existing launcher
+files are not expanded when the catalog changes; the detected catalog remains
+available for adding presets.
 
 Antigravity has no automatic resume adapter. Its CLI supports
 `--conversation <id>` but does not accept a caller-selected ID for a new
@@ -42,6 +67,95 @@ session. Until an exact session capture is implemented, Mimir stores the
 transcript without guessing which conversation to resume. The CLI's `/resume`
 picker remains available in a new launch. CLI flags are defined by `agy --help`;
 see the [Antigravity CLI guide](https://antigravity.google/docs/cli-using).
+
+## Pi Graph references
+
+The Pi extension accepts `@g:`, `@g:<query>`, and `@g: <multiword query>` in the
+prompt editor. Completion and submission use one mention grammar. A query
+ends at a line break, another mention, or Markdown punctuation; select a
+record before continuing prose. Literal code, escaped text, and existing
+links do not start Graph completion.
+
+Search uses `graph_find` across mounted scopes; an empty query lists recent
+entries. Native summaries supply source path, scope, and revision. Incompatible
+results produce a visible diagnostic rather than an empty list. The menu
+shows title, kind, and scope, with explicit searching, no-match, and unavailable
+states. Enter and Tab select a record without sending the prompt. **Use as
+text** inserts a literal code span without attaching Graph data; Escape closes
+the menu. An unresolved query remains editable instead of producing repeated
+submission errors.
+
+`bin/pi-mimir-graph-editor.mjs` extends Pi's `CustomEditor` through public APIs.
+Its `SelectList` keeps old rows visible until current search results replace
+them. The menu reserves the configured suggestion count (five by default)
+plus one scroll-indicator row, including loading, empty, and error states.
+Blank padding is not selectable. Updates preserve the highlighted source when
+it remains in the results. Pending searches reject keyboard and mouse
+acceptance; cancelled requests cannot replace current results.
+
+Only an explicit selection enters Pi's native completion path. Pi applies the
+range replacement, cursor update, and undo step; file/command completion stays
+native. Input received during that short completion step follows the inserted
+reference. Selection inserts a standard `mimir://graph/` Markdown link. No Pi
+installation or global keybinding is modified. Pi has one custom-editor slot;
+competing editor-replacement extensions cannot share it with this adapter.
+
+On submission, Graph links outside literal code receive fresh native
+`graph_context` excerpts, one node per link. The prompt carries the snapshot,
+source path, scope, and revision, so steering and queued follow-ups keep their
+own context. References are deduplicated; linked neighbors are not loaded.
+Native context redaction still applies to sensitive records. Excerpts can be
+shortened; full content remains available through `graph_get`.
+
+A prompt accepts at most eight references and 32,000 context characters.
+An unavailable selected record, source mismatch, or failed context request
+blocks submission and restores the text draft if the editor is empty. A newer
+draft is never replaced; the failed prompt remains in Pi's input history.
+Completed selections retain scope and source identity in Pi's branch-local
+session entries; a workspace switch must not substitute a different legacy
+record with the same id.
+Resubmitting an expanded prompt replaces its generated attachment rather than
+adding another copy. This does not restrict ordinary agent Graph access.
+
+`bin/pi-mimir-graph.mjs` owns search, reference parsing, and injection. The
+installer publishes it and the editor adapter beside
+`~/.mimir/pi/mimir-tools.ts` before publishing the extension entry.
+
+### Instruction-file context
+
+Pi registers `mimir_graph_get` at session start from the native `graph_get`
+schema. The agent can pass the id from a `mimir://graph/<id>` link directly;
+no search or manual tool discovery is required.
+
+The **Project context** and **Organisational context** sections in a Pi-loaded
+`AGENTS.md` select references for automatic loading. **Organizational context**
+and the older **Always-on Graph context** heading are also accepted. Headings
+are case-insensitive and can use any ATX level. Each section includes nested
+headings and ends at the next heading of the same or higher level. Keep
+conditional references outside these sections. For example:
+
+```markdown
+## Project context
+- [Our project](mimir://graph/project-id)
+
+## Organisational context
+- [Our company](mimir://graph/company-id)
+
+## Task references
+- For design work, read [Design context](mimir://graph/design-id).
+```
+
+Before each agent run, Pi refreshes up to eight unique references from these
+sections through `graph_context` with `maxNodes: 1`. It injects bounded
+excerpts, with source identity and truncation status. Literal code and comments
+are excluded. `AGENT.md` and `SKILL.md` do not opt into this automatic policy.
+Conditional links remain available for direct reads by the agent.
+
+Automatic loading excludes `record` entries, entries with `sensitive: true`,
+and any redacted context. Full sensitive content requires an explicit
+`graph_get` call. Missing, deleted, unmounted, or failed targets are skipped
+without preventing the run; other available references still load. The
+ordinary prompt-link submission policy above remains separate.
 
 ## Project instructions
 
@@ -55,6 +169,27 @@ default comes from `src/shared/agents-starter.md`; blank or invalid settings
 use that default. Saving or resetting the template never changes existing
 project files. An existing empty `AGENTS.md` also prevents creation. Deleted
 files are created again on the next open, using the current template.
+
+The native renderer fills `{{project_name}}` with the linked Project title,
+or the folder name when no title is available. `{{project_context}}` becomes
+the configured Project link, or empty text. Title lookup is restricted to the
+workspace's configured Graph scope. Rendering reads link metadata only;
+it does not load Graph bodies. `{{organisation_context}}` becomes a link to the
+Company selected by [Graph identity](business-graph.md#you-and-organisation),
+or empty text if none is available. The default places it under
+**Organisational context**, so Pi applies the existing automatic-reference
+rules, including sensitive-content exclusions. Existing project files and
+custom templates stay unchanged. Exact previous defaults gain the organisation
+token and the short skill/Graph usage guide. A user edit prevents this update.
+
+The Editor's AGENTS.md header action uses the current Settings template and
+the document's workspace. Empty documents offer **Insert default**; others
+offer **Reset to default**. The action replaces the complete working text as
+one isolated undo step, keeps line endings, and follows normal autosave.
+It never writes the file directly. A failed lookup or a changed document,
+path, template, or selected tab leaves the current text intact. Reviews and
+read-only views do not offer the action. Editing and undo use the ordinary
+[Editor document model](editor-system.md#document-model).
 
 `agent_instructions.rs` publishes complete contents without replacing an
 existing entry, including symbolic links. Write failures leave the workspace
@@ -72,6 +207,10 @@ The Settings control is `AgentInstructionsSettings.vue` under CLI tools;
 Mimir installs four packaged skills into the Private scope from `skills/`:
 `mimir` (overview), `mimir-config`, `mimir-graph`, and `mimir-meetings`. A test
 keeps the overview's tool list equal to the public tool allowlist.
+
+Pi's native `/skill:name` completion remains in use. Tab accepts a suggestion
+and leaves the prompt editable; Enter can submit a completed command. Mimir
+does not add a separate skill picker or change skill contents.
 
 `mimir run <name>` resolves `agents/<name>/AGENT.md` through the same Activity
 path. Routines can reference agent package names directly.

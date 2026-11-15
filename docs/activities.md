@@ -31,10 +31,18 @@ need a new launch or resume to receive the override.
 
 Pi launches and resumes set `PI_PROGRAM_STATUS=1` in the process environment.
 This is a Mimir-owned launch override; Pi's settings file is not changed.
-Native `program_status.rs` validates OSC 7501 root reports. Child records and
-unsupported or malformed reports cannot replace the Activity state. Mimir
-does not negotiate general protocol support; Pi emits reports without a
-renderer handshake.
+
+Antigravity launches set `AGY_CLI_OSC7501=on` (requires AGY 1.4 or later).
+AGY otherwise waits for a terminal capability reply, which Mimir does not send.
+The override applies only to the child environment; saved presets, custom
+titles, and AGY settings stay unchanged. Existing AGY processes need a new
+launch to receive the override.
+
+Native `program_status.rs` validates OSC 7501 root reports from both agents,
+even without an attached terminal view. Child records and unsupported or
+malformed reports cannot replace the Activity state. Mimir does not negotiate
+general protocol support; these agents emit reports without a renderer
+handshake.
 
 A valid program report takes priority over titles, bells, and legacy progress
 signals until a terminal full reset or a new process. `working`, `done`,
@@ -70,6 +78,41 @@ indentation required). Recovery needs one matching ID in the loaded Graph; it
 uses an in-memory index and does not read files or request data on hover.
 Unloaded records, ambiguous matches, and table-border continuations are not
 recovered.
+
+## Terminal images
+
+`terminalImages.js` owns Kitty inline images and the version-bound bridge to
+the pinned xterm/image-addon beta set. It keeps uploaded data when Pi deletes
+only placements, defers cursor-preserving alternate-screen placements until
+the synchronized frame ends, and keeps tile geometry stable across DOM/WebGL
+and font changes. Public terminal resets also clear uploads and pending decoders.
+Do not update the xterm packages independently. SIXEL,
+iTerm images, animation, filesystem transfers, and multiple placements per
+Kitty image ID are not part of this integration.
+
+Every PTY spawn, including resume, reports `TERM_PROGRAM=mimir` and removes
+inherited outer-terminal identity variables. Pi receives `PI_IMAGE_PROTOCOL=kitty`,
+`PI_HYPERLINKS=1`, and `PI_TRUE_COLOR=1`; explicit preset values for these three
+variables take precedence. Pi settings and its installed package are not changed.
+
+Checkpoint format 2 stores text, painted image tiles, and reusable uploads in
+one JSON envelope. Format 1 remains readable. Image encoding occupies the
+ordered terminal queue so output and resize cannot cross the saved sequence.
+An incomplete control sequence, multipart image, or synchronized frame must
+not advance a checkpoint. Native revision/lease checks and atomic tail
+compaction apply to the complete envelope.
+
+Per terminal, encoded uploads are limited to 16 MiB, decoded placements to
+32 MB, individual images to 8 MiB and 8 megapixels, and pending multipart
+uploads to four. Image snapshots have a 16 MiB payload budget; older omitted
+placements restore as placeholders. Source dimensions are checked before
+pixel decoding; zlib output is limited to 32 MiB. Restore inserts images in
+storage-ID order so memory eviction cannot skip older entries.
+The native checkpoint limit is 48 MiB
+including text and JSON overhead. The raw event tail is 16 MiB so one maximum
+base64 image fits before the first attachment. These limits also apply while
+an Activity is hidden. Data already removed from older text-only checkpoints
+cannot be recovered by the new format.
 
 ## Terminal navigation keys
 
