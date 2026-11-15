@@ -39,3 +39,5 @@ agent tools.
 Native JSON ownership: `src-tauri/src/local_settings.rs` and `persistence.rs`.
 Cross-window ordering is in [ipc.md](ipc.md); Team and workspace setup is in
 [business-graph.md](business-graph.md).
+The local You selection, shared organisation, and skippable first-open form
+are defined in [Graph identity](business-graph.md#you-and-organisation).

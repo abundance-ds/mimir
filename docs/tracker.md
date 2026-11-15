@@ -1,59 +1,122 @@
 # Tracker
 
-Tracker is a first-party, opt-in activity timeline. Disabled by default.
-Collection supported on macOS.
+Tracker is a first-party, opt-in desktop activity timeline. Collection is
+supported on macOS and is disabled by default.
 
 ## State and lifecycle
 
-| State | Meaning |
-|---|---|
-| disabled | No sampling, permission request, AI, notifications, login launch, or menu item |
-| armed | Sampling and eligible classification/nudges run |
-| paused | Tracker remains visible but records an `OFF` interval |
-| break | A persisted manual break runs until its end |
-| needs-access | Window-title collection waits for Accessibility |
-| error/unsupported | Stored history remains available |
-
-- `enabled` and `armed` are separate native config fields. Hiding UI is not
-  disabling.
-- Window close does not stop tracking. Application Quit closes the current
-  interval and checkpoints SQLite.
-- Enabling Tracker adds login launch; disabling removes it but retains data.
+- `enabled` controls recording, permissions, login launch, and the menu item.
+  `armed` pauses recording without hiding Tracker. Closing a window does not
+  stop recording; Quit closes the interval and checkpoints SQLite.
+- `classification_enabled` separately controls background history processing.
+  It can run while recording is off, paused, or waiting for Accessibility.
+  History and corrections remain available with recording off.
+- `break` persists until its end. AFK starts at the observed idle boundary.
+  Pause, shutdown, and relaunch gaps become explicit `OFF` intervals.
+- A foreground change must survive the confirmation window before it splits
+  the timeline. Browsers include the normalized title in their activity key;
+  different pages on one domain must not merge into one interval.
 
 ## Evidence and privacy
 
-- App and bundle identity use `NSWorkspace`; no permission needed.
-- Window titles use Accessibility, capped at 512 characters, requested lazily.
-- Browser domains are separately opt-in (`collect_browser_domains`); only the
-  normalized host is retained.
-- No screenshots, pixels, or full browser URLs.
-- Tracker data is absent from Graph context, Mimir context, and agent tools.
-  Titles enter AI only after explicit opt-in (`include_window_titles_in_ai`).
+- App and bundle identity use `NSWorkspace`. Window titles use Accessibility,
+  capped at 512 characters, with permission requested lazily.
+- Browser-domain collection is separately opt-in; only the normalized host
+  is retained. No screenshots, pixels, or full browser URLs are stored.
+- App names and recorded domains enter classification requests. Titles enter
+  AI only with `include_window_titles_in_ai`. Original observations survive
+  category changes and remain available for retrospective corrections.
+- Tracker has no public agent tools and contributes no automatic Graph or
+  Mimir context. Normal local filesystem authority still applies.
 
-## Timeline and classification
+## Daily classification
 
-- A changed foreground activity must survive the configured confirmation
-  window before it splits the timeline.
-- AFK starts at the observed idle boundary, not at the later sampling tick.
-  Pause, shutdown, and relaunch gaps become explicit `OFF` intervals.
-- Manual rules always beat imported and AI rules. Unknown keys remain visible
-  and durable even when AI classification is off.
-- AI classification and nudges use the normal model and credential policy,
-  bounded batches, durable retries, and one daily cost cap.
-- Reports clip intervals to the exact query range and respect local-day and DST
-  boundaries.
+`classification.rs` owns the interval queue, prompt, correction rules, and
+cost reservations. `runtime.rs` owns scheduling and provider calls.
+
+- Unresolved intervals enter durable `interval_jobs` through SQLite triggers.
+  Automatic work includes closed intervals before the current local day.
+  **Classify now** persists a later cutoff, excluding the live interval.
+- Process oldest eligible work, at most 50 targets from one local day per
+  request. Include up to 150 nearby context intervals. Prompt fields are
+  bounded and flattened to one line: record number first, then local time,
+  duration, app, domain, and permitted title. Output is only a JSON map of
+  record numbers to `work`, `leisure`, or `other`.
+- The `extract` policy selects the normal cheap model. Existing fixed rules
+  run locally. New AI app-wide rules are limited to the single-purpose app
+  families in `fixed_app`; browsers and unfamiliar apps remain contextual.
+  One AI page decision never becomes a website-wide rule.
+- One classification request runs at a time, with at least 30 seconds between
+  starts and a 90-second timeout. No database lock spans a provider request.
+  Missing or invalid answers remain pending with exponential retry delays,
+  capped at one day; retry counts never permanently abandon work.
+- Every batch commits independently. Restart needs no in-memory cursor or
+  repair of claimed jobs. A crash after provider completion but before commit
+  may repeat that request; already committed intervals are not resent.
+- Reserve a conservative catalog-based cost before dispatch; settle it to
+  reported usage on response, even for malformed answers. Lost responses keep
+  their reservation until the budget day ends. Provider billing and catalog
+  prices can differ; this is an estimated budget, not a billing guarantee.
+- Configuration changes cancel the request where possible and invalidate its
+  results. Provider-side billing may continue after cancellation. User
+  corrections and changed evidence always beat an in-flight AI result.
+- Existing drift reminders remain separate from daily classification. New
+  pending intervals do not produce Leisure reminders until classified.
+
+## Corrections and reports
+
+- A category edit defaults to app scope for ordinary apps, or matching title
+  for browsers. Titles match by ASCII case-folding and edge whitespace trim,
+  with domain (or app identity if no domain exists). Generic/short browser
+  titles default to one occurrence.
+- Corrections apply to matching history and future intervals in one transaction.
+  Scope precedence is occurrence, title, website, app. System intervals are
+  never changed. The result provides the affected count and an Undo token.
+- **Change scope** atomically undoes the prior edit and applies its replacement.
+  Undo restores underlying labels, including intervals recorded since the edit,
+  while preserving other rules. A later edit of the same rule invalidates an
+  older Undo token. Rules remain editable in the Rules view. **Automatic**
+  removes a rule, preserves more specific corrections, and returns uncovered
+  intervals to their underlying labels or the AI queue.
+- `tracker_labels` retains labels beneath corrections; it is not a second copy
+  of the observed title/domain evidence. `tracker_rules` is the correction
+  authority. Legacy `classifications` holds existing app/domain rules.
+- Active time is Work + Leisure + Other + Pending (`UNKNOWN` in storage).
+  Away, Break, and Off are separate. The legacy `totalTrackedSeconds` IPC field
+  includes Away and Break, excludes Off, and is not the active-time metric.
+- Reports clip intervals to the exact query range and local-day/DST boundaries.
+  History revisions refresh long-range reports after classification/correction;
+  ordinary sampling does not repeatedly rebuild lifetime reports.
 
 ## Storage and migration
 
-`~/.mimir/tracker/tracker.sqlite` is the WAL-mode authority for configuration,
-intervals, rules, jobs, AI usage, nudges, and imports. A damaged database and
-its sidecars move to a timestamped `.corrupt-<ms>.sqlite` sibling; a newer
-schema fails closed. Disabling never deletes history.
+`~/.mimir/tracker/tracker.sqlite` is the WAL-mode authority. Schema 2 adds
+interval jobs, corrections, original labels, and the manual processing cutoff.
+Migration removes inferred browser rules and requeues their history while
+preserving manual rules and system intervals. It does not reconstruct missing
+page evidence. If recording was disabled in schema 1, migration disables AI
+processing too, preserving the prior no-background-AI behavior until enabled.
 
-Argus import is one idempotent SQLite transaction. It refuses to run while
-Tracker is enabled or the legacy Argus process is live, preserves source files,
-and keeps existing manual Tracker rules.
+Only recognized SQLite corruption enters quarantine. Operational or migration
+errors leave the database in place; newer schemas fail closed. Disabling never
+deletes history. Argus import remains one idempotent transaction, refuses to
+run while recording or legacy Argus is active, and preserves source files.
 
 Native ownership is `src-tauri/src/tracker/`. Renderer ownership is the Tracker
 service, store, app, and Settings panel. `mimir://tracker-changed` is only an
-invalidation; install its listener before reading native status.
+invalidation; install its listener before reading native status. Report reads
+and correction commands run outside the UI thread.
+
+## Verification
+
+Run the native Tracker tests and Tracker app, component, service, store, and
+Settings tests through the wrappers in [testing.md](testing.md). The durable
+queue tests cover a 30-day backlog, repeated restart, partial/stale answers,
+retry delays, budget reservations, migration, and correction/Undo precedence.
+`node scripts/check-tracker.mjs` uses Chrome and the same `PUPPETEER_MODULE` /
+`CHROME_PATH` overrides as the other browser checks. It mounts production
+surfaces with deterministic replies; it makes no provider requests.
+
+The rebuilt macOS app still requires checks for Accessibility, browser-domain
+permission, title changes, sleep/relaunch, and the selected provider. Browser
+and native unit tests do not establish those platform behaviors.

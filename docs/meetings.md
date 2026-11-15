@@ -13,6 +13,11 @@ with its microphone off is not visible to Scribe. Detection polls while
 enabled, replaces listeners after microphone device changes, retries failed
 registration, and clears errors after recovery. Detection end, dismissal,
 disabling, and shutdown remove the owned notification, including a late delivery.
+Recording suppresses native and inline start suggestions and removes existing
+notifications. Occurrences present at Start or detected during recording stay
+consumed until detection ends them. This also applies to Resume and leaves
+microphone observations available for automatic Stop. A queued RECORD action
+opens Scribe without another Start when a meeting is already active.
 
 Scribe saves app exclusions by bundle ID in native configuration. Settings can
 add an exclusion through the native `.app` picker without microphone activity.
@@ -157,6 +162,13 @@ sizes, and checksums. Models download to `~/.mimir/models/stt/` on user action
 and are never bundled.
 
 ## Summary prompts and context
+
+At creation, the native runtime captures the valid [You Person](business-graph.md#you-and-organisation)
+as the initial participant. This applies to prepared meetings and direct
+recording starts, including agent preparation. The captured default survives
+recording continuation; saved participant edits take precedence. Removing You
+stays saved, and changing identity does not modify old meetings. Scribe orders
+participant choices as You, colleagues, then other people.
 
 `src-tauri/resources/meeting-summary-prompts.json` owns the built-in prompts
 for the renderer and native service. The saved format uses its custom prompt;

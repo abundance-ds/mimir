@@ -115,12 +115,19 @@ of scope. Fixture preview: `harness/timesheet.html`.
 Links use Markdown with a Mimir target:
 `[Jon Minton](mimir://graph/jon-minton)`. Mimir generates the target ID; users
 select titles. The stored label remains fallback text. No alias system is used.
-`@` lookup and **Link** work in working notes, the [Home canvas](#project-home),
-and Graph source in the Editor. Lookup ignores case and accents, prefers title
+`@` lookup and **Link** work in working notes and the [Home canvas](#project-home).
+The Editor enables `@` lookup, target resolution, and link opening in Graph
+source and instruction files named `AGENTS.md`, `AGENT.md`, or `SKILL.md`
+(case-insensitive, at any path). Lookup ignores case and accents, prefers title
 and word prefixes, and searches every entry in the selected scopes. Code,
 existing links, escaped text, email addresses, and IME composition do not
-start the menu. Ordinary Markdown files do not enable Graph completion or
-reference checks.
+start the menu. Other Markdown files do not enable Graph completion or
+reference checks. Instruction files remain ordinary text documents; their
+links never create Graph backlinks or derived `references` connections.
+
+Completion keeps focus in the text editor. Arrow keys select a result; Return
+inserts it; Escape closes the menu. Markdown list and quote continuation must
+yield to an active completion menu, including in Source and instruction files.
 
 Rust derives `references` connections from the saved body and Project canvas.
 Repeated links keep separate locations but produce one connection. Removing the
@@ -150,7 +157,7 @@ reload the UI. There is no separate database or persistent index.
 
 ## Product surface
 
-Home, Work, Graph, and Changes share the top navigation.
+Home, Work, Projects, Graph, and Changes share the top navigation.
 [Scribe](meetings.md) owns meeting preparation and filing. Entry details open
 in Editor tabs. **Details** and **Source** share one save queue. Changing views
 waits for pending writes; a conflict keeps the draft and view intact. Details
@@ -229,6 +236,46 @@ all pages of explicitly assigned Project tasks; Graph and Work filters do not
 restrict it. A failure shows **Retry**, not an empty result. Fixture:
 `harness/project-home.html`.
 
+### Projects
+
+Projects has Board and List views over the complete Project catalog in the
+selected scopes. Projects without tasks or local workspace links remain visible.
+Work and Graph filters never restrict this catalog. Search matches Project title,
+summary, tags, status, and linked client names. Client links use `for_company`.
+Client names also come from a complete catalog, not the first entry page.
+
+`projectStatus` records the engagement commitment, independently of issue
+status. Missing means **Not set**. The supported values are:
+
+| Value | Meaning |
+|---|---|
+| `candidate` | Possible project; no active effort to secure it yet. |
+| `pursuing` | Active outreach, discussions, or proposal work. |
+| `contracting` | Intention to proceed; agreement is not final. |
+| `active` | Agreed and current, including engagements with no open tasks. |
+| `on-hold` | Whole project suspended, with an intention to resume. |
+| `done` | Engagement ended; no judgement of success or client satisfaction. |
+| `cancelled` | Proposed project or engagement will not go ahead. |
+
+Board columns follow this order, with Not set first. Rows sort by title. Pointer
+drag changes status only; it does not rank Projects. The status control provides
+keyboard access in both views. Done and Cancelled stay hidden until **Show
+closed** is enabled. Choosing either status filter enables it; disabling it
+clears a closed status filter. View and filters persist independently of Work.
+
+Status edits bind the displayed revision and source path. Clearing status removes
+both `projectStatus` and the legacy `status` field. No task edit changes a Project
+status, and no Project status edit changes its tasks. Creation defaults to Not
+set; creation from a Board column uses that column's status.
+
+Older values display as `warm-lead` → Candidate, `planned` → Active, `waiting` →
+On hold, and `completed` → Done. This is a read mapping, not a file migration.
+Other previous values, including `archived`, remain visible with their stored
+label in the Not set group. An unrelated Details save preserves the old value;
+only a status change writes the new field. `projectStatus` takes precedence over
+legacy `status` in native summaries and renderer views. Fixture:
+`harness/projects.html`.
+
 ### Graph table and Work
 
 Graph has one table: Title, Kind, Project, Created, Updated. Default sort is
@@ -265,8 +312,39 @@ Board column visibility follows task filters but ignores search, so typing does
 not move columns. Undo of a UI close or bulk status change restores the prior
 status and rank only at the saved revision; it never overwrites later edits.
 
-Settings > Graph > You selects the reader’s Person node
-(`businessGraphSelfPersonId`). It drives the `you` token in Work.
+### You and organisation
+
+Identity assigns roles to existing Person and Company records. It adds no
+Graph kinds, accounts, permissions, or separate directory. A Person remains
+visible to everyone who can read its Graph scope.
+
+- `businessGraphSelfPersonId` selects **You** in local settings. Each user can
+  select a different Person from the same shared Graph. It drives Work's
+  `you` filter and [Scribe defaults](meetings.md#summary-prompts-and-context).
+- One optional organisation is a Company id in the Team root's
+  `mimir-team.toml` (`organisation`). Without a connected Team,
+  `businessGraphOrganisationId` is a local selection. A connected Team owns
+  the selection, including None; the local value is not a fallback.
+- A colleague is a Person with `works_at` pointing to that Company and status
+  other than `former`. **You**, colleagues, then other people appear in
+  participant and owner controls. A current former owner remains selectable.
+- Setup and Settings > You & organisation share one form. Setup can be
+  skipped. Choose existing entries or create them in Team, otherwise Private.
+  Saving a Person with an organisation adds the stated `works_at` relation.
+  Person Details also exposes Works at.
+- Old `teamMember` values remain on disk but no longer determine membership.
+  Settings lists unmatched old members for review; no employer is inferred.
+  Each confirmed link uses the current source path and revision.
+
+Team setting writes use the managed repository lock and a manifest revision
+check. They preserve unrelated manifest values and use normal Git sync.
+Missing records display as unavailable and can be cleared. Identity reads all
+mounted people independently of current filters and pagination. Private and
+Team can mount before a workspace exists. Multiple organisations and global
+search ranking are deferred.
+
+Native ownership: `graph_identity.rs`; renderer state: `stores/identity.js`.
+Agent template behavior belongs to [project instructions](agent-setup.md#project-instructions).
 
 Entry Details offers **Work with agent** in More actions. It saves the entry,
 then prepares bounded context for an agent Activity.
