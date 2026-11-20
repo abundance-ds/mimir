@@ -159,46 +159,6 @@ fn set_smart_quotes(app: tauri::AppHandle, enabled: bool) -> Result<(), String> 
     }
 }
 
-#[cfg(target_os = "macos")]
-#[tauri::command]
-fn spell_suggest(word: String) -> Vec<String> {
-    use objc2_app_kit::NSSpellChecker;
-    use objc2_foundation::{NSRange, NSString};
-
-    if word.encode_utf16().count() > 256 {
-        return Vec::new();
-    }
-    let checker = NSSpellChecker::sharedSpellChecker();
-    let ns_word = NSString::from_str(&word);
-
-    let bad = checker.checkSpellingOfString_startingAt(&ns_word, 0);
-    if bad.length == 0 {
-        return vec![];
-    }
-
-    let range = NSRange::new(0, word.encode_utf16().count());
-    let guesses = checker
-        .guessesForWordRange_inString_language_inSpellDocumentWithTag(range, &ns_word, None, 0);
-
-    match guesses {
-        Some(arr) => {
-            let mut out = Vec::new();
-            for i in 0..arr.count() {
-                let s = arr.objectAtIndex(i);
-                out.push(s.to_string());
-            }
-            out
-        }
-        None => vec![],
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-#[tauri::command]
-fn spell_suggest(_word: String) -> Vec<String> {
-    vec![]
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ReadTextResponse {
     path: String,
@@ -1360,7 +1320,7 @@ pub fn run() {
             meetings::commands::meetings_clear_api_key,
             meetings::commands::meetings_install_model,
             meetings::commands::meetings_delete_model,
-            spell_suggest,
+            spelling::spell_suggest,
             spelling::spell_check,
             set_smart_quotes,
             shell_exec::shell_exec,
