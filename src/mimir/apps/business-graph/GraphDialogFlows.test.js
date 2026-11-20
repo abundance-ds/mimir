@@ -356,12 +356,13 @@ describe('Business Graph dialogs', () => {
     expect(document.querySelector('[data-create-tags]').value).toBe('heor')
   })
 
-  it('creates a Project with lean business and context properties', async () => {
+  it.each(['', 'initiative'])('creates a Project with %s status', async status => {
     wrapper = mount(GraphCreateDialog, {
       attachTo: document.body,
       props: {
         open: true,
         initialKind: 'project',
+        initialStatus: status,
         scopes: [
           { id: 'private:local', kind: 'private', root: '/private' },
           { id: 'team:main', kind: 'team', root: '/team' },
@@ -370,6 +371,7 @@ describe('Business Graph dialogs', () => {
     })
     await flushPromises()
 
+    expect(document.querySelector('[data-create-project-status]').textContent).toContain(status ? 'Initiative' : 'None')
     const title = document.querySelector('[data-create-title]')
     title.value = 'New engagement'
     title.dispatchEvent(new Event('input', { bubbles: true }))
@@ -380,7 +382,7 @@ describe('Business Graph dialogs', () => {
     expect(wrapper.emitted('create')[0][0]).toEqual(expect.objectContaining({
       kind: 'project',
       scopeId: 'team:main',
-      properties: {},
+      properties: status ? { projectStatus: status } : {},
     }))
   })
 

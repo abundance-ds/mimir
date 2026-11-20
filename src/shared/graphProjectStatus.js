@@ -1,6 +1,7 @@
-// Project commitments are independent of issue progress.
+// Project categories and engagement stages are independent of issue progress.
 export const PROJECT_STATUSES = Object.freeze([
-  { id: '', label: 'Not set' },
+  { id: '', label: 'None' },
+  { id: 'initiative', label: 'Initiative' },
   { id: 'candidate', label: 'Candidate' },
   { id: 'pursuing', label: 'Pursuing' },
   { id: 'contracting', label: 'Contracting' },
@@ -26,7 +27,7 @@ export function projectStatusOptions(value = '') {
 
 export function projectStatusLabel(node) {
   const value = projectStatus(node)
-  return projectStatusOptions(value).find(option => option.id === value)?.label || 'Not set'
+  return projectStatusOptions(value).find(option => option.id === value)?.label || 'None'
 }
 
 export function projectStatusGroup(node) {

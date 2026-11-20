@@ -107,7 +107,7 @@ async function saveStatus(project, value) {
     if (!project.sourceRevision || !project.sourcePath) throw new Error('Refresh the graph before changing this project.')
     await graph.update({ id: project.id, expectedRevision: project.sourceRevision,
       expectedSourcePath: project.sourcePath, ...projectStatusPatch(value) })
-    if (workspace === graph.projectRoot) feedback.value = `${project.title}: ${PROJECT_STATUSES.find(status => status.id === value)?.label || 'Not set'}`
+    if (workspace === graph.projectRoot) feedback.value = `${project.title}: ${PROJECT_STATUSES.find(status => status.id === value)?.label || 'None'}`
   } catch (cause) {
     if (workspace === graph.projectRoot) error.value = `Could not change ${project.title}. ${graphErrorMessage(cause)}`
   } finally { pending.value.delete(project.id) }

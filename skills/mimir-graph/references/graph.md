@@ -33,8 +33,8 @@ research-question method client-request
 
 Companies use `roles`: `own|client|prospect|partner|vendor`. Assignable People use
 `teamMember: true`, `status: active`. Projects use `projectType` and
-`projectStatus` (schema values, independent of issues). Omit unset
-`projectStatus`; clear both `projectStatus` and legacy `status`. Use tags for topics.
+`projectStatus` (schema values, independent of issues). Omit
+`projectStatus` for None; clear both `projectStatus` and legacy `status`. Use tags for topics.
 
 Issue statuses: `backlog plan in-progress waiting review done cancelled`.
 Priorities: `low normal high urgent`.

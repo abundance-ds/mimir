@@ -594,7 +594,7 @@ describe('GraphInspector', () => {
     wrapper.unmount()
   })
 
-  it('normalizes Project properties when the inspector saves', async () => {
+  it.each(['active', 'initiative'])('saves %s Project status independently of its type', async status => {
     const projectNode = {
       ...project,
       summary: 'Client delivery context.',
@@ -625,14 +625,14 @@ describe('GraphInspector', () => {
     document.querySelector('[data-graph-select-option="client-engagement"]').click()
     await flushPromises()
     await wrapper.get('[aria-label="Project status"]').trigger('click')
-    document.querySelector('[data-graph-select-option="active"]').click()
+    document.querySelector(`[data-graph-select-option="${status}"]`).click()
     await flushPromises()
     await wrapper.get('[data-inspector-save]').trigger('click')
 
     expect(savePayload(wrapper).payload).toEqual(expect.objectContaining({
       setProperties: {
         projectType: 'client-engagement',
-        projectStatus: 'active',
+        projectStatus: status,
       },
       removeProperties: ['status'],
     }))

@@ -12,7 +12,7 @@ describe('Projects Board and List', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     graph = useBusinessGraphStore()
-    graph.nodes = [project('Support', 'active'), project('Prospect', 'candidate'), project('Unclassified', ''),
+    graph.nodes = [project('Support', 'active'), project('Prospect', 'candidate'), project('Unclassified', ''), project('Internal tools', 'initiative'),
       project('Finished', 'done'), project('Withdrawn', 'cancelled'), { id: 'task', kind: 'issue', status: 'waiting' }]
     graph.setSection('projects')
     wrapper = mount(ProjectsView, { attachTo: document.body })
@@ -26,14 +26,16 @@ describe('Projects Board and List', () => {
     await flushPromises()
   }
 
-  it('shows projects without tasks and keeps search and filters through a view switch', async () => {
+  it.each(['active', 'initiative'])('keeps %s projects without tasks through search, filters, and view changes', async status => {
     graph.graphKinds = ['issue']
     graph.graphProjectIds = ['unrelated']
     graph.workProjectId = 'unrelated'
-    expect(wrapper.findAll('[data-board-column]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-board-column]')).toHaveLength(7)
     expect(wrapper.find('[data-project-entry="Support"]').exists()).toBe(true)
+    expect(wrapper.get('[data-board-column="initiative"]').text()).toContain('Internal tools')
+    expect(wrapper.get('[data-board-column="__none__"] h2').text()).toBe('None')
     expect(wrapper.find('[data-project-entry="Finished"]').exists()).toBe(false)
-    await choose('projects-status-filter', 'active')
+    await choose('projects-status-filter', status)
     await wrapper.get('[data-graph-control="projects-view-list"]').trigger('click')
     expect(wrapper.findAll('[data-project-entry]')).toHaveLength(1)
     graph.prepareSearch('does not match')
@@ -52,15 +54,15 @@ describe('Projects Board and List', () => {
     expect(graph.projectFilters.status).toBe('*')
     expect(wrapper.find('[data-project-entry="Finished"]').exists()).toBe(false)
     await wrapper.get('[data-graph-control="projects-show-closed"]').trigger('click')
-    expect(wrapper.findAll('[data-board-column]')).toHaveLength(8)
+    expect(wrapper.findAll('[data-board-column]')).toHaveLength(9)
     expect(wrapper.find('[data-project-entry="Withdrawn"]').exists()).toBe(true)
   })
 
   it('saves only project status with the displayed revision and source path, including clearing it', async () => {
     const update = vi.spyOn(graph, 'update').mockResolvedValue({})
-    await choose('project-entry-status-Support', 'contracting')
+    await choose('project-entry-status-Support', 'initiative')
     expect(update).toHaveBeenLastCalledWith({ id: 'Support', expectedRevision: 'revision-1',
-      expectedSourcePath: '/team/graph/Support.md', setProperties: { projectStatus: 'contracting' }, removeProperties: ['status'] })
+      expectedSourcePath: '/team/graph/Support.md', setProperties: { projectStatus: 'initiative' }, removeProperties: ['status'] })
     await choose('project-entry-status-Support', '')
     expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ setProperties: {}, removeProperties: ['status', 'projectStatus'] }))
     expect(graph.nodes.find(node => node.id === 'task').status).toBe('waiting')
@@ -78,7 +80,7 @@ describe('Projects Board and List', () => {
     expect(wrapper.get('[data-graph-control="project-entry-status-Support"]').text()).toContain('Active')
   })
 
-  it('uses pointer drag to change columns and supports Not set as a destination', async () => {
+  it('uses pointer drag to change columns and supports None as a destination', async () => {
     const update = vi.spyOn(graph, 'update').mockResolvedValue({})
     const card = wrapper.get('[data-project-entry="Support"]')
     const destination = wrapper.get('[data-board-column="__none__"]')

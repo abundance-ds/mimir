@@ -552,8 +552,8 @@ fn query_properties() -> Value {
 fn project_status_schema() -> Value {
     json!({
         "type": "string",
-        "enum": ["candidate", "pursuing", "contracting", "active", "on-hold", "done", "cancelled"],
-        "description": "Project commitment, independent of task status. Omit for Not set. Active includes agreed engagements with no tasks. Done means ended, without judging success. Clear both projectStatus and legacy status to return to Not set."
+        "enum": ["initiative", "candidate", "pursuing", "contracting", "active", "on-hold", "done", "cancelled"],
+        "description": "Project category or engagement stage, independent of task status. Omit for None. Initiative covers internal efforts outside the client engagement stages. Active includes agreed engagements with no tasks. Done means ended, without judging success. Clear both projectStatus and legacy status to return to None."
     })
 }
 

@@ -21,7 +21,7 @@ const app = createApp({
         ['Pursuing', 'Research partnership', 'pursuing', 'Discussing the next study with the research team.', 'north'],
         ['Contracting', 'Outcomes report', 'contracting', 'Scope agreed. Contract terms under review.', 'acme'],
         ['Support', 'Client support', 'active', 'Ongoing support agreement. No current requests.', 'acme'],
-        ['Internal', 'Internal tools', 'active', 'Maintain the tools used across our projects.', ''],
+        ['Internal', 'Internal tools', 'initiative', 'Maintain the tools used across our projects.', ''],
         ['Hold', 'Evidence report', 'on-hold', 'Resume when funding is available.', 'north'],
         ['Unknown', 'New engagement', '', '', ''],
         ['Previous', 'Earlier engagement', 'archived', 'Previous status is retained until reviewed.', 'north'],
@@ -51,7 +51,7 @@ const app = createApp({
         onClearSearch: () => graph.clearSearch(), onSetSection: value => { opened.value = `Section: ${value}` },
         onCreate: () => { opened.value = 'Create project' },
       }),
-      h(ProjectsView, { onOpen: project => { opened.value = project.title }, onCreate: status => { opened.value = `Create: ${status || 'Not set'}` } }),
+      h(ProjectsView, { onOpen: project => { opened.value = project.title }, onCreate: status => { opened.value = `Create: ${status || 'None'}` } }),
       opened.value ? h('output', { style: 'padding:8px;font-size:12px;color:var(--color-ink)' }, opened.value) : null,
     ]
   },

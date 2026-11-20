@@ -533,6 +533,7 @@ fn project_status_round_trips_independently_of_issue_status() {
     let mut node = runtime.get("engagement").unwrap().unwrap();
     assert_eq!(node.compact().status.as_deref(), Some("contracting"));
     for status in [
+        "initiative",
         "candidate",
         "pursuing",
         "contracting",

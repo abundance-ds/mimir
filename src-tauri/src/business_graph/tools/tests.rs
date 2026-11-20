@@ -509,6 +509,7 @@ fn graph_tools_describe_project_commitment_states() {
         assert_eq!(
             status["enum"],
             json!([
+                "initiative",
                 "candidate",
                 "pursuing",
                 "contracting",
@@ -518,7 +519,7 @@ fn graph_tools_describe_project_commitment_states() {
                 "cancelled"
             ])
         );
-        assert!(status["description"].as_str().unwrap().contains("Not set"));
+        assert!(status["description"].as_str().unwrap().contains("None"));
     }
 }
 

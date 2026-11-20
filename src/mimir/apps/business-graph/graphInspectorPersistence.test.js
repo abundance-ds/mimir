@@ -43,7 +43,7 @@ describe('Project status persistence', () => {
     provenance: { sourcePath: '/team/graph/support.md', sourceRevision: 'rev-1' } })
 
   it.each([
-    [{}, ''], [{ status: 'waiting' }, 'on-hold'], [{ projectStatus: 'warm-lead' }, 'candidate'],
+    [{}, ''], [{ projectStatus: 'initiative' }, 'initiative'], [{ status: 'waiting' }, 'on-hold'], [{ projectStatus: 'warm-lead' }, 'candidate'],
     [{ projectStatus: 'planned' }, 'active'], [{ projectStatus: 'completed' }, 'done'],
     [{ projectStatus: 'archived' }, 'archived'], [{ projectStatus: 'custom' }, 'custom'],
   ])('preserves previous or missing status during an unrelated save: %j', (properties, displayed) => {
@@ -57,7 +57,7 @@ describe('Project status persistence', () => {
     expect(payload.removeProperties).not.toContain('projectStatus')
   })
 
-  it('gives projectStatus precedence and clears both fields for Not set', () => {
+  it('gives projectStatus precedence and clears both fields for None', () => {
     const node = project({ status: 'planned', projectStatus: 'pursuing' }), draft = {}
     hydrateInspectorDraft(draft, node)
     expect(draft.projectStatus).toBe('pursuing')
