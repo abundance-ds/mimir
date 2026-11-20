@@ -58,6 +58,9 @@ function pathSessionEntry(file, extra = {}, { discard = false } = {}) {
   return {
     path: file.path,
     ...(file.workspacePath ? { workspacePath: file.workspacePath } : {}),
+    ...(!discard && file.dirty && file.meta?.scratchpad ? {
+      scratchpadBase: typeof file.scratchpadBase === 'string' ? file.scratchpadBase : null,
+    } : {}),
     ...(file.graph ? {
       kind: file.kind,
       graph: discard || !file.dirty

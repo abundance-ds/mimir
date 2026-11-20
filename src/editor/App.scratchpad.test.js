@@ -7,104 +7,111 @@ import App from './App.vue'
 import EditorSurface from './components/workspace/EditorSurface.vue'
 import { useFileStore } from '../stores/files.js'
 import { useScratchpadStore } from '../stores/scratchpad.js'
+import { useDiffStore } from '../stores/diff.js'
+import previousInstructions from '../test/fixtures/agents-starter-before-context-guide.md?raw'
 
 vi.mock('../services/session.js', () => ({ loadSession: vi.fn(async () => null), saveSession: vi.fn(async () => {}) }))
 vi.mock('./nativeMenu.js', () => ({ installNativeEditorMenu: vi.fn(async () => true), shouldInstallNativeEditorMenu: () => false }))
 enableAutoUnmount(afterEach)
 
-const path = '/home/.mimir/scratchpad.md'
+const path = '/work/.mimir/scratchpad.md'
+const otherPath = '/other/.mimir/scratchpad.md'
+function update(content, target = path, external = false) {
+  const store = useScratchpadStore()
+  const history = [...store.get(target).history, { time: store.get(target).history.length + 1, content }]
+  store.apply({ path: target, content, history }, { external })
+}
+
 beforeEach(() => {
   vi.mocked(invoke).mockImplementation(async (command, args) => {
-    if (command === 'read_text_file') return { content: args.path === path ? 'Scratchpad text' : 'Ordinary note' }
+    const store = useScratchpadStore()
+    if (command === 'read_text_file') return { content: store.entries[args.path]?.content ?? 'Ordinary note' }
+    if (command === 'scratchpad_snapshot') return { ...store.get(args.path) }
+    if (command === 'scratchpad_resolve') return [path, otherPath].includes(args.path) ? args.path : null
+    if (command === 'scratchpad_prepare') return `${args.workspace}/.mimir/scratchpad.md`
+    if (command === 'scratchpad_save') return { path: args.path, content: args.content, history: [...store.get(args.path).history, { time: Date.now(), content: args.content }] }
     return null
   })
-  const store = useScratchpadStore()
-  store.path = path
-  store.content = 'Scratchpad text'
-  store.history = [{ time: 1, content: store.content }]
+  update('Scratchpad text')
+  update('Other project text', otherPath)
 })
 
 async function setup() {
   const files = useFileStore()
   await files.openFile(path, 'Scratchpad text', { meta: { scratchpad: true } })
   const scratchpad = files.currentFile
+  await files.openFile(otherPath, 'Other project text', { meta: { scratchpad: true } })
+  const other = files.currentFile
   await files.openFile('/work/ordinary.md', 'Ordinary note')
   const wrapper = mount(App, {
     props: { embedded: true, workspacePath: '/work', workspacePaths: ['/work', '/other'] },
     global: { stubs: { AppHeader: true, AppFooter: true, SettingsDialog: true, NewTabPage: true, InlineAI: true, GitDiffView: true } },
   })
   await flushPromises()
+  await wrapper.vm.mimirOpen('/work/ordinary.md')
   const surface = wrapper.findComponent(EditorSurface)
   expect(surface.vm.getContent()).toBe('Ordinary note')
-  return { wrapper, files, scratchpad, surface, store: useScratchpadStore() }
+  return { wrapper, files, scratchpad, other, surface, store: useScratchpadStore() }
 }
 
-it('keeps a concurrent Scratchpad refresh separate from the project document during a workspace switch', async () => {
-  const { wrapper, scratchpad, surface, store, files } = await setup()
+it('updates a hidden Scratchpad without replacing the destination project document', async () => {
+  const { wrapper, scratchpad, other, surface, files } = await setup()
   const switching = wrapper.setProps({ workspacePath: '/other' })
-  store.content = 'Latest scratchpad text'
+  update('Latest A text', path, true)
   await switching
   await flushPromises()
-  expect(files.currentFile).toBe(scratchpad)
-  expect(scratchpad.content).toBe('Latest scratchpad text')
-  expect(scratchpad.dirty).toBe(false)
-  expect(surface.vm.getContent()).toBe('Latest scratchpad text')
+  expect(files.currentFile).toBe(other)
+  expect(scratchpad).toMatchObject({ content: 'Latest A text', dirty: false })
+  expect(surface.vm.getContent()).toBe('Other project text')
   undo(surface.vm.getView())
   await nextTick()
-  expect(surface.vm.getContent()).not.toContain('Ordinary note')
+  expect(surface.vm.getContent()).not.toContain('Latest A text')
 })
 
-it('keeps a Scratchpad refresh separate from the file shown before a tab switch', async () => {
-  const { scratchpad, surface, store, files } = await setup()
+it('keeps a refresh separate from the file shown before a tab switch', async () => {
+  const { scratchpad, surface, files } = await setup()
   files.setActiveTab(files.openFiles.indexOf(scratchpad))
-  store.content = 'Latest scratchpad text'
+  update('Latest scratchpad text')
   await nextTick()
   expect(files.currentFile).toBe(scratchpad)
-  expect(scratchpad.content).toBe('Latest scratchpad text')
-  expect(scratchpad.dirty).toBe(false)
   expect(surface.vm.getContent()).toBe('Latest scratchpad text')
+  expect(scratchpad.dirty).toBe(false)
 })
 
 it.each([false, true])('retains the Scratchpad view on an external update (background tab: %s)', async background => {
   const { wrapper, scratchpad, surface, store } = await setup()
-  store.content = Array.from({ length: 100 }, (_, index) => `Line ${index + 1}`).join('\n')
+  update(Array.from({ length: 100 }, (_, index) => `Line ${index + 1}`).join('\n'))
   await wrapper.vm.mimirOpen(path)
   await flushPromises()
   const view = surface.vm.getView()
   view.scrollDOM.scrollTop = 420
   if (background) await wrapper.vm.mimirOpen('/work/ordinary.md')
   const scrollToPos = vi.spyOn(surface.vm.$.exposed, 'scrollToPos')
-
-  store.content += '\nAgent addition'
-  store.externalChange++
+  update(store.get(path).content + '\nAgent addition', path, true)
   await flushPromises()
-
-  expect(surface.vm.getContent()).toBe(store.content)
+  expect(surface.vm.getContent()).toBe(store.get(path).content)
   expect(scratchpad.dirty).toBe(false)
   expect(scrollToPos).not.toHaveBeenCalled()
   expect(view.scrollDOM.scrollTop).toBe(420)
 })
 
-it('keeps refresh after workspace selection separate from the outgoing CodeMirror document', async () => {
-  const { wrapper, scratchpad, surface, store, files } = await setup()
-  // Force the refresh between workspace selection and the surface's
-  // post-render document switch. The other test covers the earlier order.
-  const stop = watch(() => files.workspaceScope, () => { store.content = 'Latest scratchpad text' })
+it('keeps a refresh during project selection separate from the outgoing CodeMirror document', async () => {
+  const { wrapper, scratchpad, other, surface, files } = await setup()
+  const stop = watch(() => files.workspaceScope, () => { update('Latest scratchpad text') })
   try {
     await wrapper.setProps({ workspacePath: '/other' })
-    expect(files.currentFile).toBe(scratchpad)
-    expect(scratchpad.content).toBe('Latest scratchpad text')
-    expect(scratchpad.dirty).toBe(false)
-    expect(surface.vm.getContent()).toBe('Latest scratchpad text')
+    expect(files.currentFile).toBe(other)
+    expect(scratchpad).toMatchObject({ content: 'Latest scratchpad text', dirty: false })
+    expect(surface.vm.getContent()).toBe('Other project text')
   } finally { stop() }
 })
 
-it('does not put the other file into Scratchpad undo history', async () => {
-  const { wrapper, scratchpad, surface, store, files } = await setup()
+it('keeps Undo and Redo separate from ordinary files and other Scratchpads', async () => {
+  const { wrapper, scratchpad, surface, files } = await setup()
   await wrapper.vm.mimirOpen(path)
   await wrapper.vm.mimirOpen('/work/ordinary.md')
   files.setActiveTab(files.openFiles.indexOf(scratchpad))
-  store.content = 'Latest scratchpad text'
+  update('Latest scratchpad text')
   await nextTick()
   const view = surface.vm.getView()
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'My new scratchpad text' }, userEvent: 'input.paste' })
@@ -112,22 +119,52 @@ it('does not put the other file into Scratchpad undo history', async () => {
   expect(surface.vm.getContent()).toBe('Latest scratchpad text')
   expect(redo(view)).toBe(true)
   expect(surface.vm.getContent()).toBe('My new scratchpad text')
+  await wrapper.setProps({ workspacePath: '/other' })
+  expect(surface.vm.getContent()).toBe('Other project text')
+  expect(undo(surface.vm.getView())).toBe(false)
 })
 
-it('retains pending Scratchpad typing and undo during a project switch with an external refresh', async () => {
-  const { wrapper, scratchpad, surface, store, files } = await setup()
+it('offers the old instruction clause as a normal diff without changing custom text', async () => {
+  const { wrapper, files } = await setup()
+  const original = previousInstructions + '\nKeep my custom rule.\n'
+  await files.openFile('/work/AGENTS.md', original)
+  await flushPromises()
+  const button = wrapper.findAll('button').find(button => button.text() === 'Review project Scratchpad update')
+  expect(button).toBeTruthy()
+  await button.trigger('click')
+  await flushPromises()
+  expect(files.currentFile.content).toBe(original)
+  const diff = useDiffStore()
+  expect(diff.active).toBe(true)
+  expect(diff.modifiedContent).toContain('MIMIR_SCRATCHPAD_PATH')
+  expect(diff.modifiedContent).toContain('Keep my custom rule.')
+})
+
+it('makes Restore one undoable edit in the owning document', async () => {
+  const { wrapper, surface } = await setup()
+  await wrapper.vm.mimirOpen(path)
+  await flushPromises()
+  wrapper.findComponent({ name: 'ScratchpadBar' }).vm.$emit('replace', 'Restored draft')
+  await flushPromises()
+  expect(surface.vm.getContent()).toBe('Restored draft')
+  expect(undo(surface.vm.getView())).toBe(true)
+  expect(surface.vm.getContent()).toBe('Scratchpad text')
+})
+
+it('retains unsaved typing and Undo while hidden during an external refresh', async () => {
+  const { wrapper, scratchpad, other, surface, files } = await setup()
   await wrapper.vm.mimirOpen(path)
   const view = surface.vm.getView()
   view.dispatch({ changes: { from: 0, insert: 'My edit: ' }, userEvent: 'input.type' })
-  // The draft is authoritative before a project switch or external refresh.
   expect(scratchpad.content).toBe('My edit: Scratchpad text')
   const switching = wrapper.setProps({ workspacePath: '/other' })
-  store.content = 'External scratchpad text'
+  update('External A text', path, true)
   await switching
-  expect(files.currentFile).toBe(scratchpad)
-  expect(scratchpad.content).toBe('My edit: Scratchpad text')
-  expect(scratchpad.dirty).toBe(true)
+  expect(files.currentFile).toBe(other)
+  expect(scratchpad).toMatchObject({ content: 'My edit: Scratchpad text', dirty: true })
+  await wrapper.setProps({ workspacePath: '/work' })
+  await wrapper.vm.mimirOpen(path)
   expect(surface.vm.getContent()).toBe('My edit: Scratchpad text')
-  expect(undo(view)).toBe(true)
+  expect(undo(surface.vm.getView())).toBe(true)
   expect(surface.vm.getContent()).toBe('Scratchpad text')
 })

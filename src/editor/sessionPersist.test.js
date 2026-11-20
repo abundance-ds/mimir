@@ -109,6 +109,15 @@ describe('sessionPersist', () => {
     ])
   })
 
+  it('persists a dirty Scratchpad baseline, but not for clean or discarded text', () => {
+    const file = { path: '/A/.mimir/scratchpad.md', meta: { scratchpad: true }, content: 'Human draft', scratchpadBase: 'Earlier saved text', dirty: true }
+    const state = makeState({ openFiles: ref([file]) })
+    expect(createSessionSnapshot(state).openFiles[0]).toEqual({ path: file.path, content: 'Human draft', dirty: true, scratchpadBase: 'Earlier saved text' })
+    expect(createSessionSnapshot(state, { discardedFiles: [file] }).openFiles[0]).toEqual({ path: file.path })
+    state.openFiles.value[0].dirty = false
+    expect(createSessionSnapshot(state).openFiles[0]).toEqual({ path: file.path })
+  })
+
   it('persists one dirty Graph draft but only identity and mode for clean or discarded Graph tabs', () => {
     const graph = { node: { id: 'note' }, sourceRevision: 'old', draft: { body: 'Unsaved details' }, version: 2 }
     const dirty = { path: '/graph/note.md', kind: 'graph', content: 'Saved raw source', graph, dirty: true }

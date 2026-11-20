@@ -236,7 +236,7 @@ describe('activity runtime store', () => {
       command: '/bin/codex',
       args: ['--sandbox', 'read-only', '--model', 'gpt-5', '-c', 'tui.terminal_title=["app-name","status","activity"]'],
       cwd: '/w',
-      env: {},
+      env: { MIMIR_SCRATCHPAD_PATH: '/w/.mimir/scratchpad.md' },
     })
     const runtime = useActivityRuntimeStore()
     const ended = {
@@ -254,6 +254,7 @@ describe('activity runtime store', () => {
         cwd: '/w',
         env: {
           MIMIR_MCP_URL: 'http://127.0.0.1:17532/mcp?activityId=agent%3Aone&agentId=codex',
+          MIMIR_SCRATCHPAD_PATH: '/legacy/.mimir/scratchpad.md',
         },
       },
       session: {
@@ -290,6 +291,8 @@ describe('activity runtime store', () => {
         }),
       }),
     }), {}, '11111111-1111-4111-8111-111111111111')
+    expect(record.launch.env.MIMIR_SCRATCHPAD_PATH).toBe('/w/.mimir/scratchpad.md')
+    expect(ended.launch.env.MIMIR_SCRATCHPAD_PATH).toBe('/legacy/.mimir/scratchpad.md')
     expect(ended.launch.args.some(arg => arg.startsWith('tui.terminal_title='))).toBe(false)
     const resumedAgain = await runtime.resumePreset({ id: 'codex' }, { ...record, status: 'interrupted' })
     expect(resumedAgain.launch.args.filter(arg => arg.startsWith('tui.terminal_title='))).toHaveLength(1)
@@ -690,7 +693,7 @@ describe('workspace moves', () => {
     api.activitySnapshot.mockResolvedValue({ record: ended, live: false })
     api.resolveLauncher.mockResolvedValue({
       agentId: 'codex', presetId: 'review', resumeStrategy: 'codex',
-      command: '/bin/codex', args: [], cwd: '/destination', env: {},
+      command: '/bin/codex', args: [], cwd: '/destination', env: { MIMIR_SCRATCHPAD_PATH: '/destination/.mimir/scratchpad.md' },
     })
     api.respawnActivity.mockImplementation(async (record, _size, cliSessionId) => ({
       record: { ...record, status: 'idle', session: { runId: 'new-run', cliSessionId } }, live: true,
@@ -712,7 +715,7 @@ describe('workspace moves', () => {
       launch: expect.objectContaining({
         cwd: '/destination',
         args: ['resume', 'exact-thread', '-m', 'recorded-model', '-c', 'key="-Cvalue"', '--sandbox', 'workspace-write', '--cd', '/destination'],
-        env: expect.objectContaining({ CUSTOM: 'preserved', MIMIR_MCP_URL: expect.stringContaining('cwd=%2Fdestination') }),
+        env: expect.objectContaining({ CUSTOM: 'preserved', MIMIR_MCP_URL: expect.stringContaining('cwd=%2Fdestination'), MIMIR_SCRATCHPAD_PATH: '/destination/.mimir/scratchpad.md' }),
       }),
     }), {}, 'exact-thread')
     expect(useActivitiesStore().byId(original.id).workspacePath).toBe('/destination')

@@ -1,6 +1,8 @@
 import { computed, watch } from 'vue'
 import { useProjectHomeStore } from '../../stores/projectHome.js'
 import { loadSession, saveSession } from '../../services/session.js'
+import { resolveScratchpad } from '../../services/scratchpad.js'
+import { scratchpadWorkspace } from '../../shared/scratchpad.js'
 import { createSessionPersist, createSessionSnapshot } from '../sessionPersist.js'
 import { loadSessionEntries, normalizeSessionEntries } from '../sessionRestore.js'
 import { graphSource } from '../../services/businessGraph.js'
@@ -59,6 +61,7 @@ export function useEditorSessionLifecycle({
     )
     const entriesByPath = new Map(restored.entries.filter(entry => entry.path).map(entry => [entry.path, entry]))
     const graphSources = new Map()
+    const scratchpadPaths = new Map()
     const loadedEntries = await loadSessionEntries(restored.entries, async path => {
       const entry = entriesByPath.get(path)
       if (entry.graph || isGraphSourceCandidate(path)) {
@@ -69,7 +72,11 @@ export function useEditorSessionLifecycle({
         // identity until the Graph mount refreshes it; never use a generic save.
         if (entry.graph) return entry.content || ''
       }
-      return readFile(path)
+      if (scratchpadWorkspace(path) && window.__TAURI_INTERNALS__) {
+        const canonical = await resolveScratchpad(path)
+        if (canonical) scratchpadPaths.set(path, canonical)
+      }
+      return readFile(scratchpadPaths.get(path) || path)
     })
     for (const { entry, content, error } of loadedEntries) {
       if (entry.path) {
@@ -80,8 +87,11 @@ export function useEditorSessionLifecycle({
             : source ? graphDocumentState(source)
               : entry.graph ? { ...restoredGraphState(entry.graph), unavailable: true } : null
           if (entry.dirty && source && !entry.graph) graph.sourceRevision = ''
+          const scratchpad = scratchpadPaths.get(entry.path)
           fileManager.restorePath({
-            path: entry.path,
+            path: scratchpad || entry.path,
+            meta: scratchpad ? { scratchpad: true } : null,
+            scratchpadBase: entry.scratchpadBase,
             content: entry.dirty ? entry.content : content,
             savedContent: entry.graph && !source ? null : content,
             dirty: entry.dirty,
@@ -101,7 +111,9 @@ export function useEditorSessionLifecycle({
         fileManager.restoreDraft(entry)
       }
     }
-    fileManager.activateSessionEntry(restored.activeEntry)
+    const activePath = scratchpadPaths.get(restored.activeEntry?.path)
+    fileManager.activateSessionEntry(activePath
+      ? { ...restored.activeEntry, path: activePath } : restored.activeEntry)
     await Promise.all(fileManager.openFiles.map(async file => {
       try {
         const review = await loadReview(reviewKey(file))

@@ -2416,12 +2416,6 @@ mod tests {
             "codex",
             harness.workspace.to_str().unwrap(),
         );
-        let scratchpad_directory = harness
-            .root
-            .path()
-            .join(".mimir")
-            .to_string_lossy()
-            .into_owned();
         let mcp_setting = format!(
             "mcp_servers.mimir_workbench.url={}",
             serde_json::to_string(&scoped_mcp_url).unwrap()
@@ -2432,8 +2426,6 @@ mod tests {
                 "exec",
                 "--model",
                 "gpt 5",
-                "--add-dir",
-                &scratchpad_directory,
                 "-c",
                 &mcp_setting,
                 "-c",
@@ -2446,6 +2438,14 @@ mod tests {
         assert_eq!(
             launch.env.get("MIMIR_TEST_ENV").map(String::as_str),
             Some("kept exactly")
+        );
+        assert_eq!(
+            launch.env.get("MIMIR_SCRATCHPAD_PATH"),
+            Some(
+                &crate::scratchpad::path_at(&harness.workspace.canonicalize().unwrap())
+                    .to_string_lossy()
+                    .into_owned()
+            )
         );
         assert_eq!(
             launch.env.get("MIMIR_MCP_URL").map(String::as_str),

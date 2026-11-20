@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia, storeToRefs } from 'pinia'
 import { ref } from 'vue'
+import { invoke } from '@tauri-apps/api/core'
 import { useEditorSessionLifecycle } from './useEditorSessionLifecycle.js'
 import { useFileStore } from '../../stores/files.js'
 import { graphDocumentState } from '../../stores/graphDocuments.js'
@@ -37,6 +38,80 @@ beforeEach(() => {
   graphSource.mockResolvedValue(document())
 })
 afterEach(() => vi.useRealTimers())
+
+describe('Scratchpad session hydration', () => {
+  const pad = '/A/.mimir/scratchpad.md'
+  beforeEach(() => {
+    window.__TAURI_INTERNALS__ = {}
+    invoke.mockImplementation(async (command, args) => {
+      if (command === 'scratchpad_resolve') return args.path.replace('/alias/', '/A/')
+      if (command === 'scratchpad_snapshot') return { path: args.path, content: 'Agent text written while closed', history: [] }
+      if (command === 'scratchpad_save') {
+        if (args.expected !== 'Agent text written while closed') throw new Error('Scratchpad changed outside the Editor')
+        return { path: args.path, content: args.content, history: [] }
+      }
+      return null
+    })
+  })
+  afterEach(() => { delete window.__TAURI_INTERNALS__ })
+
+  it.each(['Last saved text', '', 'Line one\r\nLine two'])('retains baseline %j across restart and refuses to overwrite an offline change', async baseline => {
+    const before = harness()
+    await before.files.openFile(pad, baseline, { meta: { scratchpad: true } })
+    before.files.updateContent('Unfinished human text')
+    await before.lifecycle.flush()
+    const saved = JSON.parse(JSON.stringify(saveSession.mock.calls.at(-1)[0]))
+    before.lifecycle.dispose()
+    setActivePinia(createPinia())
+    loadSession.mockResolvedValue(saved)
+    const restored = harness()
+    restored.readFile.mockResolvedValue('Agent text written while closed')
+    await restored.lifecycle.hydrate()
+    expect(restored.files.currentFile).toMatchObject({
+      path: pad, meta: { scratchpad: true }, content: 'Unfinished human text', dirty: true,
+      scratchpadBase: baseline, savedContent: 'Agent text written while closed',
+    })
+    await expect(restored.files.save()).rejects.toThrow('changed outside')
+    expect(invoke).toHaveBeenCalledWith('scratchpad_save', { path: pad, content: 'Unfinished human text', expected: baseline })
+    expect(restored.files.currentFile.content).toBe('Unfinished human text')
+    restored.lifecycle.dispose()
+  })
+
+  it.each([undefined, null, { malformed: true }])('requires a decision for an unknown old baseline (%j)', async scratchpadBase => {
+    loadSession.mockResolvedValue({ openFiles: [{ path: pad, content: 'Recovered draft', dirty: true, scratchpadBase }] })
+    const { files, lifecycle, readFile } = harness()
+    readFile.mockResolvedValue('Agent text written while closed')
+    await lifecycle.hydrate()
+    expect(files.currentFile.scratchpadBase).toBeNull()
+    await expect(files.save()).rejects.toThrow('last saved text')
+    expect(invoke.mock.calls.some(([command]) => command === 'scratchpad_save')).toBe(false)
+    expect(files.currentFile).toMatchObject({ path: pad, content: 'Recovered draft', dirty: true })
+    lifecycle.dispose()
+  })
+
+  it('restores the selected Scratchpad through its canonical project path', async () => {
+    loadSession.mockResolvedValue({ openFiles: [{ path: '/alias/.mimir/scratchpad.md' }, { path: '/B/note.md' }], activeFileIndex: 0 })
+    const { files, lifecycle } = harness()
+    await lifecycle.hydrate()
+    expect(files.currentFile.path).toBe(pad)
+    expect(files.currentFile.meta.scratchpad).toBe(true)
+    lifecycle.dispose()
+  })
+
+  it('recovers a missing project as a draft without changing another project', async () => {
+    loadSession.mockResolvedValue({ openFiles: [
+      { path: pad, content: 'Do not lose this draft', dirty: true, scratchpadBase: 'Old' },
+      { path: '/B/.mimir/scratchpad.md' },
+    ] })
+    const { files, lifecycle, readFile } = harness()
+    readFile.mockImplementation(async path => { if (path === pad) throw new Error('Missing project'); return 'B text' })
+    await lifecycle.hydrate()
+    expect(files.openFiles[0]).toMatchObject({ path: null, content: 'Do not lose this draft', dirty: true })
+    expect(files.openFiles[0].meta?.scratchpad).not.toBe(true)
+    expect(files.openFiles[1]).toMatchObject({ path: '/B/.mimir/scratchpad.md', content: 'B text', meta: { scratchpad: true } })
+    lifecycle.dispose()
+  })
+})
 
 describe('Graph session hydration', () => {
   it('restores an ordinary draft with the disk text as its saved baseline', async () => {

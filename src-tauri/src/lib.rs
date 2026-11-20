@@ -63,7 +63,6 @@ fn complete_windowless_meeting_quit(
 pub mod activities;
 mod activity_commands;
 mod agent_instructions;
-mod graph_identity;
 pub mod agent_packages;
 mod ai;
 mod ai_keys;
@@ -83,6 +82,7 @@ pub mod file_index;
 mod file_index_commands;
 mod file_open;
 mod git;
+mod graph_identity;
 mod html_preview;
 #[cfg(test)]
 mod ipc_fixtures;
@@ -1076,6 +1076,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             configure_macos_text_input();
 
+            scratchpad::initialize(app.handle().clone());
             mimir_cli::install().map_err(std::io::Error::other)?;
             let meeting_engine =
                 meetings::native::bootstrap_native_meeting_engine_for_user(app.handle())
@@ -1189,6 +1190,7 @@ pub fn run() {
             scratchpad::scratchpad_save,
             scratchpad::scratchpad_resolve,
             scratchpad::scratchpad_prepare,
+            scratchpad::scratchpad_migration,
             ai::ai_config_dir,
             ai::ai_model_registry,
             ai::ai_key_status,

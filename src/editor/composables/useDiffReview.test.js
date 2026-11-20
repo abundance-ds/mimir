@@ -115,14 +115,14 @@ describe('useDiffReview proposal responses', () => {
 
   it('preserves Scratchpad history when completing a closed-file review', async () => {
     const { diffStore, review } = makeReviewHarness()
-    diffStore.activateBatch({ fileList: [{ path: '/shared/scratchpad.md', original: 'Old', modified: 'New', proposalId: 'p-pad' }] })
+    diffStore.activateBatch({ fileList: [{ path: '/project/.mimir/scratchpad.md', original: 'Old', modified: 'New', proposalId: 'p-pad' }] })
     diffStore.decideRemainingChanges('accept')
     invoke.mockImplementation(async command => {
       if (command === 'read_text_file') return { content: 'Old' }
-      if (command === 'scratchpad_resolve') return '/shared/scratchpad.md'
+      if (command === 'scratchpad_resolve') return '/project/.mimir/scratchpad.md'
     })
     expect(await review.onDiffFinish()).toEqual({ ok: true })
-    expect(invoke).toHaveBeenCalledWith('scratchpad_save', { content: 'New', expected: 'Old' })
+    expect(invoke).toHaveBeenCalledWith('scratchpad_save', { path: '/project/.mimir/scratchpad.md', content: 'New', expected: 'Old' })
     expect(invoke).not.toHaveBeenCalledWith('document_file_write', expect.anything())
   })
 

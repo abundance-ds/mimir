@@ -2,6 +2,7 @@ import { ref, computed } from 'vue'
 import { defineStore } from 'pinia'
 import { useScratchpadStore } from './scratchpad.js'
 import { resolveScratchpad } from '../services/scratchpad.js'
+import { scratchpadWorkspace } from '../shared/scratchpad.js'
 import { openFileDialog, saveFileDialog, saveFile, readFile } from '../services/fileSystem.js'
 import { SAVE_STATE } from '../shared/saveState.js'
 import { getGraphNode, graphSource, saveGraphSource } from '../services/businessGraph.js'
@@ -91,7 +92,7 @@ export const useFileStore = defineStore('files', () => {
   }
 
   function workspaceForFile(file) {
-    if (file?.path && file.path === scratchpad.path) return null
+    if (file?.meta?.scratchpad) return scratchpadWorkspace(file.path)
     if (!file?.path) return ''
     return owningWorkspacePath(file.path, [
       file.workspacePath,
@@ -108,8 +109,8 @@ export const useFileStore = defineStore('files', () => {
   }
 
   function isFileVisible(file) {
-    if (file?.path && file.path === scratchpad.path) return true
     if (!workspaceProjectionEnabled.value) return true
+    if (file?.meta?.scratchpad) return file.path === scratchpad.pathFor(workspaceScope.value)
     const owner = workspaceForFile(file)
     return !owner || owner === workspaceScope.value
   }
@@ -119,6 +120,7 @@ export const useFileStore = defineStore('files', () => {
     const openFile = openFiles.value.find(file => (
       normalizeWorkspacePath(file.path) === normalizeWorkspacePath(path)
     ))
+    if (openFile?.meta?.scratchpad) return isFileVisible(openFile)
     const owner = openFile ? workspaceForFile(openFile) : workspaceForPath(path)
     return !owner || owner === workspaceScope.value
   }
@@ -130,7 +132,7 @@ export const useFileStore = defineStore('files', () => {
     }
     const active = openFiles.value[activeFileIndex.value]
     const scopedIndex = openFiles.value.findIndex(file => (
-      workspaceForFile(file) === workspaceScope.value
+      file.meta?.scratchpad ? isFileVisible(file) : workspaceForFile(file) === workspaceScope.value
     ))
     if (!preferScoped && active && isFileVisible(active)) return true
     const visibleIndex = scopedIndex >= 0
@@ -152,11 +154,13 @@ export const useFileStore = defineStore('files', () => {
     meta = null,
     workspacePath,
   }) {
-    const owner = path
+    const isScratchpad = Boolean(meta?.scratchpad || scratchpad.entries[path]?.loaded)
+    const owner = isScratchpad ? scratchpadWorkspace(path) : path
       ? owningWorkspacePath(path, [workspacePath, ...knownWorkspacePaths.value])
       : ''
+    if (isScratchpad) meta = { ...meta, scratchpad: true }
     return {
-      scratchpadBase: path && path === scratchpad.path ? content : undefined,
+      scratchpadBase: isScratchpad ? (savedContent ?? content) : undefined,
       id: nextFileId++,
       path,
       draftId: path ? null : (draftId || createDraftId()),
@@ -246,8 +250,11 @@ export const useFileStore = defineStore('files', () => {
             file.saveError = null
             if (!unchanged && isLatestWrite && file.kind === 'graph') scheduleGraphSave(file)
             return unchanged
-          } else if (targetPath === scratchpad.path) {
-            await scratchpad.save(targetContent, file.scratchpadBase ?? file.content)
+          } else if (file.meta?.scratchpad) {
+            if (typeof file.scratchpadBase !== 'string') {
+              throw new Error('Scratchpad could not confirm the last saved text. Use Keep my text or Use latest.')
+            }
+            await scratchpad.save(targetPath, targetContent, file.scratchpadBase)
             file.scratchpadBase = targetContent
           } else {
             await saveFile(targetPath, targetContent)
@@ -302,7 +309,7 @@ export const useFileStore = defineStore('files', () => {
 
   function addRecentFile(path) {
     if (!path) return
-    if (path === scratchpad.path) return
+    if (scratchpad.entries[path] || openFiles.value.some(file => file.path === path && file.meta?.scratchpad)) return
     recentFiles.value = [
       path,
       ...recentFiles.value.filter((p) => p !== path),
@@ -348,15 +355,17 @@ export const useFileStore = defineStore('files', () => {
     readVersion = documentWriteVersion,
   } = {}) {
     // A supplied native Graph snapshot already classifies this path, including
-    // a Graph entry named scratchpad.md. It is not the shared Scratchpad.
-    if (!graphDocument && path?.endsWith('/scratchpad.md') && typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
+    // a Graph entry named scratchpad.md. It is not a project Scratchpad.
+    if (!graphDocument && scratchpadWorkspace(path) && typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
       const canonical = await resolveScratchpad(path)
       if (canonical) {
         path = canonical
         preview = false
         meta = { ...meta, scratchpad: true }
+        workspacePath = scratchpadWorkspace(canonical)
       }
     }
+    if (scratchpad.entries[path]?.loaded) meta = { ...meta, scratchpad: true }
     const open = openFiles.value.find(file => file.path === path)
     if (!open?.graph && !graphDocument && kind === 'text' && isGraphSourceCandidate(path)) {
       graphDocument = await graphSource(path)
@@ -466,7 +475,7 @@ export const useFileStore = defineStore('files', () => {
     return file
   }
 
-  function restorePath({ path, content = '', dirty = false, savedContent = dirty ? null : content, workspacePath, graph = null, kind = 'text' } = {}) {
+  function restorePath({ path, content = '', dirty = false, savedContent = dirty ? null : content, workspacePath, graph = null, kind = 'text', meta = null, scratchpadBase = null } = {}) {
     if (!path) return null
     const existing = openFiles.value.find((file) => file.path === path)
     if (existing) {
@@ -480,8 +489,13 @@ export const useFileStore = defineStore('files', () => {
       savedContent,
       workspacePath,
       kind,
+      meta,
     })
     file.graph = graph ? restoredGraphState(graph) : null
+    if (file.meta?.scratchpad && dirty) {
+      // A fresh disk read is not the version this recovered draft edited.
+      file.scratchpadBase = typeof scratchpadBase === 'string' ? scratchpadBase : null
+    }
     if (file.graph?.unavailable) {
       file.saveState = SAVE_STATE.failed
       file.saveError = GRAPH_UNAVAILABLE
@@ -601,7 +615,7 @@ export const useFileStore = defineStore('files', () => {
     file.content = content
     file.savedContent = content
     file.contentOrigin = origin
-    if (file.path === scratchpad.path) file.scratchpadBase = content
+    if (file.meta?.scratchpad) file.scratchpadBase = content
     file.dirty = false
     file.saveState = SAVE_STATE.saved
     file.saveError = null
@@ -720,15 +734,11 @@ export const useFileStore = defineStore('files', () => {
     let path = await saveFileDialog(defaultPath)
     if (!path) return false
     if (!openFiles.value.includes(file)) return false
-    if (file.path === scratchpad.path && path.endsWith('/scratchpad.md')
-      && typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
-      // Save As can select the project link. Use the shared save path so the
-      // generic atomic file writer cannot replace that link with a plain file.
-      path = await resolveScratchpad(path) || path
+    if (file.meta?.scratchpad && path === file.path) return save(file)
+    if (file.meta?.scratchpad && path !== file.path) {
+      // Save a copy. The project Scratchpad keeps its identity and destination.
+      await waitForFile(file)
       if (!openFiles.value.includes(file)) return false
-    }
-    if (file.path === scratchpad.path && path !== scratchpad.path) {
-      // Export a copy; the shared tab keeps its identity and destination.
       const { document } = await graphSaveDestination(path, file)
       if (document) await saveGraphSource({ path, content: file.content, expectedRevision: document.sourceRevision })
       else await saveFile(path, file.content)
@@ -744,6 +754,15 @@ export const useFileStore = defineStore('files', () => {
     file.workspacePath = workspaceForPath(path)
     if (document) file.graph = graphDocumentState(document)
     const saved = await writeFile(file)
+    if (file.path === path && scratchpadWorkspace(path) && typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
+      const canonical = await resolveScratchpad(path)
+      if (canonical && file.path === path) {
+        file.path = canonical
+        file.meta = { ...file.meta, scratchpad: true }
+        file.workspacePath = scratchpadWorkspace(canonical)
+        file.scratchpadBase = file.savedContent
+      }
+    }
     // A newly created source can be classified without waiting for its index.
     if (!file.graph && isGraphSourceCandidate(file.path)) await classifyGraphDocument(file)
     return saved
@@ -871,6 +890,12 @@ export const useFileStore = defineStore('files', () => {
       const suffix = pathSuffixInside(file.path, oldPath)
       if (suffix === null) continue
       file.path = `${String(newPath).replace(/[\\/]+$/, '')}${suffix}`
+      if (file.meta?.scratchpad) {
+        const owner = scratchpadWorkspace(file.path)
+        file.meta = { ...file.meta, scratchpad: Boolean(owner) }
+        file.workspacePath = owner || workspaceForPath(file.path)
+        if (!owner) file.scratchpadBase = undefined
+      }
     }
     recentFiles.value = recentFiles.value.map((path) => {
       const suffix = pathSuffixInside(path, oldPath)
@@ -894,6 +919,8 @@ export const useFileStore = defineStore('files', () => {
           continue
         }
         file.path = null
+        if (file.meta?.scratchpad) file.meta = { ...file.meta, scratchpad: false }
+        file.scratchpadBase = undefined
         file.draftId ||= createDraftId()
         file.newTab = false
         file.saveState = SAVE_STATE.dirty

@@ -42,9 +42,13 @@
 
     <div v-if="agentsDefaultAction && agentsDefaultError" class="object-conflict" role="alert">{{ agentsDefaultError }}</div>
 
+    <div v-if="scratchpadInstructionsUpdate" class="object-conflict" role="status">
+      These instructions use the previous shared Scratchpad.
+      <button class="text-accent focus-visible:outline" @mousedown.prevent @click="reviewScratchpadInstructions">Review project Scratchpad update</button>
+    </div>
     <div v-if="scratchpadPending" class="pane-subbar flex items-center gap-2 px-3 text-xs text-ink-2" role="status">
       Scratchpad updated
-      <button class="text-accent focus-visible:outline" @mousedown.prevent @click="scratchpadEditor.show()">Open</button>
+      <button class="text-accent focus-visible:outline" @mousedown.prevent @click="scratchpadEditor.show({ latest: true })">Open latest</button>
     </div>
     <div v-if="graph.lastDeletion" class="graph-delete-notice" role="status">
       <span>{{ graph.lastDeletion.title }} moved to Trash.</span>
@@ -56,12 +60,12 @@
           v-show="htmlPreviews.active.value?.id === entry.id" :entry="entry" />
         <div v-show="!htmlPreviewVisible" class="flex min-h-0 min-w-0 flex-1 flex-col">
         <ScratchpadBar v-if="scratchpadActive"
-          :history="scratchpadEditor.store.history" :content="currentFile?.content || ''"
+          :history="scratchpadSnapshotState?.history || []" :content="currentFile?.content || ''"
           :selected="scratchpadSelected" :changes="scratchpadChanges" :get-content="flushEditorContent"
           @update:changes="scratchpadEditor.toggleChanges"
-          :conflict="scratchpadConflict" :busy="scratchpadBusy" :error="scratchpadEditor.store.error"
+          :conflict="scratchpadConflict" :busy="scratchpadBusy" :error="scratchpadSnapshotState?.error || ''"
           @browse="scratchpadEditor.browse" @replace="scratchpadEditor.replace"
-          @use-latest="scratchpadEditor.replace(scratchpadEditor.store.content, { useLatest: true })"
+          @use-latest="scratchpadEditor.replace(scratchpadSnapshotState?.content, { useLatest: true })"
           @error="showDiagnosticError"
         />
         <InlineAI
@@ -401,6 +405,7 @@ import { useEditorSessionLifecycle } from './composables/useEditorSessionLifecyc
 import { createNavigationGuard } from './navigationGuard.js'
 import { useEditorCommandApi } from './composables/useEditorCommandApi.js'
 import { useScratchpadEditor } from './composables/useScratchpadEditor.js'
+import { scratchpadInstructionUpdate } from '../shared/agentInstructions.js'
 import ScratchpadBar from './components/workspace/ScratchpadBar.vue'
 import ScratchpadHistory from './components/workspace/ScratchpadHistory.vue'
 import { useFileOpen } from './composables/useFileOpen.js'
@@ -672,6 +677,7 @@ const editorTabs = computed(() => {
   return visibleOpenFiles.value.map(file => ({
     ...tabFromFile(file, {
       autoSaveEnabled: editorSettings.editorAutoSave || file.meta?.scratchpad === true,
+      showScratchpadProject: !props.embedded,
       untitledIndex: file.path ? 0 : ++untitledCount,
     }),
     lifecycleAction: discardModeForFile(file),
@@ -936,6 +942,15 @@ const agentsDefaultBusy = ref(false)
 const agentsDefaultError = ref('')
 watch(() => currentFile.value?.id, () => { agentsDefaultError.value = '' })
 
+const scratchpadInstructionsUpdate = computed(() => agentsDefaultAction.value
+  && !visibleDiffActive.value && !currentFile.value?.reviewSession?.pending
+  ? scratchpadInstructionUpdate(currentFile.value?.content) : null)
+function reviewScratchpadInstructions() {
+  flushEditorContent({ bridge: 'flush' })
+  const replacement = scratchpadInstructionsUpdate.value
+  if (replacement) activateDiffForCurrentFile(currentFile.value.content, replacement)
+}
+
 async function onAgentsDefault() {
   if (!agentsDefaultAction.value || agentsDefaultBusy.value) return
   const file = currentFile.value
@@ -999,7 +1014,7 @@ watch(
 const externalFileSync = useExternalFileSync({
   fileManager,
   readFile,
-  ignorePath: path => path === scratchpadEditor.store.path,
+  ignorePath: path => Boolean(scratchpadEditor.store.entries[path] || openFiles.value.some(file => file.path === path && file.meta?.scratchpad)),
   onReloaded: (file) => {
     if (fileManager.currentFile !== file) return
     if (visibleDiffActive.value) diffStore.deactivate()
@@ -1914,15 +1929,16 @@ async function mimirOpen(...args) {
 function showDiagnosticError(cause) { emit('diagnostic', String(cause)) }
 const scratchpadEditor = useScratchpadEditor({
   fileManager, currentFile, flush: flushEditorContent, sync: syncOpenFileSnapshot,
+  getWorkspace: () => props.embedded ? props.workspacePath : '',
   open: mimirOpen, save: saveCurrentFile, ownsFocus: mimirOwnsFocus,
   reviewing: () => visibleDiffActive.value || gitReviewVisible.value,
   reveal: payload => emit('scratchpadReveal', payload), reportError: showDiagnosticError,
 })
-const { active: scratchpadActive, selected: scratchpadSelected, changes: scratchpadChanges,
+const { snapshot: scratchpadSnapshotState, active: scratchpadActive, selected: scratchpadSelected, changes: scratchpadChanges,
   pending: scratchpadPending, conflict: scratchpadConflict, busy: scratchpadBusy } = scratchpadEditor
 const scratchpadHistoryVisible = computed(() => scratchpadActive.value && Boolean(scratchpadSelected.value || scratchpadChanges.value))
 const scratchpadBefore = computed(() => {
-  const history = scratchpadEditor.store.history
+  const history = scratchpadSnapshotState.value?.history || []
   const index = scratchpadSelected.value ? history.findIndex(s => s.time === scratchpadSelected.value.time) : history.length - 1
   return history[index - 1]?.content || ''
 })

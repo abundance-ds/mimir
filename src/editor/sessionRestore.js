@@ -103,7 +103,9 @@ function normalizeEntry(raw) {
       ? { graph: raw.graph, kind: raw.kind === 'graph' ? 'graph' : 'text' }
       : {}
     if (raw.dirty === true && typeof raw.content === 'string') {
-      return { path, ...ownership, ...graph, content: raw.content, dirty: true }
+      const scratchpad = Object.hasOwn(raw, 'scratchpadBase')
+        ? { scratchpadBase: typeof raw.scratchpadBase === 'string' ? raw.scratchpadBase : null } : {}
+      return { path, ...ownership, ...graph, ...scratchpad, content: raw.content, dirty: true }
     }
     return { path, ...ownership, ...graph }
   }

@@ -139,6 +139,11 @@
             </template>
           </ActivityHost>
 
+          <div v-if="scratchpadArchive" class="absolute top-2 right-2 z-40 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-2 border border-rule bg-surface px-3 py-2 text-xs text-ink-2" role="status" data-scratchpad-migration>
+            <span>Scratchpad now belongs to each project.</span>
+            <button class="text-accent focus-visible:outline" @click="openPreviousScratchpad">Open previous Scratchpad</button>
+            <button class="focus-visible:outline" @click="dismissScratchpadArchive">Dismiss</button>
+          </div>
           <div
             v-if="diagnostic"
             data-workbench-diagnostic
@@ -245,7 +250,7 @@ import { useActivityRuntimeStore } from '../stores/activityRuntime.js'
 import { useAppsCatalogStore } from '../stores/appsCatalog.js'
 import { useChatStore } from '../stores/chat.js'
 import { useFileStore } from '../stores/files.js'
-import { prepareScratchpad } from '../services/scratchpad.js'
+import { scratchpadMigration } from '../services/scratchpad.js'
 import { useLaunchersStore } from '../stores/launchers.js'
 import { useMeetingsStore } from '../stores/meetings.js'
 import { useSettingsStore } from '../stores/settings.js'
@@ -350,6 +355,16 @@ const quickOpen = ref(false)
 const quickOpenInitialView = ref('root')
 const quickOpenPreferredTargetId = ref('')
 const diagnostic = ref('')
+const scratchpadArchive = ref('')
+let scratchpadNoticeActive = true
+async function openPreviousScratchpad() {
+  try { await openFileInEditor(scratchpadArchive.value) }
+  catch (cause) { showDiagnostic(errorMessage(cause)) }
+}
+async function dismissScratchpadArchive() {
+  try { await scratchpadMigration(true); scratchpadArchive.value = '' }
+  catch (cause) { showDiagnostic(errorMessage(cause)) }
+}
 const pendingManagedSyncDiagnostic = ref('')
 const workspaceSetupOpen = ref(false)
 const workspaceSetupPath = ref('')
@@ -907,6 +922,10 @@ watch(
 )
 
 onMounted(async () => {
+  if (window.__TAURI_INTERNALS__) {
+    void Promise.resolve(scratchpadMigration()).then(path => { if (scratchpadNoticeActive) scratchpadArchive.value = path || '' })
+      .catch(cause => { if (scratchpadNoticeActive) showDiagnostic(`Scratchpad recovery: ${errorMessage(cause)}`) })
+  }
   stopManagedSyncLifecycle = installManagedSyncLifecycle({
     onError(message) {
       showManagedSyncDiagnostic(message)
@@ -956,6 +975,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  scratchpadNoticeActive = false
   workbenchReady = false
   stopMeetingRecordRequests()
   stopMeetingRecordRequests = () => {}
@@ -1029,6 +1049,11 @@ async function processMeetingRecordRequests() {
 
 async function onLaunch(id) {
   if (id === 'core:scratchpad') {
+    if (!workspaceFiles.workspacePath) {
+      showDiagnostic('Open a project to use Scratchpad.')
+      await chooseWorkspace()
+      if (!workspaceFiles.workspacePath) return
+    }
     try { await editorRef.value?.mimirScratchpad?.() }
     catch (cause) { showDiagnostic(`Scratchpad could not open: ${errorMessage(cause)}`) }
     return
@@ -1520,15 +1545,6 @@ function onScratchpadReveal({ focus = true } = {}) {
   // In a one-pane window, retain the terminal during an external write.
   if (focus || !workbench.singlePaneMode) workbench.setPaneState('editor', 'expanded')
 }
-
-watch(() => workspaceFiles.workspacePath, workspace => {
-  if (!workspace || !window.__TAURI_INTERNALS__) return
-  void prepareScratchpad(workspace).then(prepared => {
-    if (prepared === false && workspaceFiles.workspacePath === workspace) {
-      showDiagnostic('This project already has scratchpad.md. The shared Scratchpad is at ~/.mimir/scratchpad.md.')
-    }
-  }).catch(cause => showDiagnostic(`Scratchpad link: ${errorMessage(cause)}`))
-}, { immediate: true })
 
 function surfaceFor(activity) {
   if (activity.kind === 'files') return FilesActivity

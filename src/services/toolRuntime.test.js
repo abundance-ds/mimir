@@ -103,6 +103,7 @@ describe('canonical renderer tool runtime', () => {
       input: { include_content: true },
     }, { editor, getToday })).resolves.toEqual({
       ...state,
+      scratchpad: null,
       today: {
         artifactType: 'today',
         date: '2026-07-25',
@@ -134,6 +135,36 @@ describe('canonical renderer tool runtime', () => {
     expect(editor.mimirDocumentComment).toHaveBeenLastCalledWith('resolve', { target: '/X/note.md', comment_id: 'c1' }, undefined)
   })
 
+  it('binds Scratchpad state to the caller and rejects implicit cross-project reads and writes', async () => {
+    const context = { metadata: { activityId: 'agent-A' }, cwd: '/other-cwd' }
+    const active = { path: '/B/.mimir/scratchpad.md', scratchpad: true }
+    const editor = { mimirActive: vi.fn(() => active), mimirState: vi.fn(() => ({ active })),
+      mimirDocumentState: vi.fn(async target => ({ path: target, content: 'Requested text' })), mimirDocumentComment: vi.fn() }
+    const options = { editor, getWorkspacePath: () => '/B', getActivity: () => ({ workspacePath: '/A', launch: { env: { MIMIR_SCRATCHPAD_PATH: '/A/.mimir/scratchpad.md' } } }) }
+    for (const tool of ['editor.state', 'editor.propose', 'comments.resolve']) {
+      await expect(executeToolRequest({ tool, input: { target: '@editor' }, context }, options)).rejects.toThrow('another project')
+    }
+    const masked = await executeToolRequest({ tool: 'editor.state', input: { include_content: true }, context }, {
+      ...options, getToday: async () => ({ content: 'Daily plan' }),
+    })
+    expect(masked).toMatchObject({ active: null, view: null, selection: null, today: { content: 'Daily plan' }, scratchpad: { path: '/A/.mimir/scratchpad.md' } })
+    expect(editor.mimirState).not.toHaveBeenCalled()
+    expect(editor.mimirDocumentComment).not.toHaveBeenCalled()
+    await expect(executeToolRequest({ tool: 'editor.state', input: { target: active.path, include_content: true }, context }, options))
+      .resolves.toEqual({ document: { path: active.path, content: 'Requested text' } })
+    active.path = '/A/.mimir/scratchpad.md'
+    const result = await executeToolRequest({ tool: 'editor.state', context }, options)
+    expect(result.scratchpad).toEqual({ path: active.path, workspace: '/A' })
+  })
+
+  it('does not give a global Activity the visible project Scratchpad', async () => {
+    const editor = { mimirState: vi.fn(() => ({ active: null })) }
+    const result = await executeToolRequest({ tool: 'editor.state', context: { activityId: 'global', cwd: '/A' } }, {
+      editor, getWorkspacePath: () => '/A', getActivity: () => ({ workspacePath: '/A', source: { workspaceScope: 'global' } }),
+    })
+    expect(result.scratchpad).toBeNull()
+  })
+
   it('uses an external caller directory and refuses relative traversal', async () => {
     const editor = { mimirDocumentState: vi.fn(async path => ({ path })) }
     const options = { editor, getWorkspacePath: () => '/Y' }
@@ -146,7 +177,7 @@ describe('canonical renderer tool runtime', () => {
   it('retains state inspection for non-text previews', async () => {
     const state = { active: { path: '/work/report.pdf', kind: 'pdf' }, tabs: [] }
     const editor = { mimirState: vi.fn(() => state), mimirDocumentState: vi.fn() }
-    expect(await executeToolRequest({ tool: 'editor.state' }, { editor })).toEqual({ ...state, today: null })
+    expect(await executeToolRequest({ tool: 'editor.state' }, { editor })).toEqual({ ...state, today: null, scratchpad: null })
     expect(editor.mimirDocumentState).not.toHaveBeenCalled()
   })
 

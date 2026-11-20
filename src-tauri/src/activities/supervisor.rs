@@ -532,6 +532,20 @@ impl ActivitySupervisor {
         if !matches!(record.host, ActivityHost::Pty { .. }) {
             return Err(SupervisorError::NotPty(record.id));
         }
+        let scratchpad = record
+            .workspace_path
+            .as_deref()
+            .filter(|_| {
+                record.source.workspace_scope != Some(super::model::ActivityWorkspaceScope::Global)
+            })
+            .and_then(crate::scratchpad::binding_path)
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if let Some(launch) = record.launch.as_mut() {
+            launch
+                .env
+                .insert("MIMIR_SCRATCHPAD_PATH".into(), scratchpad);
+        }
         let launch = record
             .launch
             .clone()
@@ -3326,6 +3340,56 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn scratchpad_binding_follows_activity_ownership_not_cwd_or_overrides() {
+        let temp = TempDir::new().unwrap();
+        let home = TempDir::new().unwrap();
+        let project = TempDir::new().unwrap();
+        let path = crate::scratchpad::prepare_project(home.path(), project.path()).unwrap();
+        let supervisor = create_supervisor(&temp);
+        for (id, scope, expected) in [
+            (
+                "project-pad",
+                super::super::model::ActivityWorkspaceScope::Workspace,
+                path.to_string_lossy().into_owned(),
+            ),
+            (
+                "global-pad",
+                super::super::model::ActivityWorkspaceScope::Global,
+                String::new(),
+            ),
+        ] {
+            let mut record = durable_record(
+                id,
+                "/bin/sh",
+                vec![
+                    "-c".into(),
+                    "printf '<%s>' \"$MIMIR_SCRATCHPAD_PATH\"".into(),
+                ],
+            );
+            record.workspace_path = Some(project.path().to_string_lossy().into_owned());
+            record.source.workspace_scope = Some(scope);
+            let launch = record.launch.as_mut().unwrap();
+            launch.cwd = Some(home.path().to_string_lossy().into_owned());
+            launch.env.insert(
+                "MIMIR_SCRATCHPAD_PATH".into(),
+                "/wrong/project/scratchpad.md".into(),
+            );
+            supervisor
+                .spawn(SpawnActivityRequest::new(record, 80, 24))
+                .unwrap();
+            let ended = wait_for_end(&supervisor, id);
+            assert_eq!(
+                ended.record.launch.as_ref().unwrap().env["MIMIR_SCRATCHPAD_PATH"],
+                expected
+            );
+            assert!(
+                String::from_utf8_lossy(&replay_bytes(&ended)).contains(&format!("<{expected}>"))
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn antigravity_program_status_tracks_live_pty_without_a_renderer() {
         let temp = TempDir::new().unwrap();
         let supervisor = create_supervisor(&temp);
@@ -3334,6 +3398,65 @@ mod tests {
         running.source.launcher_id = Some("antigravity".into());
         running.host = ActivityHost::pty(Some("antigravity".into()));
         exercise_program_status_pty(&supervisor, running);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scratchpad_atomic_writes_from_two_processes_keep_their_project_history() {
+        let temp = TempDir::new().unwrap();
+        let home = TempDir::new().unwrap();
+        let a = TempDir::new().unwrap();
+        let b = TempDir::new().unwrap();
+        let a_path = crate::scratchpad::prepare_project(home.path(), a.path()).unwrap();
+        let b_path = crate::scratchpad::prepare_project(home.path(), b.path()).unwrap();
+        let supervisor = create_supervisor(&temp);
+        let script = r#"test -n "$MIMIR_SCRATCHPAD_PATH" || exit 42
+sleep 0.05
+temporary="${MIMIR_SCRATCHPAD_PATH%/*}/.scratchpad-agent.tmp"
+printf '%s' "$MIMIR_TEST_DRAFT" > "$temporary"
+mv "$temporary" "$MIMIR_SCRATCHPAD_PATH"
+"#;
+        for (id, workspace, cwd, content) in [
+            ("scratchpad-a", a.path(), b.path(), "Draft for A"),
+            ("scratchpad-b", b.path(), a.path(), "Draft for B"),
+        ] {
+            let mut record = durable_record(id, "/bin/sh", vec!["-c".into(), script.into()]);
+            record.workspace_path = Some(workspace.to_string_lossy().into_owned());
+            record.source.workspace_scope =
+                Some(super::super::model::ActivityWorkspaceScope::Workspace);
+            let launch = record.launch.as_mut().unwrap();
+            launch.cwd = Some(cwd.to_string_lossy().into_owned());
+            launch.env.insert("MIMIR_TEST_DRAFT".into(), content.into());
+            launch.env.insert(
+                "MIMIR_SCRATCHPAD_PATH".into(),
+                "/stale/scratchpad.md".into(),
+            );
+            supervisor
+                .spawn(SpawnActivityRequest::new(record, 80, 24))
+                .unwrap();
+        }
+        wait_for_end(&supervisor, "scratchpad-a");
+        wait_for_end(&supervisor, "scratchpad-b");
+        for (path, expected, other) in [
+            (a_path, "Draft for A", "Draft for B"),
+            (b_path, "Draft for B", "Draft for A"),
+        ] {
+            let snapshot = tauri::async_runtime::block_on(crate::scratchpad::scratchpad_snapshot(
+                path.to_string_lossy().into_owned(),
+            ))
+            .unwrap();
+            assert_eq!(snapshot.content, expected);
+            assert!(snapshot
+                .history
+                .iter()
+                .any(|entry| entry.content == expected));
+            assert!(!snapshot.history.iter().any(|entry| entry.content == other));
+            assert!(!std::fs::symlink_metadata(path)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+        }
+        assert!(!home.path().join(".mimir/scratchpad.md").exists());
     }
 
     #[cfg(unix)]

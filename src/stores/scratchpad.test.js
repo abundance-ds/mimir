@@ -5,61 +5,82 @@ import { scratchpadSnapshot, saveScratchpad } from '../services/scratchpad.js'
 import { useScratchpadStore } from './scratchpad.js'
 
 vi.mock('../services/scratchpad.js', () => ({ scratchpadSnapshot: vi.fn(), saveScratchpad: vi.fn() }))
-const snapshot = content => ({ path: '/home/.mimir/scratchpad.md', content, history: [{ time: 1, content }] })
-
+const a = '/A/.mimir/scratchpad.md'
+const b = '/B/.mimir/scratchpad.md'
+const snapshot = (path, content) => ({ path, content, history: [{ time: 1, content }] })
 beforeEach(() => vi.resetAllMocks())
 
-describe('Scratchpad native state', () => {
-  it('subscribes before reading state and rereads native text for notifications', async () => {
+describe('project Scratchpad native state', () => {
+  it('listens without an implicit document and refreshes only the notified path', async () => {
     let changed
     const stop = vi.fn()
     listen.mockImplementation(async (_name, callback) => { changed = callback; return stop })
-    scratchpadSnapshot.mockImplementationOnce(async () => {
-      expect(changed).toBeTypeOf('function')
-      return snapshot('Before')
-    }).mockResolvedValueOnce(snapshot('After'))
+    scratchpadSnapshot.mockResolvedValue(snapshot(a, 'Agent text'))
     const store = useScratchpadStore()
+    store.apply(snapshot(b, 'B text'))
     const dispose = await store.listenForChanges()
-    changed({ payload: 'Not authoritative text' })
+    expect(scratchpadSnapshot).not.toHaveBeenCalled()
+    changed({ payload: { path: a, external: true, content: 'Not authoritative' } })
     await flushPromises()
-    expect(store.content).toBe('After')
-    expect(store.externalChange).toBe(1)
+    expect(scratchpadSnapshot).toHaveBeenCalledWith(a)
+    expect(store.get(a)).toMatchObject({ content: 'Agent text', externalChange: 1 })
+    expect(store.get(b)).toMatchObject({ content: 'B text', externalChange: 0 })
     dispose()
     expect(stop).toHaveBeenCalledOnce()
   })
 
-  it('removes its listener if the initial snapshot fails', async () => {
-    const stop = vi.fn()
-    listen.mockResolvedValue(stop)
-    scratchpadSnapshot.mockRejectedValueOnce(new Error('Unreadable file'))
-    await expect(useScratchpadStore().listenForChanges()).rejects.toThrow('Unreadable file')
-    expect(stop).toHaveBeenCalledOnce()
+  it('refreshes another window\'s save without treating it as an agent reveal', async () => {
+    let changed
+    listen.mockImplementation(async (_name, callback) => { changed = callback; return vi.fn() })
+    scratchpadSnapshot.mockResolvedValue(snapshot(a, 'Saved in another window'))
+    const store = useScratchpadStore()
+    const stop = await store.listenForChanges()
+    changed({ payload: { path: a, external: false } })
+    await flushPromises()
+    expect(store.get(a)).toMatchObject({ content: 'Saved in another window', externalChange: 0 })
+    stop()
   })
 
-  it('serializes refresh and save so a late snapshot cannot replace a successful save', async () => {
+  it('keeps native errors attached to their document', async () => {
+    let changed
+    listen.mockImplementation(async (_name, callback) => { changed = callback; return vi.fn() })
+    const store = useScratchpadStore()
+    const stop = await store.listenForChanges()
+    changed({ payload: { path: a, error: 'Unreadable file' } })
+    expect(store.get(a).error).toBe('Unreadable file')
+    expect(store.get(b).error).toBe('')
+    stop()
+  })
+
+  it('serializes one document without blocking another project', async () => {
     let finishRead
     scratchpadSnapshot.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve }))
-    saveScratchpad.mockResolvedValueOnce(snapshot('New text'))
+    saveScratchpad.mockImplementation(async (path, content) => snapshot(path, content))
     const store = useScratchpadStore()
-    const reading = store.refresh()
-    const saving = store.save('New text', 'Old text')
-    await flushPromises()
-    expect(saveScratchpad).not.toHaveBeenCalled()
-    finishRead(snapshot('Old text'))
+    const reading = store.refresh(a)
+    const saving = store.save(a, 'New A', 'Old A')
+    await store.save(b, 'New B', '')
+    expect(saveScratchpad).toHaveBeenCalledTimes(1)
+    expect(store.get(b).content).toBe('New B')
+    finishRead(snapshot(a, 'Old A'))
     await Promise.all([reading, saving])
-    expect(store.content).toBe('New text')
+    expect(store.get(a).content).toBe('New A')
   })
 
-  it('refreshes after a failed save and lets the next save proceed', async () => {
-    saveScratchpad.mockRejectedValueOnce(new Error('Text changed'))
-      .mockResolvedValueOnce(snapshot('Human text'))
-    scratchpadSnapshot.mockResolvedValueOnce(snapshot('Agent text'))
+  it('refreshes the failed save target and permits a retry', async () => {
+    saveScratchpad.mockRejectedValueOnce(new Error('Text changed')).mockResolvedValueOnce(snapshot(a, 'Human text'))
+    scratchpadSnapshot.mockResolvedValueOnce(snapshot(a, 'Agent text'))
     const store = useScratchpadStore()
-    await expect(store.save('Human text', 'Old text')).rejects.toThrow('Text changed')
-    expect(store.content).toBe('Agent text')
-    expect(store.error).toContain('Text changed')
-    await store.save('Human text', 'Agent text')
-    expect(store.content).toBe('Human text')
-    expect(store.error).toBe('')
+    await expect(store.save(a, 'Human text', 'Old text')).rejects.toThrow('Text changed')
+    expect(store.get(a)).toMatchObject({ content: 'Agent text', error: 'Error: Text changed' })
+    await store.save(a, 'Human text', 'Agent text')
+    expect(store.get(a)).toMatchObject({ content: 'Human text', error: '' })
+  })
+
+  it('rejects unbound reads and writes', async () => {
+    const store = useScratchpadStore()
+    await expect(store.refresh()).rejects.toThrow('path is required')
+    await expect(store.save('', 'Text', '')).rejects.toThrow('path is required')
+    expect(saveScratchpad).not.toHaveBeenCalled()
   })
 })

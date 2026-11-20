@@ -453,6 +453,21 @@ pub fn resolve_launch(
         // supervisor already consumes these reports without a terminal view.
         environment.insert("AGY_CLI_OSC7501".into(), "on".into());
     }
+    // Never inherit a Scratchpad from the parent Mimir/terminal process.
+    environment.insert("MIMIR_SCRATCHPAD_PATH".into(), String::new());
+    if matches!(&preset.cwd, WorkingDirectory::Workspace) {
+        if let Some(workspace) = workspace_path {
+            match crate::scratchpad::prepare_project(home_path, Path::new(workspace)) {
+                Ok(path) => {
+                    environment.insert(
+                        "MIMIR_SCRATCHPAD_PATH".into(),
+                        path.to_string_lossy().into_owned(),
+                    );
+                }
+                Err(error) => log::warn!("Project Scratchpad is unavailable: {error}"),
+            }
+        }
+    }
     let mut args = preset.args.clone();
     let cli_session_id = agent_id
         .as_deref()
@@ -562,29 +577,13 @@ fn append_scratchpad_args(
     environment: &mut BTreeMap<String, String>,
     args: &mut Vec<String>,
 ) -> Result<(), String> {
-    if !["codex", "claude", "pi", "gemini", "antigravity"].contains(&agent) {
-        return Ok(());
-    }
-    if let Err(error) = crate::scratchpad::prepare_alias(home, cwd) {
-        // Scratchpad setup must not prevent an otherwise valid agent launch.
-        // Workspace activation reports the same error in the workbench.
-        log::warn!("Could not prepare the Scratchpad link: {error}");
-    }
-    let directory = home.join(".mimir").to_string_lossy().into_owned();
-    let flag = match agent {
-        "codex" | "claude" | "antigravity" => Some("--add-dir"),
-        "gemini" => Some("--include-directories"),
-        _ => None,
-    };
-    if let Some(flag) = flag {
-        if !args
-            .windows(2)
-            .any(|pair| pair[0] == flag && pair[1] == directory)
-        {
-            args.extend([flag.into(), directory]);
-        }
-    }
-    if agent != "claude" {
+    // Claude needs explicit completion for a Git-excluded file. No agent
+    // needs an extra directory grant for a file inside its project.
+    if agent != "claude"
+        || environment
+            .get("MIMIR_SCRATCHPAD_PATH")
+            .is_none_or(String::is_empty)
+    {
         return Ok(());
     }
     let config = environment
@@ -645,12 +644,6 @@ fn append_scratchpad_args(
     if let Some(command) = previous.filter(|s| !s.contains("mimir-file-suggestion.mjs")) {
         environment.insert("MIMIR_CLAUDE_FILE_SUGGESTION".into(), command);
     }
-    environment.insert(
-        "MIMIR_SCRATCHPAD_PATH".into(),
-        crate::scratchpad::path_at(home)
-            .to_string_lossy()
-            .into_owned(),
-    );
     let script = home.join(".mimir/bin/mimir-file-suggestion.mjs");
     let quoted = format!("'{}'", script.to_string_lossy().replace('\'', "'\\''"));
     settings["fileSuggestion"] =
@@ -1492,7 +1485,10 @@ zai           glm-5.3                       1M       131.1K   no        no
     #[test]
     fn scratchpad_completion_preserves_explicit_claude_settings_and_user_hook() {
         let home = tempdir().unwrap();
-        let mut environment = BTreeMap::new();
+        let mut environment = BTreeMap::from([(
+            "MIMIR_SCRATCHPAD_PATH".into(),
+            "/project/.mimir/scratchpad.md".into(),
+        )]);
         let mut args = vec![
             "--settings={\"model\":\"custom\",\"fileSuggestion\":{\"type\":\"command\",\"command\":\"my-file-search\"}}".into(),
             "--permission-mode".into(), "default".into(),
@@ -1518,6 +1514,53 @@ zai           glm-5.3                       1M       131.1K   no        no
             .contains("mimir-file-suggestion.mjs"));
         assert_eq!(&args[1..3], &["--permission-mode", "default"]);
         assert!(!home.path().join(".claude/settings.json").exists());
+    }
+
+    #[test]
+    fn scratchpad_binding_is_explicit_for_project_terminals_and_empty_for_global_launchers() {
+        let home = tempdir().unwrap();
+        let workspace = tempdir().unwrap();
+        let custom = tempdir().unwrap();
+        let mut preset = default_config()
+            .presets
+            .into_iter()
+            .find(|preset| preset.kind == LauncherKind::Terminal)
+            .unwrap();
+        preset.env.insert(
+            "MIMIR_SCRATCHPAD_PATH".into(),
+            "/stale/project/scratchpad.md".into(),
+        );
+        for policy in [
+            WorkingDirectory::Workspace,
+            WorkingDirectory::Home,
+            WorkingDirectory::Custom(custom.path().to_string_lossy().into_owned()),
+        ] {
+            let project_owned = matches!(&policy, WorkingDirectory::Workspace);
+            preset.cwd = policy;
+            let launch = resolve_launch(
+                &preset,
+                &[],
+                Some(workspace.path().to_str().unwrap()),
+                home.path(),
+                Path::new("/bin/sh"),
+                DEFAULT_MIMIR_MCP_URL,
+            )
+            .unwrap();
+            let expected = if project_owned {
+                crate::scratchpad::path_at(&workspace.path().canonicalize().unwrap())
+                    .to_string_lossy()
+                    .into_owned()
+            } else {
+                String::new()
+            };
+            assert_eq!(launch.env["MIMIR_SCRATCHPAD_PATH"], expected);
+            assert!(!launch
+                .args
+                .iter()
+                .any(|arg| arg == "--add-dir" || arg == "--include-directories"));
+        }
+        assert!(!home.path().join(".mimir/scratchpad.md").exists());
+        assert!(!custom.path().join(".mimir/scratchpad.md").exists());
     }
 
     fn append_test_args(agent_id: &str, home: &Path, mcp_url: &str, args: &mut Vec<String>) {
@@ -1606,15 +1649,7 @@ zai           glm-5.3                       1M       131.1K   no        no
         );
         assert_eq!(launch.resume_strategy, ResumeStrategy::None);
         assert!(launch.cli_session_id.is_none());
-        assert_eq!(
-            launch.args,
-            vec![
-                "--effort".to_string(),
-                "high".into(),
-                "--add-dir".into(),
-                home.path().join(".mimir").to_string_lossy().into_owned()
-            ]
-        );
+        assert_eq!(launch.args, vec!["--effort".to_string(), "high".into()]);
         assert!(home.path().join(".gemini/config/mcp_config.json").is_file());
         assert!(!home.path().join(".gemini/settings.json").exists());
     }
@@ -1973,8 +2008,6 @@ zai           glm-5.3                       1M       131.1K   no        no
             [
                 "--model",
                 "gpt 5",
-                "--add-dir",
-                &directory.path().join(".mimir").to_string_lossy(),
                 "-c",
                 r#"mcp_servers.mimir_workbench.url="http://127.0.0.1:29999/mcp""#,
                 "-c",

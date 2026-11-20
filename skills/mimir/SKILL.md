@@ -1,11 +1,11 @@
 ---
 name: mimir
-description: Use Mimir's Today, shared Scratchpad, Editor, and tool discovery. For Graph, Scribe, or configuration, use the matching mimir-* skill.
+description: Use Mimir's Today, project Scratchpad, Editor, and tool discovery. For Graph, Scribe, or configuration, use the matching mimir-* skill.
 ---
 
 # Mimir
 
-- **Scratchpad:** read and edit `~/.mimir/scratchpad.md` with normal file tools. Project `scratchpad.md` links point there. Keep the links intact. Mimir opens the Editor and keeps saved history.
+- **Scratchpad:** use `MIMIR_SCRATCHPAD_PATH` with file tools. It names the Activity project's `.mimir/scratchpad.md`, not the visible project's. Read before editing. An empty variable means no project Scratchpad. Never use `~/.mimir/scratchpad.md`.
 - **Today (daily plan):** read `mimir_state.today`; append with `today_append`. No Graph skill needed.
 - **Editor:** `mimir_state` reads; `mimir_propose` opens a reviewed diff.
 - **Comments:** read `mimir_state {target, include_content: true}`. Use the returned path or `documentId` with `comments_*`, and `revision` as `expected_revision` on changes. Explicit targets work across workspaces. Check `saved` in receipts.

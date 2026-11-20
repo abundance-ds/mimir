@@ -1,125 +1,158 @@
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, reactive, watch } from 'vue'
 import { useScratchpadStore } from '../../stores/scratchpad.js'
 
-export function useScratchpadEditor({ fileManager, currentFile, flush, sync, open, save, ownsFocus, reviewing, reveal, reportError }) {
+export function useScratchpadEditor({ fileManager, currentFile, flush, sync, open, save, ownsFocus, reviewing, reveal, reportError, getWorkspace = () => fileManager.workspaceScope }) {
   const store = useScratchpadStore()
-  const selected = ref(null)
-  const changes = ref(false)
-  const pending = ref(false)
-  const busy = ref(false)
-  const active = computed(() => Boolean(store.path && currentFile.value?.path === store.path && !reviewing()))
-  const conflict = computed(() => active.value && currentFile.value.dirty
-    && currentFile.value.scratchpadBase !== store.content && currentFile.value.content !== store.content)
+  const views = reactive({})
+  const workspace = computed(getWorkspace)
+  const activePath = computed(() => currentFile.value?.meta?.scratchpad ? currentFile.value.path : '')
+  const path = computed(() => activePath.value || store.pathFor(workspace.value))
+  const snapshot = computed(() => store.get(path.value))
+  const viewFor = path => views[path] ||= { selected: null, changes: false, pending: false, busy: false }
+  const view = computed(() => viewFor(path.value))
+  const selected = computed(() => view.value.selected)
+  const changes = computed(() => view.value.changes)
+  const pending = computed(() => view.value.pending)
+  const busy = computed(() => view.value.busy)
+  const active = computed(() => Boolean(activePath.value && !reviewing()))
+  const hasConflict = (file, saved) => file.dirty && (typeof file.scratchpadBase !== 'string'
+    || (file.scratchpadBase !== saved.content && file.content !== saved.content))
+  const conflict = computed(() => active.value && snapshot.value?.loaded && hasConflict(currentFile.value, snapshot.value))
   let stopListener
   let disposed = false
+  let listening = false
+  let generation = 0
+  const stopWorkspace = watch(workspace, () => { generation++ }, { flush: 'sync' })
 
   async function start() {
     if (!window.__TAURI_INTERNALS__) return
     try {
       const stop = await store.listenForChanges()
       if (disposed) stop()
-      else stopListener = stop
+      else {
+        stopListener = stop
+        listening = true
+        for (const file of fileManager.openFiles) {
+          if (file.meta?.scratchpad) void store.refresh(file.path).catch(reportError)
+        }
+      }
     } catch (cause) { reportError(cause) }
   }
 
-  function reconcile() {
-    const file = fileManager.openFiles.find(file => file.path === store.path)
-    if (!file) return
-    file.meta = { ...file.meta, scratchpad: true }
-    if (!file.dirty) {
-      fileManager.replaceCleanContent(file, store.content)
-      file.scratchpadBase = store.content
+  function reconcile(target) {
+    for (const file of fileManager.openFiles) {
+      if (!file.meta?.scratchpad || (target && file.path !== target)) continue
+      const state = store.get(file.path)
+      if (!state?.loaded || file.dirty || views[file.path]?.busy) continue
+      fileManager.replaceCleanContent(file, state.content)
+      file.scratchpadBase = state.content
       if (file === currentFile.value) sync()
     }
   }
 
-  const stopContent = watch(() => store.content, () => {
+  const stopContent = watch(() => Object.values(store.entries).map(entry => [entry.path, entry.version, entry.externalChange]), async (entries, previous = []) => {
+    const before = new Map(previous.map(([path, version, external]) => [path, { version, external }]))
     flush({ bridge: 'flush' })
-    reconcile()
-  })
-  const stopExternal = watch(() => store.externalChange, async () => {
-    await nextTick()
-    // Flush the active CodeMirror transaction before checking dirty state.
-    flush({ bridge: 'flush' })
-    reconcile()
-    if (disposed) return
-    if (selected.value || changes.value || reviewing() || (!active.value && ownsFocus())) {
-      pending.value = true
-      return
+    for (const [target, version, external] of entries) {
+      if (version === before.get(target)?.version) continue
+      reconcile(target)
+      if (external <= (before.get(target)?.external || 0)) continue
+      // Other projects stay quiet. A standalone Editor only follows its
+      // currently displayed Scratchpad, never the most recent agent write.
+      if (target !== store.pathFor(workspace.value) && !(activePath.value === target && !fileManager.workspaceProjectionEnabled)) continue
+      const state = viewFor(target)
+      state.pending = true
+      await nextTick()
+      if (disposed || (workspace.value && target !== store.pathFor(workspace.value))) continue
+      if (state.selected || state.changes || reviewing() || (activePath.value !== target && ownsFocus())) continue
+      try { await show({ focus: false, path: target }) } catch (cause) { reportError(cause) }
     }
-    try { await show({ focus: false }) } catch (cause) { reportError(cause) }
   })
-  const stopActive = watch(active, value => { if (value) pending.value = false })
+  const stopActive = watch(activePath, target => { if (target) viewFor(target).pending = false })
+  const stopFiles = watch(() => fileManager.openFiles.filter(file => file.meta?.scratchpad).map(file => file.path), paths => {
+    if (!listening || !window.__TAURI_INTERNALS__) return
+    for (const path of paths) if (!store.get(path).loaded) void store.refresh(path).catch(reportError)
+  }, { immediate: true })
 
-  async function show({ focus = true } = {}) {
-    await store.refresh()
-    if (!store.path || disposed) return
-    if (focus) { selected.value = null; changes.value = false }
-    await open(store.path, { focus })
-    reconcile()
-    pending.value = false
+  async function show({ focus = true, path: requestedPath, latest = false } = {}) {
+    const root = workspace.value
+    const version = generation
+    const fileId = currentFile.value?.id
+    let target = requestedPath || store.pathFor(root) || activePath.value
+    if (!target) throw new Error('Open a project to use Scratchpad.')
+    if (!requestedPath && root) target = await store.prepare(root)
+    if (!target || disposed || version !== generation) return
+    await store.refresh(target)
+    if (disposed || version !== generation || currentFile.value?.id !== fileId) return
+    await open(target, { focus, preservePosition: true })
+    if (disposed || version !== generation || currentFile.value?.path !== target) return
+    reconcile(target)
+    const state = viewFor(target)
+    if (latest) { state.selected = null; state.changes = false }
+    state.pending = false
     reveal({ focus })
   }
 
   async function run(action) {
-    if (busy.value) return
-    busy.value = true
-    try { await action() } catch (cause) { reportError(cause) }
-    finally { busy.value = false }
+    const file = currentFile.value
+    if (!active.value || !file) return
+    const state = viewFor(file.path)
+    if (state.busy) return
+    state.busy = true
+    try { await action(file, state, store.get(file.path)) } catch (cause) { reportError(cause) }
+    finally { state.busy = false; reconcile(file.path) }
   }
 
   async function browse(value) {
-    await run(async () => {
+    await run(async (file, state) => {
       flush({ bridge: 'flush' })
-      if (currentFile.value?.dirty && !await save({ file: currentFile.value })) return
-      selected.value = value ? { ...value } : null
-      changes.value = false
-      if (!value) pending.value = false
+      if (file.dirty && !await save({ file })) return
+      state.selected = value ? { ...value } : null
+      state.changes = false
+      if (!value) state.pending = false
     })
   }
 
   async function replace(text, { useLatest = false } = {}) {
-    await run(async () => {
+    await run(async (file, state, snapshot) => {
       flush({ bridge: 'flush' })
-      const file = currentFile.value
-      if (!active.value) return
+      const target = file.path
       const originalContent = file.content
-      // Retain unsaved user text before explicitly choosing either side.
-      // This uses the same timeline; there is no separate conflict document.
-      if (conflict.value) {
-        await store.save(file.content, store.content)
-        file.scratchpadBase = file.content
-      } else if (file.dirty && !await save({ file })) {
-        return
-      }
-      if (useLatest) text = text ?? store.content
-      await store.save(text, store.content)
+      const latest = text ?? snapshot.content
+      if (hasConflict(file, snapshot)) {
+        const humanText = file.content
+        await store.save(target, humanText, snapshot.content)
+        file.scratchpadBase = humanText
+      } else if (file.dirty && !await save({ file })) return
+      if (useLatest) text = latest
+      await store.save(target, text, snapshot.content)
       await nextTick()
       if (currentFile.value === file) flush({ bridge: 'flush' })
-      // Typing can continue while IPC is in flight. Keep any newer input as
-      // a dirty buffer instead of replacing it with the restored text.
+      if (!fileManager.openFiles.includes(file) || file.path !== target) return
+      file.scratchpadBase = text
+      file.savedContent = text
       if (file.dirty && file.content !== originalContent) return
       fileManager.replaceSavedContent(file, text, { origin: 'edit' })
-      sync()
-      selected.value = null
-      changes.value = false
+      if (currentFile.value === file) sync()
+      state.selected = null
+      state.changes = false
     })
   }
 
   async function toggleChanges(value) {
-    await run(async () => {
+    await run(async (file, state, snapshot) => {
       flush({ bridge: 'flush' })
-      if (currentFile.value?.dirty && !await save({ file: currentFile.value })) return
-      if (value && !selected.value) selected.value = { ...store.history.at(-1) }
-      changes.value = value
+      if (file.dirty && !await save({ file })) return
+      if (value && !state.selected) state.selected = { ...snapshot.history.at(-1) }
+      state.changes = value
     })
   }
 
   function dispose() {
     disposed = true
     stopListener?.()
-    stopContent(); stopExternal(); stopActive()
+    stopContent(); stopActive(); stopFiles(); stopWorkspace()
   }
 
-  return { store, active, selected, changes, pending, conflict, busy, start, reconcile, show, browse, replace, toggleChanges, dispose }
+  return { store, snapshot, active, selected, changes, pending, conflict, busy, start, reconcile, show, browse, replace, toggleChanges, dispose }
 }

@@ -10,9 +10,10 @@ function status(label, tone, action = null, title = '', detail = '', detailTone 
   return next
 }
 
-export function fileDisplayName(file, { untitledIndex } = {}) {
+export function fileDisplayName(file, { untitledIndex, showScratchpadProject = false } = {}) {
   if (!file) return ''
-  if (file.meta?.scratchpad) return 'Scratchpad'
+  if (file.meta?.scratchpad) return showScratchpadProject && file.workspacePath
+    ? `Scratchpad · ${basename(file.workspacePath)}` : 'Scratchpad'
   if (file.graph?.node) return (file.dirty && file.kind === 'graph'
     ? file.graph.draft?.title : file.graph.node.title) || 'Untitled entry'
   if (file.path) return basename(file.path)

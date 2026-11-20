@@ -183,7 +183,7 @@ export function useDocumentTools({ fileManager, currentFile, onChanged = () => {
       checkSignal(signal)
       assertCurrent(snapshot)
       if (graph) await saveGraphSource({ path: snapshot.path, content: change.content, expectedRevision: graph.sourceRevision })
-      else if (scratchpad) await saveScratchpad(change.content, snapshot.content)
+      else if (scratchpad) await saveScratchpad(scratchpad, change.content, snapshot.content)
       else await invoke('document_file_write', { path: snapshot.path, content: change.content, expectedContent: snapshot.content })
     })
     // Notification failure must not turn a completed write into a failed call.

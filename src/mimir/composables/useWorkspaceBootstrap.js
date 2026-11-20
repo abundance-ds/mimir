@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useBusinessGraphStore } from '../../stores/businessGraph.js'
+import { useScratchpadStore } from '../../stores/scratchpad.js'
 import { ref, watch } from 'vue'
 import {
   createGraphNode,
@@ -13,6 +14,8 @@ import {
 } from '../../services/workspaceConfig.js'
 import { workspacePathStatuses } from '../../services/workspaceAvailability.js'
 import { ensureWorkspaceAgentInstructions } from '../../services/agentInstructions.js'
+import { readFile } from '../../services/fileSystem.js'
+import { scratchpadInstructionUpdate } from '../../shared/agentInstructions.js'
 import {
   managedProjectStatus,
   setManagedProjectEnabled,
@@ -343,6 +346,11 @@ export function useWorkspaceBootstrap({
         mountedStatus: mountIntent.root === String(path || '').trim() ? mountIntent.status : null,
       })
       if (disposed) return false
+      let scratchpadWarning = ''
+      if (window.__TAURI_INTERNALS__) {
+        try { await useScratchpadStore().prepare(path) }
+        catch (cause) { scratchpadWarning = `Scratchpad: ${errorMessage(cause)}` }
+      }
       const instructionsWarning = await prepareAgentInstructions(path)
       if (disposed || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path)) return false
       ensureCoreActivities(path)
@@ -350,7 +358,7 @@ export function useWorkspaceBootstrap({
       rememberWorkspace(path)
       markWorkspaceAvailable(path)
       editorFiles.setWorkspaceScope?.(path, settings.recentWorkspaceFolders)
-      diagnostic.value = [graphWarning, instructionsWarning].filter(Boolean).join('\n')
+      diagnostic.value = [graphWarning, instructionsWarning, scratchpadWarning].filter(Boolean).join('\n')
       const workspaceView = rememberedWorkspaceView(path)
       const activityId = restorableActivityId(workspaceView)
       workbench.selectWorkspaceActivity(activityId)
@@ -379,7 +387,12 @@ export function useWorkspaceBootstrap({
     if (!window.__TAURI_INTERNALS__) return ''
     try {
       const result = await ensureWorkspaceAgentInstructions(path, settings.agentsTemplate)
-      if (disposed || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path) || !result?.created) return ''
+      if (disposed || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path)) return ''
+      if (!result?.created) {
+        const update = result?.created === false
+          ? await readFile(`${path.replace(/\/$/, '')}/AGENTS.md`).then(scratchpadInstructionUpdate).catch(() => null) : null
+        return update ? 'AGENTS.md uses the previous shared Scratchpad. Open it to review the project Scratchpad update.' : ''
+      }
       await workspaceFiles.refresh()
       return workspaceFiles.error ? `AGENTS.md was created, but Files could not refresh: ${workspaceFiles.error}` : ''
     } catch (cause) {

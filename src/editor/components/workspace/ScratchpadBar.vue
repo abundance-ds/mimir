@@ -2,7 +2,7 @@
   <div data-scratchpad-toolbar class="pane-bar flex items-center gap-1 px-2 text-xs text-ink-2 shrink-0" role="toolbar" aria-label="Scratchpad history">
     <button :disabled="busy || !previous" title="Previous saved text" aria-label="Previous saved text" @mousedown.prevent @click="$emit('browse', previous)"><IconChevronLeft :size="16" /></button>
     <button :disabled="busy || !selected" title="Next saved text" aria-label="Next saved text" @mousedown.prevent @click="$emit('browse', next)"><IconChevronRight :size="16" /></button>
-    <span class="min-w-0 truncate" :title="selected ? new Date(selected.time).toLocaleString() : 'One shared document. Last 100 saved states.'">{{ selected ? new Date(selected.time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Latest' }}</span>
+    <span class="min-w-0 truncate" :title="selected ? new Date(selected.time).toLocaleString() : 'Project Scratchpad. Last 100 saved states.'">{{ selected ? new Date(selected.time).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : 'Latest' }}</span>
     <button v-if="selected" :disabled="busy" @mousedown.prevent @click="$emit('browse', null)">Latest</button>
     <button v-if="selected" :disabled="busy" @mousedown.prevent @click="$emit('replace', selected.content)">Restore</button>
     <span class="flex-1" />
@@ -11,7 +11,7 @@
     <button v-if="!selected" :disabled="busy || !content" @mousedown.prevent @click="$emit('replace', '')">Clear</button>
   </div>
   <div v-if="conflict" class="px-3 py-2 border-b border-rule-light text-xs text-ink-2" role="status">
-    Scratchpad changed elsewhere. Your text is still here.
+    Scratchpad needs a save decision. Your text is still here.
     <button :disabled="busy" @mousedown.prevent @click="$emit('replace', content)">Keep my text</button>
     <button :disabled="busy" @mousedown.prevent @click="$emit('use-latest')">Use latest</button>
   </div>

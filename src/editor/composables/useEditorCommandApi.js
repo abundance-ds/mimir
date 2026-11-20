@@ -44,7 +44,7 @@ export function useEditorCommandApi({
     return openDocument(path, options, navigation.begin())
   }
 
-  async function openDocument(path, { preview = false, entry = null, focus = true, source = false }, isCurrent) {
+  async function openDocument(path, { preview = false, entry = null, focus = true, source = false, preservePosition = false }, isCurrent) {
     try {
       if (!path) throw new Error('path is required')
       if (path.endsWith('/scratchpad.md') && window.__TAURI_INTERNALS__) {
@@ -85,7 +85,7 @@ export function useEditorCommandApi({
       if (!isCurrent()) return null
       if (source && currentFile.value !== file) throw new Error('The active document changed. Open Source again.')
       // Background reveals (including Scratchpad updates) retain the reading position.
-      if (focus && file?.kind !== 'graph' && kind === 'text') editorSurfaceRef.value?.scrollToPos(0)
+      if (focus && !preservePosition && !file?.meta?.scratchpad && file?.kind !== 'graph' && kind === 'text') editorSurfaceRef.value?.scrollToPos(0)
       if (focus) emitNavigate({ path })
       if (!isCurrent()) return null
       if (focus) restoreEditorFocus()
@@ -125,6 +125,7 @@ export function useEditorCommandApi({
       if (typeof content !== 'string') return null
       return { documentId: `history:${review.reviewId}`, path: review.path || null, name: basename(review.path) || 'History',
         kind: 'text', readOnly: true, contentSource: 'history', dirty: false, cursor: null,
+        ...(currentFile.value?.meta?.scratchpad && currentFile.value.path === review.path ? { scratchpad: true, workspace: currentFile.value.workspacePath } : {}),
         ...(includeContent ? { content } : {}) }
     }
     const file = currentFile.value
@@ -138,6 +139,7 @@ export function useEditorCommandApi({
       dirty: Boolean(file.dirty),
       kind: file.kind || 'text',
       preview: Boolean(file.preview),
+      ...(file.meta?.scratchpad ? { scratchpad: true, workspace: file.workspacePath } : {}),
       index: displayActiveTab?.value ?? activeVisibleFileIndex.value,
       cursor: details || reviewing ? null : editorSurfaceRef.value?.getCursor?.() || null,
       content: includeContent ? content : undefined,

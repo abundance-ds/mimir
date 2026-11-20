@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event'
 import { spawnActivity } from './activities.js'
 import { createMimirTools } from './ai/tools/index.js'
 import { resolveSafePath } from './ai/tools/textMatch.js'
+import { scratchpadPath, scratchpadWorkspace } from '../shared/scratchpad.js'
 
 const CORE_TOOL_ALIASES = Object.freeze({
   'files.read': 'read',
@@ -92,6 +93,19 @@ export function createToolRuntime(options = {}) {
 export async function executeToolRequest(request, options = {}) {
   const { tool, input = {} } = request
   if (options.signal?.aborted) throw cancelledError()
+  const scratchpad = callerScratchpad(request, options)
+  let hiddenScratchpad = false
+  const implicitEditor = (tool.startsWith('editor.') || tool.startsWith('comments.') || tool === 'files.edit')
+    && !input.path && (!input.target || input.target === '@editor')
+  if (implicitEditor) {
+    const active = resolveEditor(options, false)?.mimirActive?.()
+    if (active?.scratchpad && active.path !== scratchpad?.path) {
+      // Today stays available to global and background callers. Do not read
+      // the other project's Editor view merely to compose that state reply.
+      if (tool === 'editor.state' && !input.target) hiddenScratchpad = true
+      else throw invalidInputError('The visible Scratchpad belongs to another project. Use an explicit file target, or your project Scratchpad path.')
+    }
+  }
 
   if (tool === 'editor.propose') {
     return executeEditorProposal(request, options)
@@ -100,7 +114,7 @@ export async function executeToolRequest(request, options = {}) {
     return executeDocumentTool(request, options)
   }
   if (tool.startsWith('editor.')) {
-    return executeEditorTool(resolveEditor(options), tool, input, options)
+    return executeEditorTool(resolveEditor(options), tool, input, { ...options, scratchpad, hiddenScratchpad })
   }
 
   switch (tool) {
@@ -330,6 +344,15 @@ async function invokeNativeTool(command, args) {
   }
 }
 
+function callerScratchpad(request, options) {
+  const activityId = request.context?.metadata?.activityId || request.context?.activityId
+  const activity = activityId && options.getActivity?.(activityId)
+  const workspace = activity?.source?.workspaceScope === 'global' ? '' : activity?.workspacePath
+  const bound = activity?.launch?.env?.MIMIR_SCRATCHPAD_PATH
+  const path = workspace ? (typeof bound === 'string' ? bound : scratchpadPath(workspace)) : ''
+  return path ? { path, workspace: scratchpadWorkspace(path) } : null
+}
+
 function documentTarget(request, options) {
   const target = request.input?.target || '@editor'
   if (target === '@editor' || target.startsWith('document:') || target.startsWith('/')) return target
@@ -443,7 +466,10 @@ async function executeEditorTool(editor, tool, input, options = {}) {
     case 'editor.open':
       return editor.mimirOpen(input.path)
     case 'editor.state': {
-      const state = editor.mimirState({ includeContent: Boolean(input.include_content) })
+      const state = options.hiddenScratchpad
+        ? { active: null, view: null, tabs: [], selection: null, visibleRange: null, comments: null,
+            editorTargetError: 'The visible Scratchpad belongs to another project. Use an explicit file target.' }
+        : editor.mimirState({ includeContent: Boolean(input.include_content) })
       // Capture before the first await, so a UI switch cannot combine documents.
       const document = state.active && ['text', 'graph', undefined].includes(state.active.kind) && editor.mimirDocumentState
         ? await editor.mimirDocumentState('@editor', Boolean(input.include_content), options.signal) : null
@@ -451,6 +477,7 @@ async function executeEditorTool(editor, tool, input, options = {}) {
         ...state,
         ...(document ? { active: { ...state.active, ...document } } : {}),
         today: options.getToday ? await options.getToday() : null,
+        scratchpad: options.scratchpad || null,
       }
     }
     case 'editor.active':

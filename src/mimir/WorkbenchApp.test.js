@@ -1179,8 +1179,38 @@ describe('WorkbenchApp', () => {
     ])
   })
 
+  it('requires a project instead of opening a global Scratchpad', async () => {
+    const wrapper = await render()
+    useWorkspaceFilesStore().workspacePath = ''
+    await wrapper.get('[data-sidebar-row="tool:core:scratchpad"]').find('button').trigger('click')
+    await flushPromises()
+    expect(editorScratchpad).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Folder selection is available in the Mimir desktop app.')
+  })
+
+  it('opens and dismisses the previous Scratchpad recovery notice without importing text', async () => {
+    const previous = invoke.getMockImplementation()
+    window.__TAURI_INTERNALS__ = {}
+    invoke.mockImplementation(async (command, args) => command === 'scratchpad_migration'
+      ? args.dismiss ? null : '/recovery/shared-scratchpad.md'
+      : previous?.(command, args))
+    try {
+      const wrapper = await render()
+      const notice = wrapper.get('[data-scratchpad-migration]')
+      await notice.findAll('button')[0].trigger('click')
+      await flushPromises()
+      expect(editorOpen).toHaveBeenCalledWith('/recovery/shared-scratchpad.md', expect.any(Object))
+      expect(editorScratchpad).not.toHaveBeenCalled()
+      await notice.findAll('button')[1].trigger('click')
+      await flushPromises()
+      expect(invoke).toHaveBeenCalledWith('scratchpad_migration', { dismiss: true })
+      expect(wrapper.find('[data-scratchpad-migration]').exists()).toBe(false)
+    } finally { delete window.__TAURI_INTERNALS__ }
+  })
+
   it.each(['sidebar', 'chord'])('opens Scratchpad from its %s action without changing the main tab', async entry => {
     const wrapper = await render()
+    useWorkspaceFilesStore().workspacePath = '/work'
     const workbench = useWorkbenchStore()
     const active = workbench.activeActivityId
     const tabs = [...workbench.openTabIds]

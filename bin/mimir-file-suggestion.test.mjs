@@ -15,8 +15,9 @@ function fixture(t) {
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const project = join(root, 'project')
   mkdirSync(project)
-  const target = join(root, 'scratchpad.md')
-  writeFileSync(target, 'Shared text')
+  mkdirSync(join(project, '.mimir'))
+  const target = join(project, '.mimir/scratchpad.md')
+  writeFileSync(target, 'Project text')
   const env = { ...process.env, MIMIR_SCRATCHPAD_PATH: target }
   delete env.MIMIR_CLAUDE_FILE_SUGGESTION
   return { root, project, target, env }
@@ -36,10 +37,9 @@ test('Scratchpad completes to its target and normal project files remain availab
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test('the executable helper deduplicates its alias but keeps an unrelated scratchpad file', t => {
+test('the executable helper deduplicates the normal project file but keeps unrelated files', t => {
   const { project, target, env } = fixture(t)
   assert.equal(spawnSync('git', ['init'], { cwd: project }).status, 0)
-  symlinkSync(target, join(project, 'scratchpad.md'))
   mkdirSync(join(project, 'notes'))
   writeFileSync(join(project, 'notes/scratchpad.md'), 'Project text')
   const result = spawnSync(process.execPath, [helper], { cwd: project, env, input: '{"query":"scratchpad"}', encoding: 'utf8' })
@@ -66,6 +66,13 @@ test('uses Git file suggestions when rg is unavailable', t => {
   symlinkSync(git, join(bin, 'git'))
   env.PATH = bin
   assert.deepEqual(suggestions('{"query":"email"}', env, project), ['email.md'])
+})
+
+test('an unbound caller never receives a home Scratchpad fallback', t => {
+  const { project, env } = fixture(t)
+  env.MIMIR_SCRATCHPAD_PATH = ''
+  env.MIMIR_CLAUDE_FILE_SUGGESTION = "printf 'email.md\\n'"
+  assert.deepEqual(suggestions('{"query":"scratchpad"}', env, project), ['email.md'])
 })
 
 test('invalid input exits quietly so completion can continue', t => {

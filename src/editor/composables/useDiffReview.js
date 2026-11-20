@@ -183,7 +183,7 @@ export function useDiffReview({
               const scratchpad = file.path.endsWith('/scratchpad.md') ? await resolveScratchpad(file.path) : null
               await fileManager.writeClosedDocument(async () => {
                 if (fileManager.openFiles?.some(candidate => candidate.path === file.path)) throw new Error('This file was opened during review. Retry the decision.')
-                if (scratchpad) await saveScratchpad(file.modified, currentContent)
+                if (scratchpad) await saveScratchpad(scratchpad, file.modified, currentContent)
                 else await invoke('document_file_write', { path: file.path, content: file.modified, expectedContent: currentContent })
               })
             }
