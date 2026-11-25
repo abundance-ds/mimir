@@ -353,4 +353,98 @@ describe('workspace files store', () => {
     })
     expect(store.contentMatches[0].excerpt).toBe(searchReport.matches[0].excerpt)
   })
+
+  it('exposes a shared reactive indexedPaths Set', async () => {
+    const store = useWorkspaceFilesStore()
+    await store.openWorkspace('/w')
+    const firstSet = store.indexedPaths
+    expect(firstSet).toBeInstanceOf(Set)
+    expect(firstSet.has(files[0].path)).toBe(true)
+    expect(firstSet.has(files[1].path)).toBe(true)
+    expect(store.indexedPaths).toBe(firstSet)
+  })
+
+  it('ignores stale openWorkspace, loadDirectory, and loadTreeDirectory responses after switching workspaces', async () => {
+    const store = useWorkspaceFilesStore()
+    let finishAlphaIndex
+    api.openWorkspaceIndex
+      .mockImplementationOnce(() => new Promise((resolve) => { finishAlphaIndex = resolve }))
+      .mockResolvedValueOnce([files[0]])
+
+    const alphaOpen = store.openWorkspace('/alpha')
+    const betaOpen = store.openWorkspace('/beta')
+    await betaOpen
+    expect(store.workspacePath).toBe('/beta')
+    expect(store.files).toEqual([files[0]])
+
+    finishAlphaIndex(files)
+    await alphaOpen
+    expect(store.workspacePath).toBe('/beta')
+    expect(store.files).toEqual([files[0]])
+    expect(store.loading).toBe(false)
+
+    let finishStaleDir
+    let finishStaleTree
+    listWorkspaceDirectory
+      .mockImplementationOnce(() => new Promise((resolve) => { finishStaleDir = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { finishStaleTree = resolve }))
+      .mockResolvedValue([{ path: '/gamma/ok.md', relativePath: 'ok.md', name: 'ok.md', isDirectory: false }])
+
+    const staleDir = store.loadDirectory('stale-dir')
+    const staleTree = store.loadTreeDirectory('stale-tree')
+    await store.openWorkspace('/gamma')
+    finishStaleDir([{ path: '/beta/stale.md', relativePath: 'stale.md', name: 'stale.md', isDirectory: false }])
+    finishStaleTree([{ path: '/beta/tree.md', relativePath: 'tree.md', name: 'tree.md', isDirectory: false }])
+    await Promise.all([staleDir, staleTree])
+
+    expect(store.currentDirectory).toBe('')
+    expect(store.directoryEntries.map(entry => entry.name)).toEqual(['ok.md'])
+    expect(store.treeChildren['stale-dir']).toBeUndefined()
+    expect(store.treeChildren['stale-tree']).toBeUndefined()
+  })
+
+  it('restores multiple expanded directories in parallel', async () => {
+    const store = useWorkspaceFilesStore()
+    await store.openWorkspace('/alpha')
+    await store.toggleDirectory('docs')
+    await store.toggleDirectory('src')
+    await store.openWorkspace('/beta')
+
+    const pending = new Map()
+    listWorkspaceDirectory.mockImplementation((directory) => {
+      if (directory === 'docs' || directory === 'src') {
+        return new Promise((resolve) => { pending.set(directory, resolve) })
+      }
+      return Promise.resolve([])
+    })
+
+    const reopening = store.openWorkspace('/alpha')
+    await vi.waitFor(() => {
+      expect(pending.has('docs')).toBe(true)
+      expect(pending.has('src')).toBe(true)
+    })
+    pending.get('src')([])
+    pending.get('docs')([])
+    await reopening
+    expect([...store.expandedDirectories].sort()).toEqual(['docs', 'src'])
+  })
+
+  it('immediately unlistens if dispose completes while startWatching is awaiting listen', async () => {
+    const { listen } = await import('@tauri-apps/api/event')
+    let finishListen
+    const unlisten = vi.fn()
+    vi.mocked(listen).mockImplementationOnce(() => new Promise((resolve) => { finishListen = resolve }))
+    window.__TAURI_INTERNALS__ = {}
+    try {
+      const store = useWorkspaceFilesStore()
+      const watching = store.startWatching()
+      await vi.waitFor(() => expect(finishListen).toBeTypeOf('function'))
+      await store.dispose()
+      finishListen(unlisten)
+      await expect(watching).resolves.toBe(false)
+      expect(unlisten).toHaveBeenCalledTimes(1)
+    } finally {
+      delete window.__TAURI_INTERNALS__
+    }
+  })
 })

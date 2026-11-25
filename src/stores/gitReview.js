@@ -8,10 +8,12 @@ import {
   stageGitFile,
   unstageGitFile,
 } from '../services/gitReview.js'
+import { managedProjectStatus } from '../services/managedRepositories.js'
 
 export const useGitReviewStore = defineStore('gitReview', () => {
   const workspacePath = ref('')
   const changes = ref([])
+  const managedStatus = ref(null)
   const scope = ref('all')
   const changesLoading = ref(false)
   const changesError = ref('')
@@ -24,7 +26,13 @@ export const useGitReviewStore = defineStore('gitReview', () => {
   const review = ref(null)
   const requestedFile = ref('')
   let changesRequest = 0
+  let managedRequest = 0
   let reviewRequest = 0
+  let inFlightChanges = null
+  let inFlightChangesPath = ''
+  let inFlightManaged = null
+  let inFlightManagedPath = ''
+  let scheduledRefreshTimer = null
 
   const visibleChanges = computed(() => changes.value.filter(change => (
     scope.value === 'all'
@@ -45,44 +53,118 @@ export const useGitReviewStore = defineStore('gitReview', () => {
       return []
     }
     if (workspacePath.value !== next) {
+      clearScheduledRefresh()
       workspacePath.value = next
       changes.value = []
+      managedStatus.value = null
       scope.value = 'all'
       repositoryState.value = 'idle'
+      inFlightChanges = null
+      inFlightChangesPath = ''
+      inFlightManaged = null
+      inFlightManagedPath = ''
       deactivate()
-    } else if (!force && changes.value.length) {
+    } else if (inFlightChanges && inFlightChangesPath === next) {
+      void refreshManagedStatus()
+      return inFlightChanges
+    } else if (!force && (changes.value.length || repositoryState.value === 'ready' || repositoryState.value === 'not-repository')) {
       return changes.value
     }
     return refreshChanges()
   }
 
-  async function refreshChanges() {
+  async function refreshManagedStatus({ force = false } = {}) {
+    const path = workspacePath.value
+    if (!path) {
+      managedStatus.value = null
+      return null
+    }
+    if (!force && inFlightManaged && inFlightManagedPath === path) {
+      return inFlightManaged
+    }
+    const request = ++managedRequest
+    const promise = Promise.resolve()
+      .then(() => managedProjectStatus(path))
+      .then((status) => {
+        if (request === managedRequest && path === workspacePath.value) {
+          managedStatus.value = status ?? null
+        }
+        return managedStatus.value
+      })
+      .catch(() => {
+        if (request === managedRequest && path === workspacePath.value) {
+          managedStatus.value = null
+        }
+        return null
+      })
+      .finally(() => {
+        if (inFlightManaged === promise) {
+          inFlightManaged = null
+          inFlightManagedPath = ''
+        }
+      })
+    inFlightManaged = promise
+    inFlightManagedPath = path
+    return promise
+  }
+
+  async function refreshChanges({ force = false } = {}) {
     const path = workspacePath.value
     if (!path) return []
+    if (!force && inFlightChanges && inFlightChangesPath === path) {
+      return inFlightChanges
+    }
+    clearScheduledRefresh()
     const request = ++changesRequest
     changesLoading.value = true
     changesError.value = ''
     repositoryState.value = 'loading'
-    try {
-      const result = await loadGitReviewChanges(path)
-      if (request !== changesRequest || path !== workspacePath.value) return changes.value
-      changes.value = result
-      repositoryState.value = 'ready'
-      if (review.value && !result.some(change => change.path === review.value.path)) {
-        deactivate()
+    void refreshManagedStatus({ force })
+    const promise = (async () => {
+      try {
+        const result = await loadGitReviewChanges(path)
+        if (request !== changesRequest || path !== workspacePath.value) return changes.value
+        changes.value = result
+        repositoryState.value = 'ready'
+        if (review.value && !result.some(change => change.path === review.value.path)) {
+          deactivate()
+        }
+        return result
+      } catch (cause) {
+        if (request === changesRequest && path === workspacePath.value) {
+          const failure = describeGitReviewError(cause)
+          changes.value = []
+          repositoryState.value = failure.kind
+          changesError.value = failure.kind === 'error' ? failure.message : ''
+        }
+        return []
+      } finally {
+        if (request === changesRequest) changesLoading.value = false
+        if (inFlightChanges === promise) {
+          inFlightChanges = null
+          inFlightChangesPath = ''
+        }
       }
-      return result
-    } catch (cause) {
-      if (request === changesRequest && path === workspacePath.value) {
-        const failure = describeGitReviewError(cause)
-        changes.value = []
-        repositoryState.value = failure.kind
-        changesError.value = failure.kind === 'error' ? failure.message : ''
-      }
-      return []
-    } finally {
-      if (request === changesRequest) changesLoading.value = false
+    })()
+    inFlightChanges = promise
+    inFlightChangesPath = path
+    return promise
+  }
+
+  function clearScheduledRefresh() {
+    if (scheduledRefreshTimer !== null) {
+      clearTimeout(scheduledRefreshTimer)
+      scheduledRefreshTimer = null
     }
+  }
+
+  function scheduleRefresh(delay = 180) {
+    if (!workspacePath.value) return
+    clearScheduledRefresh()
+    scheduledRefreshTimer = setTimeout(() => {
+      scheduledRefreshTimer = null
+      void refreshChanges({ force: true })
+    }, delay)
   }
 
   async function setScope(next) {
@@ -147,7 +229,7 @@ export const useGitReviewStore = defineStore('gitReview', () => {
       }
       if (action === 'stage') await stageGitFile(mutation)
       else await unstageGitFile(mutation)
-      await refreshChanges()
+      await refreshChanges({ force: true })
       const changed = changes.value.find(candidate => candidate.path === current.path)
       const staysVisible = changed && (
         scope.value === 'all'
@@ -178,9 +260,16 @@ export const useGitReviewStore = defineStore('gitReview', () => {
   }
 
   function clearWorkspace() {
+    clearScheduledRefresh()
     changesRequest += 1
+    managedRequest += 1
+    inFlightChanges = null
+    inFlightChangesPath = ''
+    inFlightManaged = null
+    inFlightManagedPath = ''
     workspacePath.value = ''
     changes.value = []
+    managedStatus.value = null
     changesLoading.value = false
     changesError.value = ''
     repositoryState.value = 'idle'
@@ -191,6 +280,7 @@ export const useGitReviewStore = defineStore('gitReview', () => {
   return {
     workspacePath,
     changes,
+    managedStatus,
     scope,
     changesLoading,
     changesError,
@@ -209,6 +299,8 @@ export const useGitReviewStore = defineStore('gitReview', () => {
     currentChange,
     openWorkspace,
     refreshChanges,
+    refreshManagedStatus,
+    scheduleRefresh,
     setScope,
     reviewFile,
     stageCurrent,

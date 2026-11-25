@@ -231,8 +231,8 @@ describe('workspace instruction creation', () => {
     vi.mocked(ensureWorkspaceAgentInstructions).mockResolvedValue({ created: true })
     const { bootstrap, workspaceFiles } = setup()
     expect(await bootstrap.openWorkspace('/new', { activate: false, ...options })).toBe(true)
+    await vi.waitFor(() => expect(workspaceFiles.refresh).toHaveBeenCalledOnce())
     expect(ensureWorkspaceAgentInstructions).toHaveBeenCalledExactlyOnceWith('/new', 'Custom project rules\n')
-    expect(workspaceFiles.refresh).toHaveBeenCalledOnce()
     expect(workspaceFiles.openWorkspace.mock.invocationCallOrder[0]).toBeLessThan(
       ensureWorkspaceAgentInstructions.mock.invocationCallOrder[0],
     )
@@ -243,12 +243,13 @@ describe('workspace instruction creation', () => {
     const { bootstrap, requestWorkspaceSetup } = setup()
     expect(await bootstrap.openWorkspace('/new', { create: true, activate: false })).toBe(true)
     expect(requestWorkspaceSetup).not.toHaveBeenCalled()
-    expect(ensureWorkspaceAgentInstructions).toHaveBeenCalledWith('/new', 'Custom project rules\n')
+    await vi.waitFor(() => expect(ensureWorkspaceAgentInstructions).toHaveBeenCalledWith('/new', 'Custom project rules\n'))
   })
 
   it('does not refresh Files when instructions already exist', async () => {
     const { bootstrap, workspaceFiles } = setup()
     await bootstrap.openWorkspace('/new', { activate: false })
+    await vi.waitFor(() => expect(ensureWorkspaceAgentInstructions).toHaveBeenCalled())
     expect(workspaceFiles.refresh).not.toHaveBeenCalled()
   })
 
@@ -259,7 +260,10 @@ describe('workspace instruction creation', () => {
     expect(await bootstrap.openWorkspace('/new', { activate: false })).toBe(true)
     expect(workspaceFiles.workspacePath).toBe('/new')
     expect(diagnostic.value).toContain('Graph unavailable')
-    expect(diagnostic.value).toContain('AGENTS.md could not be created: Read-only folder')
+    await vi.waitFor(() => {
+      expect(diagnostic.value).toContain('Graph unavailable')
+      expect(diagnostic.value).toContain('AGENTS.md could not be created: Read-only folder')
+    })
   })
 
   it('does not create instructions after file opening fails', async () => {
@@ -282,12 +286,104 @@ describe('workspace instruction creation', () => {
     const { bootstrap, workspaceFiles } = setup()
     let finish
     vi.mocked(ensureWorkspaceAgentInstructions).mockImplementation(() => new Promise(resolve => { finish = resolve }))
-    const pending = bootstrap.openWorkspace('/new', { activate: false })
+    expect(await bootstrap.openWorkspace('/new', { activate: false })).toBe(true)
     await vi.waitFor(() => expect(ensureWorkspaceAgentInstructions).toHaveBeenCalled())
     if (action === 'dispose') bootstrap.dispose()
     else workspaceFiles.workspacePath = '/different'
     finish({ created: true })
-    expect(await pending).toBe(false)
+    await nextTick()
     expect(workspaceFiles.refresh).not.toHaveBeenCalled()
+  })
+
+  it('discards a superseded openWorkspace call when a newer workspace switch starts', async () => {
+    const workbench = { activeActivityId: 'files', selectWorkspaceActivity: vi.fn(), setPaneState: vi.fn() }
+    const { bootstrap, workspaceFiles, requestWorkspaceSetup } = setup({ workbench })
+    let finishFirst
+    requestWorkspaceSetup
+      .mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve }))
+      .mockResolvedValueOnce({ project: project.id, graphScope: 'team' })
+
+    const first = bootstrap.openWorkspace('/first', { activate: false })
+    await vi.waitFor(() => expect(finishFirst).toBeTypeOf('function'))
+    const second = bootstrap.openWorkspace('/second', { activate: false })
+    await expect(second).resolves.toBe(true)
+    expect(workspaceFiles.workspacePath).toBe('/second')
+
+    finishFirst({ project: project.id, graphScope: 'team' })
+    await expect(first).resolves.toBe(false)
+    expect(workspaceFiles.workspacePath).toBe('/second')
+    expect(workspaceFiles.openWorkspace).toHaveBeenCalledTimes(1)
+    expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/second')
+  })
+
+  it('starts opening the saved workspace without waiting for launchers.load, then awaits launchers before auto-resume', async () => {
+    delete window.__TAURI_INTERNALS__
+    let finishLaunchers
+    const interrupted = {
+      id: 'agent:1',
+      kind: 'agent',
+      status: 'interrupted',
+      workspacePath: '/saved',
+      source: { presetId: 'codex', workspaceScope: 'workspace' },
+      host: { type: 'pty', resumeStrategy: 'codex' },
+      session: { cliSessionId: 'cli-1' },
+    }
+    const preset = { id: 'codex', cwd: { mode: 'workspace' } }
+    let loadedPreset = null
+    const launchers = {
+      load: vi.fn(() => new Promise(resolve => { finishLaunchers = resolve })),
+      byId: vi.fn(id => (id === 'codex' ? loadedPreset : null)),
+    }
+    const activityRuntime = {
+      initialize: vi.fn(async () => {}),
+      resumePreset: vi.fn(async () => {}),
+      markAutomaticResumeFailure: vi.fn(),
+    }
+    const { bootstrap, workspaceFiles } = setup({
+      settings: {
+        settingsReady: true,
+        mimirWorkspaceFolder: '/saved',
+        recentWorkspaceFolders: [],
+        workbenchLayout: {},
+        set: vi.fn(),
+      },
+      workbench: {
+        activeActivityId: '',
+        openTabIds: [],
+        paneLayout: {
+          sidebar: { state: 'expanded' },
+          activity: { state: 'expanded' },
+          editor: { state: 'expanded' },
+        },
+        restoreLayout: vi.fn(),
+        restoreTabs: vi.fn(),
+        layoutSnapshot: vi.fn(() => ({})),
+        setPaneState: vi.fn(),
+        setSinglePaneMode: vi.fn(),
+        openActivity: vi.fn(),
+        selectWorkspaceActivity: vi.fn(),
+      },
+      activities: {
+        byId: vi.fn(id => (id === 'agent:1' ? interrupted : null)),
+        upsert: vi.fn(),
+        visibleActivities: [interrupted],
+      },
+      activityRuntime,
+      launchers,
+      appsCatalog: { load: vi.fn(async () => {}), apps: [] },
+      toolRuntime: { start: vi.fn(async () => {}) },
+    })
+
+    const starting = bootstrap.start()
+    await vi.waitFor(() => expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/saved'))
+    expect(activityRuntime.resumePreset).not.toHaveBeenCalled()
+
+    loadedPreset = preset
+    finishLaunchers()
+    await starting
+    expect(activityRuntime.resumePreset).toHaveBeenCalledWith(preset, interrupted, {
+      automatic: true,
+      open: false,
+    })
   })
 })

@@ -1368,8 +1368,8 @@ describe('FilesActivity', () => {
   })
 
   it('composes the Git filter with content results and keeps its narrow-panel control', async () => {
-    loadGitChanges.mockResolvedValueOnce([
-      { path: 'new.md', status: 'new' },
+    loadGitReviewChanges.mockResolvedValueOnce([
+      { path: 'new.md', oldPath: '', status: 'new', staged: false, unstaged: true, conflicted: false },
     ])
     const wrapper = render()
     await flushPromises()
@@ -1390,10 +1390,10 @@ describe('FilesActivity', () => {
   })
 
   it('counts changed descendants and filters the visible tree from the Git summary', async () => {
-    loadGitChanges.mockResolvedValueOnce([
-      { path: 'docs/deep/guide.md', status: 'modified' },
-      { path: 'new.md', status: 'new' },
-      { path: 'old.md', status: 'deleted' },
+    loadGitReviewChanges.mockResolvedValueOnce([
+      { path: 'docs/deep/guide.md', oldPath: '', status: 'modified', staged: false, unstaged: true, conflicted: false },
+      { path: 'new.md', oldPath: '', status: 'new', staged: false, unstaged: true, conflicted: false },
+      { path: 'old.md', oldPath: '', status: 'deleted', staged: false, unstaged: true, conflicted: false },
     ])
     const wrapper = render()
     await flushPromises()
@@ -1722,5 +1722,20 @@ describe('FilesActivity', () => {
 
     expect(wrapper.find('[data-file-row="/w/f399.md"]').exists()).toBe(true)
     expect(wrapper.get('[data-file-row="/w/f399.md"]').attributes('aria-selected')).toBe('true')
+  })
+
+  it('deduplicates Git status and managed-project checks across sidebar and manager instances', async () => {
+    const sidebar = render({ compact: true })
+    const manager = render()
+    try {
+      await flushPromises()
+      expect(loadGitChanges).not.toHaveBeenCalled()
+      expect(loadGitReviewChanges).toHaveBeenCalledTimes(1)
+      const managedCalls = vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'managed_project_status')
+      expect(managedCalls).toHaveLength(1)
+    } finally {
+      sidebar.unmount()
+      manager.unmount()
+    }
   })
 })

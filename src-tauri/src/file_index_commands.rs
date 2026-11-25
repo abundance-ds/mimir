@@ -8,25 +8,62 @@ use serde::Serialize;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
-    sync::{mpsc, Arc, Mutex},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Mutex,
+    },
     time::Duration,
 };
 use tauri::{AppHandle, Emitter};
 
 #[derive(Default)]
+struct ActiveWorkspace {
+    index: Option<Arc<WorkspaceFileIndex>>,
+    watcher: Option<RecommendedWatcher>,
+}
+
+#[derive(Default)]
 pub struct FileIndexState {
-    index: Mutex<Option<Arc<WorkspaceFileIndex>>>,
-    watcher: Mutex<Option<RecommendedWatcher>>,
+    active: Mutex<ActiveWorkspace>,
+    open_generation: Arc<AtomicU64>,
 }
 
 impl FileIndexState {
     pub(crate) fn index(&self) -> Result<Arc<WorkspaceFileIndex>, String> {
-        self.index
+        self.active
             .lock()
             .map_err(|error| error.to_string())?
+            .index
             .clone()
             .ok_or_else(|| "No workspace file index is open.".into())
     }
+
+    fn begin_open(&self) -> u64 {
+        self.open_generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn is_current_generation(&self, generation: u64) -> bool {
+        self.open_generation.load(Ordering::Acquire) == generation
+    }
+
+    fn install_if_current(
+        &self,
+        generation: u64,
+        index: Arc<WorkspaceFileIndex>,
+        watcher: Option<RecommendedWatcher>,
+    ) -> Result<bool, String> {
+        let mut active = self.active.lock().map_err(|error| error.to_string())?;
+        if !self.is_current_generation(generation) {
+            return Ok(false);
+        }
+        active.index = Some(index);
+        active.watcher = watcher;
+        Ok(true)
+    }
+}
+
+fn should_emit_for_generation(open_generation: &AtomicU64, generation: u64) -> bool {
+    open_generation.load(Ordering::Acquire) == generation
 }
 
 #[tauri::command]
@@ -35,21 +72,29 @@ pub async fn file_index_open(
     state: tauri::State<'_, FileIndexState>,
     workspace: String,
 ) -> Result<FileIndexSnapshot, String> {
+    let generation = state.begin_open();
     let index = tauri::async_runtime::spawn_blocking(move || WorkspaceFileIndex::open(workspace))
         .await
         .map_err(|error| format!("File index task failed: {error}"))?
         .map_err(|error| error.to_string())?;
     let files = index.files();
+    if !state.is_current_generation(generation) {
+        return Ok(files);
+    }
     let index = Arc::new(index);
-    let watcher = match watch_workspace(index.clone(), app) {
+    let watcher = match watch_workspace(
+        index.clone(),
+        app,
+        Arc::clone(&state.open_generation),
+        generation,
+    ) {
         Ok(watcher) => Some(watcher),
         Err(error) => {
             log::warn!("Workspace file watching is unavailable: {error}");
             None
         }
     };
-    *state.index.lock().map_err(|error| error.to_string())? = Some(index);
-    *state.watcher.lock().map_err(|error| error.to_string())? = watcher;
+    let _ = state.install_if_current(generation, index, watcher)?;
     Ok(files)
 }
 
@@ -78,6 +123,8 @@ struct WorkspaceChanged {
 fn watch_workspace(
     index: Arc<WorkspaceFileIndex>,
     app: AppHandle,
+    open_generation: Arc<AtomicU64>,
+    generation: u64,
 ) -> Result<RecommendedWatcher, String> {
     let root = index.workspace();
     let event_root = root.clone();
@@ -104,6 +151,9 @@ fn watch_workspace(
         .name("mimir-workspace-watch".into())
         .spawn(move || {
             while let Ok(first) = receiver.recv() {
+                if !should_emit_for_generation(&open_generation, generation) {
+                    return;
+                }
                 let mut changed = first;
                 loop {
                     match receiver.recv_timeout(Duration::from_millis(110)) {
@@ -112,10 +162,16 @@ fn watch_workspace(
                         Err(mpsc::RecvTimeoutError::Disconnected) => return,
                     }
                 }
+                if !should_emit_for_generation(&open_generation, generation) {
+                    return;
+                }
                 let mut seen = HashSet::new();
                 changed.retain(|path| seen.insert(path.clone()));
                 match workspace_change(&index, changed) {
                     Ok(payload) => {
+                        if !should_emit_for_generation(&open_generation, generation) {
+                            return;
+                        }
                         let _ = app.emit("mimir://workspace-files-changed", payload);
                     }
                     Err(error) => log::warn!("Workspace refresh after file change failed: {error}"),
@@ -371,5 +427,30 @@ mod tests {
         assert_eq!(payload.files.len(), 1);
         assert_eq!(payload.files[0].relative_path, "notes.md");
         assert!(index.filter_files("report", None).is_empty());
+    }
+
+    #[test]
+    fn superseded_open_generation_is_ignored_and_watcher_emission_stops() {
+        let first_dir = tempdir().unwrap();
+        let second_dir = tempdir().unwrap();
+        fs::write(first_dir.path().join("first.md"), "one").unwrap();
+        fs::write(second_dir.path().join("second.md"), "two").unwrap();
+
+        let state = FileIndexState::default();
+        let gen_one = state.begin_open();
+        let gen_two = state.begin_open();
+
+        let first_index = Arc::new(WorkspaceFileIndex::open(first_dir.path()).unwrap());
+        let second_index = Arc::new(WorkspaceFileIndex::open(second_dir.path()).unwrap());
+
+        assert!(state
+            .install_if_current(gen_two, second_index.clone(), None)
+            .unwrap());
+        assert!(!state
+            .install_if_current(gen_one, first_index, None)
+            .unwrap());
+        assert_eq!(state.index().unwrap().workspace(), second_index.workspace());
+        assert!(!should_emit_for_generation(&state.open_generation, gen_one));
+        assert!(should_emit_for_generation(&state.open_generation, gen_two));
     }
 }

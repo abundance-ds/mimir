@@ -88,4 +88,26 @@ describe('gitReview store', () => {
     await first
     expect(store.review.path).toBe('work.md')
   })
+
+  it('deduplicates concurrent workspace scans and coalesces scheduled refreshes', async () => {
+    vi.useFakeTimers()
+    try {
+      let resolveScan
+      service.loadGitReviewChanges.mockImplementationOnce(() => new Promise(resolve => { resolveScan = resolve }))
+      const store = useGitReviewStore()
+      const first = store.openWorkspace('/work', { force: true })
+      const second = store.openWorkspace('/work', { force: true })
+      expect(service.loadGitReviewChanges).toHaveBeenCalledTimes(1)
+      resolveScan(changes)
+      await Promise.all([first, second])
+
+      service.loadGitReviewChanges.mockResolvedValue(changes)
+      store.scheduleRefresh(180)
+      store.scheduleRefresh(180)
+      await vi.advanceTimersByTimeAsync(200)
+      expect(service.loadGitReviewChanges).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

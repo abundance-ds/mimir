@@ -676,7 +676,6 @@ import { pathIsInsideWorkspace, useFileStore } from '../../stores/files.js'
 import { useGitReviewStore } from '../../stores/gitReview.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useWorkspaceFilesStore } from '../../stores/workspaceFiles.js'
-import { loadGitChanges } from '../../services/gitChanges.js'
 import {
   describeFileError as describeError,
   inferOpenBehavior,
@@ -700,7 +699,6 @@ import {
   gitLabel,
 } from '../files/fileLedger.js'
 import { importWorkspaceEntries } from '../../services/workspaceFileOperations.js'
-import { managedProjectStatus } from '../../services/managedRepositories.js'
 import { basename } from '../../shared/utils/path.js'
 import { platformKind } from '../../shared/platform.js'
 
@@ -775,8 +773,11 @@ const gitListRef = ref(null)
 const contextMenuRef = ref(null)
 const deleteDialogRef = ref(null)
 const deleteConfirmRef = ref(null)
-const gitChanges = ref([])
-const managedGitStatus = ref(null)
+const gitChanges = computed(() => gitReview.changes.map(change => ({
+  path: change.path,
+  status: change.status === 'conflicted' ? 'modified' : change.status,
+})))
+const managedGitStatus = computed(() => gitReview.managedStatus)
 const managedGit = computed(() => Boolean(managedGitStatus.value?.managed))
 const projectHasGit = computed(() => gitReview.repositoryState === 'ready')
 const fileHistoryEntry = ref(null)
@@ -786,7 +787,6 @@ const excludedGitPaths = computed(() => new Map(
 const gitOnly = ref(false)
 const searchFocusedIndex = ref(-1)
 const sortStateByView = ref(defaultFileSortStates())
-let gitRefreshTimer = null
 
 // Windowed rendering: only trees larger than this render behind spacers.
 const VIRTUALIZE_AT = 300
@@ -1280,7 +1280,6 @@ watch(() => files.workspacePath, (path, previous) => {
   // means nothing in the arriving one.
   cancelNameAction()
   if (files.workspacePath) {
-    void refreshGit()
     void gitReview.openWorkspace(files.workspacePath, { force: true })
   } else {
     gitReview.clearWorkspace()
@@ -1289,22 +1288,16 @@ watch(() => files.workspacePath, (path, previous) => {
 
 watch(() => files.files, () => {
   if (!files.workspacePath) return
-  clearTimeout(gitRefreshTimer)
-  gitRefreshTimer = setTimeout(() => {
-    void refreshGit()
-    void gitReview.refreshChanges()
-  }, 180)
+  gitReview.scheduleRefresh(180)
 })
 
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown, true)
   if (files.workspacePath) {
-    void refreshGit()
     void gitReview.openWorkspace(files.workspacePath, { force: true })
   }
 })
 onUnmounted(() => {
-  clearTimeout(gitRefreshTimer)
   listResizeObserver?.disconnect()
   activityResizeObserver?.disconnect()
   document.removeEventListener('pointerdown', onDocumentPointerDown, true)
@@ -1621,7 +1614,7 @@ function onCommandKeydown(event) {
   } else if (key === 'r') {
     event.preventDefault()
     event.stopPropagation()
-    if (viewMode.value === 'changes') void gitReview.refreshChanges()
+    if (viewMode.value === 'changes') void gitReview.refreshChanges({ force: true })
     else void refresh()
   } else if (key === 'arrowleft' && viewMode.value === 'project') {
     event.preventDefault()
@@ -1848,20 +1841,14 @@ function selectArrivals(entries) {
 
 async function refreshGit() {
   if (!files.workspacePath) {
-    gitChanges.value = []
+    gitReview.clearWorkspace()
     return
   }
-  try {
-    const [changes, status] = await Promise.all([
-      loadGitChanges(files.workspacePath),
-      Promise.resolve(managedProjectStatus(files.workspacePath)).catch(() => null),
-    ])
-    gitChanges.value = changes
-    managedGitStatus.value = status
-  } catch {
-    gitChanges.value = []
-    managedGitStatus.value = null
+  if (gitReview.workspacePath !== files.workspacePath) {
+    await gitReview.openWorkspace(files.workspacePath, { force: true })
+    return
   }
+  await gitReview.refreshChanges({ force: true })
 }
 
 function gitStatusFor(entry) {

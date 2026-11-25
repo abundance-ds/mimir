@@ -79,7 +79,15 @@ pub struct ManagedGitRuntime {
     tracks: Mutex<HashMap<PathBuf, Track>>,
     repository_locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
     installed: AtomicBool,
-    tick_running: AtomicBool,
+    tick_running: Arc<AtomicBool>,
+}
+
+struct TickGuard(Arc<AtomicBool>);
+
+impl Drop for TickGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -232,6 +240,7 @@ impl ManagedGitRuntime {
         if self.tick_running.swap(true, Ordering::SeqCst) {
             return;
         }
+        let _guard = TickGuard(Arc::clone(&self.tick_running));
         let roots = self
             .tracks
             .lock()
@@ -242,7 +251,6 @@ impl ManagedGitRuntime {
         for (root, kind) in roots {
             self.tick_repository(app, &root, kind);
         }
-        self.tick_running.store(false, Ordering::SeqCst);
     }
 
     fn tick_repository(&self, app: &AppHandle, root: &Path, kind: RepositoryKind) {
@@ -250,6 +258,15 @@ impl ManagedGitRuntime {
     }
 
     fn tick_repository_locked(&self, app: &AppHandle, root: &Path, kind: RepositoryKind) {
+        let normalized = canonical_or_original(root.to_path_buf());
+        if !self
+            .tracks
+            .lock()
+            .unwrap_or_else(|value| value.into_inner())
+            .contains_key(&normalized)
+        {
+            return;
+        }
         let now = SystemTime::now();
         let Ok(repo) = Repository::open(root) else {
             return;
@@ -263,9 +280,9 @@ impl ManagedGitRuntime {
                 .tracks
                 .lock()
                 .unwrap_or_else(|value| value.into_inner());
-            let track = tracks
-                .entry(root.to_path_buf())
-                .or_insert_with(|| Track::new(kind));
+            let Some(track) = tracks.get_mut(&normalized) else {
+                return;
+            };
             if !scan.eligible.is_empty() {
                 if track.first_change.is_none() {
                     track.first_change = Some(now);
@@ -291,7 +308,7 @@ impl ManagedGitRuntime {
         } else {
             fetch_and_integrate(root, kind)
         };
-        self.record_result(app, root, kind, now, result, sync_due);
+        self.record_result(Some(app), root, kind, now, result, sync_due);
     }
 
     fn sync_on_activation(&self, app: &AppHandle, root: &Path, kind: RepositoryKind) {
@@ -299,6 +316,15 @@ impl ManagedGitRuntime {
     }
 
     fn sync_on_activation_locked(&self, app: &AppHandle, root: &Path, kind: RepositoryKind) {
+        let normalized = canonical_or_original(root.to_path_buf());
+        if !self
+            .tracks
+            .lock()
+            .unwrap_or_else(|value| value.into_inner())
+            .contains_key(&normalized)
+        {
+            return;
+        }
         let now = SystemTime::now();
         let result = Repository::open(root)
             .map_err(|error| format!("Could not open managed repository: {error}"))
@@ -315,33 +341,36 @@ impl ManagedGitRuntime {
             });
         match result {
             Ok(completed_batch) => {
-                self.record_result(app, root, kind, now, Ok(()), completed_batch)
+                self.record_result(Some(app), root, kind, now, Ok(()), completed_batch)
             }
-            Err(error) => self.record_result(app, root, kind, now, Err(error), false),
+            Err(error) => self.record_result(Some(app), root, kind, now, Err(error), false),
         }
     }
 
     fn record_result(
         &self,
-        app: &AppHandle,
+        app: Option<&AppHandle>,
         root: &Path,
         kind: RepositoryKind,
         now: SystemTime,
         result: Result<(), String>,
         completed_batch: bool,
     ) {
+        let normalized = canonical_or_original(root.to_path_buf());
         let mut tracks = self
             .tracks
             .lock()
             .unwrap_or_else(|value| value.into_inner());
-        let track = tracks
-            .entry(root.to_path_buf())
-            .or_insert_with(|| Track::new(kind));
+        let Some(track) = tracks.get_mut(&normalized) else {
+            return;
+        };
         track.last_fetch = Some(now);
         match result {
             Ok(()) => {
                 if kind == RepositoryKind::Team {
-                    let _ = app.emit("mimir://identity-changed", ());
+                    if let Some(app) = app {
+                        let _ = app.emit("mimir://identity-changed", ());
+                    }
                 }
                 track.error = None;
                 if completed_batch {
@@ -356,13 +385,15 @@ impl ManagedGitRuntime {
                 track.error = None;
             }
             Err(error) => {
-                let _ = app.emit(
-                    SYNC_ERROR_EVENT,
-                    serde_json::json!({
-                        "root": root.to_string_lossy(),
-                        "message": error,
-                    }),
-                );
+                if let Some(app) = app {
+                    let _ = app.emit(
+                        SYNC_ERROR_EVENT,
+                        serde_json::json!({
+                            "root": root.to_string_lossy(),
+                            "message": error,
+                        }),
+                    );
+                }
                 track.error = Some(error);
             }
         }
@@ -679,15 +710,24 @@ pub async fn team_repository_sync(
 ) -> Result<ManagedRepositoryStatus, String> {
     let root = team_root()?;
     validate_team_repository(&root, true)?;
+    runtime.register(root.clone(), RepositoryKind::Team);
     let lock = runtime.repository_lock(&root);
     let worker_root = root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let sync_result = tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().unwrap_or_else(|value| value.into_inner());
         sync_repository(&worker_root, RepositoryKind::Team)
     })
     .await
-    .map_err(|error| format!("Team sync task failed: {error}"))??;
-    let _ = app.emit("mimir://identity-changed", ());
+    .map_err(|error| format!("Team sync task failed: {error}"))?;
+    runtime.record_result(
+        Some(&app),
+        &root,
+        RepositoryKind::Team,
+        SystemTime::now(),
+        sync_result.clone(),
+        sync_result.is_ok(),
+    );
+    sync_result?;
     runtime.status(&root, RepositoryKind::Team)
 }
 
@@ -861,6 +901,7 @@ fn validate_github_remote_path(path: &str) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn managed_project_sync(
+    app: AppHandle,
     runtime: tauri::State<'_, ManagedGitRuntime>,
     workspace: String,
 ) -> Result<ManagedRepositoryStatus, String> {
@@ -868,12 +909,21 @@ pub async fn managed_project_sync(
     runtime.register(root.clone(), RepositoryKind::Project);
     let lock = runtime.repository_lock(&root);
     let worker_root = root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let sync_result = tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().unwrap_or_else(|value| value.into_inner());
         sync_repository(&worker_root, RepositoryKind::Project)
     })
     .await
-    .map_err(|error| format!("Project sync task failed: {error}"))??;
+    .map_err(|error| format!("Project sync task failed: {error}"))?;
+    runtime.record_result(
+        Some(&app),
+        &root,
+        RepositoryKind::Project,
+        SystemTime::now(),
+        sync_result.clone(),
+        sync_result.is_ok(),
+    );
+    sync_result?;
     runtime.status(&root, RepositoryKind::Project)
 }
 
@@ -898,12 +948,13 @@ pub async fn managed_repositories_sync(
         runtime.emit_recorded_errors(&app);
         return Ok(());
     }
+    let guard = TickGuard(Arc::clone(&runtime.tick_running));
     tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
         let runtime = app.state::<ManagedGitRuntime>();
         for (root, kind) in roots {
             runtime.sync_on_activation(&app, &root, kind);
         }
-        runtime.tick_running.store(false, Ordering::SeqCst);
     });
     Ok(())
 }
@@ -1300,16 +1351,28 @@ fn project_exclusion_reason(
 
 fn is_binary_file(path: &Path) -> Result<bool, String> {
     use std::io::Read;
-    let mut file = fs::File::open(path)
+    const PROBE_BYTES: usize = 8192;
+    let file = fs::File::open(path)
         .map_err(|error| format!("Could not inspect {}: {error}", path.display()))?;
-    let mut sample = vec![0; 8192];
-    let length = file.read(&mut sample).map_err(|error| error.to_string())?;
-    sample.truncate(length);
-    Ok(is_binary_bytes(&sample))
+    let mut sample = Vec::new();
+    file.take(PROBE_BYTES as u64)
+        .read_to_end(&mut sample)
+        .map_err(|error| error.to_string())?;
+    Ok(is_binary_prefix(&sample, sample.len() == PROBE_BYTES))
 }
 
 fn is_binary_bytes(bytes: &[u8]) -> bool {
-    bytes.contains(&0) || std::str::from_utf8(bytes).is_err()
+    is_binary_prefix(bytes, false)
+}
+
+fn is_binary_prefix(bytes: &[u8], truncated: bool) -> bool {
+    if bytes.contains(&0) {
+        return true;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(_) => false,
+        Err(error) => !(truncated && error.error_len().is_none()),
+    }
 }
 
 fn commit_pending(root: &Path, kind: RepositoryKind) -> Result<Option<Oid>, String> {
@@ -2769,6 +2832,81 @@ mod tests {
         track.last_change = Some(now - Duration::from_secs(1));
         assert_eq!(due_actions(&track, true, false, now), (true, false));
         assert!(activation_requires_publish(false, true));
+    }
+
+    #[test]
+    fn binary_probe_accepts_multibyte_utf8_crossing_boundary() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("notes.md");
+        let mut bytes = vec![b'a'; 8190];
+        bytes.extend_from_slice("🚀 continued".as_bytes());
+        fs::write(&path, &bytes).unwrap();
+        assert!(!is_binary_file(&path).unwrap());
+
+        let invalid = directory.path().join("short-invalid.bin");
+        fs::write(&invalid, [b'a', 0xf0, 0x9f]).unwrap();
+        assert!(is_binary_file(&invalid).unwrap());
+    }
+
+    #[test]
+    fn record_result_never_reregisters_disabled_project_and_updates_active_track() {
+        let directory = tempfile::tempdir().unwrap();
+        let repo = Repository::init(directory.path()).unwrap();
+        commit(&repo, "notes.md", b"initial", "initial");
+
+        let runtime = ManagedGitRuntime::default();
+        let root = canonical_or_original(directory.path().to_path_buf());
+        runtime.register(root.clone(), RepositoryKind::Project);
+        runtime.record_result(
+            None,
+            &root,
+            RepositoryKind::Project,
+            SystemTime::now(),
+            Err("non-transient sync error".into()),
+            false,
+        );
+        let errored = runtime.status(&root, RepositoryKind::Project).unwrap();
+        assert_eq!(errored.state, "error");
+        assert_eq!(errored.error.as_deref(), Some("non-transient sync error"));
+        assert!(errored.last_synced_at.is_none());
+
+        // Manual sync recording Ok(()) clears stale errors and sets last_synced_at.
+        runtime.record_result(
+            None,
+            &root,
+            RepositoryKind::Project,
+            SystemTime::now(),
+            Ok(()),
+            true,
+        );
+        let recovered = runtime.status(&root, RepositoryKind::Project).unwrap();
+        assert_eq!(recovered.state, "synced");
+        assert!(recovered.error.is_none());
+        assert!(recovered.last_synced_at.is_some());
+
+        // Unregistering prevents an in-flight completion from re-registering the track.
+        runtime.unregister(&root);
+        runtime.record_result(
+            None,
+            &root,
+            RepositoryKind::Project,
+            SystemTime::now(),
+            Ok(()),
+            true,
+        );
+        assert!(!runtime.tracks.lock().unwrap().contains_key(&root));
+    }
+
+    #[test]
+    fn tick_guard_resets_running_flag_even_on_panic() {
+        let running = Arc::new(AtomicBool::new(true));
+        let flag = Arc::clone(&running);
+        let panicked = std::panic::catch_unwind(move || {
+            let _guard = TickGuard(flag);
+            panic!("simulated tick panic");
+        });
+        assert!(panicked.is_err());
+        assert!(!running.load(Ordering::SeqCst));
     }
 }
 

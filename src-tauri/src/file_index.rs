@@ -691,6 +691,15 @@ impl WorkspaceFileIndex {
 
             let content = match std::str::from_utf8(&bytes) {
                 Ok(content) => content,
+                Err(error) if file_was_truncated && error.error_len().is_none() => {
+                    match std::str::from_utf8(&bytes[..error.valid_up_to()]) {
+                        Ok(content) => content,
+                        Err(_) => {
+                            report.skipped_files += 1;
+                            continue;
+                        }
+                    }
+                }
                 Err(_) => {
                     report.skipped_files += 1;
                     continue;
@@ -1060,7 +1069,10 @@ fn is_text_readable(path: &Path) -> bool {
     if file.read_to_end(&mut bytes).is_err() || bytes.contains(&0) {
         return false;
     }
-    std::str::from_utf8(&bytes).is_ok()
+    match std::str::from_utf8(&bytes) {
+        Ok(_) => true,
+        Err(error) => bytes.len() as u64 == TEXT_PROBE_BYTES && error.error_len().is_none(),
+    }
 }
 
 fn fuzzy_path_score(query: &str, name: &str, relative_path: &str) -> Option<i64> {
@@ -1738,5 +1750,41 @@ mod tests {
 
         let index = WorkspaceFileIndex::open(temp.path()).unwrap();
         assert_eq!(relative_paths(&index), vec!["real/file.txt"]);
+    }
+
+    #[test]
+    fn multibyte_utf8_at_probe_and_search_boundaries_remains_searchable() {
+        let temp = TempDir::new().unwrap();
+        let probe_path = temp.path().join("utf8-boundary.unknown");
+        let mut probe_bytes = vec![b'a'; (TEXT_PROBE_BYTES as usize) - 2];
+        // 4-byte emoji crosses the 8 KiB probe cap (bytes 8190..8194).
+        probe_bytes.extend_from_slice("🚀 needle after boundary".as_bytes());
+        fs::write(&probe_path, &probe_bytes).unwrap();
+        assert!(is_text_readable(&probe_path));
+
+        // Now test bounded search slicing right in the middle of a 4-byte UTF-8 char.
+        let search_path = temp.path().join("bounded.txt");
+        let mut search_content = String::from("findme_before\n");
+        search_content.push_str(&"x".repeat(48));
+        // "findme_before\n" (14 bytes) + 48 'x' = 62 bytes; 4-byte emoji occupies bytes 62..66.
+        search_content.push('🚀');
+        search_content.push_str("\nafter\n");
+        fs::write(&search_path, &search_content).unwrap();
+
+        let index = WorkspaceFileIndex::open(temp.path()).unwrap();
+        let token = index.begin_content_search();
+        let report = index.search_content(
+            token,
+            &ContentSearchRequest {
+                query: "findme_before".into(),
+                path_query: Some("bounded".into()),
+                max_file_bytes: Some(64), // cuts inside the 4-byte emoji
+                ..Default::default()
+            },
+        );
+        assert!(report.truncated);
+        assert_eq!(report.skipped_files, 0);
+        assert_eq!(report.matches.len(), 1);
+        assert_eq!(report.matches[0].line, 1);
     }
 }

@@ -47,6 +47,7 @@ export function useWorkspaceBootstrap({
 }) {
   const graph = useBusinessGraphStore()
   let disposed = false
+  let openGeneration = 0
   let graphTransitionDepth = 0
   const stopGraphSourceWatch = watch(() => graph.changedSources, change => {
     if (!change || disposed || graphTransitionDepth || graph.loading) return
@@ -80,8 +81,13 @@ export function useWorkspaceBootstrap({
     workbench.setPaneState('editor', 'expanded')
     syncResponsiveLayout({ force: true, preferEditor: true })
 
-    const [launchersResult, runtimeResult, toolRuntimeResult, appsResult] = await Promise.allSettled([
-      launchers.load(),
+    const launchersPromise = Promise.resolve()
+      .then(() => launchers.load())
+      .then(
+        () => ({ status: 'fulfilled' }),
+        reason => ({ status: 'rejected', reason }),
+      )
+    const [runtimeResult, toolRuntimeResult, appsResult] = await Promise.allSettled([
       activityRuntime.initialize(),
       toolRuntime.start(),
       appsCatalog.load(),
@@ -89,9 +95,6 @@ export function useWorkspaceBootstrap({
     if (runtimeResult.status === 'rejected') {
       diagnostic.value = activityRuntime.error || errorMessage(runtimeResult.reason)
     }
-    const launcherLoadFailure = launchersResult.status === 'rejected'
-      ? `Launcher catalog could not load: ${errorMessage(launchersResult.reason)}`
-      : ''
     if (toolRuntimeResult.status === 'rejected') {
       diagnostic.value = `MCP tools could not start: ${errorMessage(toolRuntimeResult.reason)}`
     }
@@ -126,6 +129,11 @@ export function useWorkspaceBootstrap({
     initialized.value = true
     persistWorkbench()
     if (runtimeResult.status === 'fulfilled') {
+      const launchersResult = await launchersPromise
+      if (disposed) return
+      const launcherLoadFailure = launchersResult.status === 'rejected'
+        ? `Launcher catalog could not load: ${errorMessage(launchersResult.reason)}`
+        : ''
       automaticResumeEnabled = true
       automaticResumeLauncherFailure = launcherLoadFailure
       queueInterruptedAgentsForActiveProject()
@@ -316,13 +324,15 @@ export function useWorkspaceBootstrap({
 
   async function openWorkspace(path, { persist = true, activate = true, create = false } = {}) {
     if (disposed) return false
+    const generation = ++openGeneration
+    const isCurrent = () => !disposed && generation === openGeneration
     const previousPath = workspaceFiles.workspacePath
     const mountIntent = { root: '', status: null }
     let workspaceOpened = false
     graphTransitionDepth += 1
     try {
-      const configuration = await ensureWorkspaceConfiguration(path, { create, mountIntent })
-      if (disposed) return false
+      const configuration = await ensureWorkspaceConfiguration(path, { create, mountIntent, isCurrent })
+      if (!isCurrent()) return false
       if (configuration === false) {
         await restoreGraphMount(mountIntent, previousPath)
         return false
@@ -330,35 +340,32 @@ export function useWorkspaceBootstrap({
       if (create && configuration === null && window.__TAURI_INTERNALS__) {
         const { invoke } = await import('@tauri-apps/api/core')
         await invoke('create_dir', { path })
+        if (!isCurrent()) return false
         await setManagedProjectEnabled(path, true, { initialize: true })
+        if (!isCurrent()) return false
         await setManagedProjectEnabled(path, false)
+        if (!isCurrent()) return false
       }
       await prepareEditorWorkspaceSwitch()
-      if (disposed) return false
+      if (!isCurrent()) return false
       rememberActiveActivity(workspaceFiles.workspacePath)
-      await workspaceFiles.openWorkspace(path)
-      if (disposed) return false
-      workspaceOpened = true
+      const mountedStatus = mountIntent.root === String(path || '').trim() ? mountIntent.status : null
+      const [, graphWarning] = await Promise.all([
+        workspaceFiles.openWorkspace(path).then(() => {
+          workspaceOpened = true
+        }),
+        mountBusinessGraph(path, { mountedStatus, isCurrent }),
+      ])
+      if (!isCurrent() || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path)) return false
       if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
         void Promise.resolve(managedProjectStatus(path)).catch(() => {})
       }
-      const graphWarning = await mountBusinessGraph(path, {
-        mountedStatus: mountIntent.root === String(path || '').trim() ? mountIntent.status : null,
-      })
-      if (disposed) return false
-      let scratchpadWarning = ''
-      if (window.__TAURI_INTERNALS__) {
-        try { await useScratchpadStore().prepare(path) }
-        catch (cause) { scratchpadWarning = `Scratchpad: ${errorMessage(cause)}` }
-      }
-      const instructionsWarning = await prepareAgentInstructions(path)
-      if (disposed || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path)) return false
       ensureCoreActivities(path)
       if (persist) settings.set('mimirWorkspaceFolder', path)
       rememberWorkspace(path)
       markWorkspaceAvailable(path)
       editorFiles.setWorkspaceScope?.(path, settings.recentWorkspaceFolders)
-      diagnostic.value = [graphWarning, instructionsWarning, scratchpadWarning].filter(Boolean).join('\n')
+      diagnostic.value = graphWarning || ''
       const workspaceView = rememberedWorkspaceView(path)
       const activityId = restorableActivityId(workspaceView)
       workbench.selectWorkspaceActivity(activityId)
@@ -371,9 +378,12 @@ export function useWorkspaceBootstrap({
         }
       }
       queueInterruptedAgentsForActiveProject()
+      if (window.__TAURI_INTERNALS__) {
+        void prepareWorkspaceBackground(path, generation)
+      }
       return true
     } catch (cause) {
-      if (disposed) return false
+      if (!isCurrent()) return false
       if (!workspaceOpened) await restoreGraphMount(mountIntent, previousPath)
       const action = create ? 'be created' : 'open'
       diagnostic.value = `Workspace could not ${action}: ${errorMessage(cause)}`
@@ -383,17 +393,41 @@ export function useWorkspaceBootstrap({
     }
   }
 
-  async function prepareAgentInstructions(path) {
+  async function prepareWorkspaceBackground(path, generation) {
+    const stillCurrent = () => (
+      !disposed
+      && generation === openGeneration
+      && normalizedWorkspacePath(workspaceFiles.workspacePath) === normalizedWorkspacePath(path)
+    )
+    const [scratchpadWarning, instructionsWarning] = await Promise.all([
+      Promise.resolve()
+        .then(() => useScratchpadStore().prepare(path))
+        .then(() => '')
+        .catch(cause => `Scratchpad: ${errorMessage(cause)}`),
+      prepareAgentInstructions(path, stillCurrent),
+    ])
+    if (!stillCurrent()) return
+    const extraWarnings = [instructionsWarning, scratchpadWarning].filter(Boolean)
+    if (extraWarnings.length) {
+      diagnostic.value = [diagnostic.value, ...extraWarnings].filter(Boolean).join('\n')
+    }
+  }
+
+  async function prepareAgentInstructions(path, stillCurrent = () => (
+    !disposed && normalizedWorkspacePath(workspaceFiles.workspacePath) === normalizedWorkspacePath(path)
+  )) {
     if (!window.__TAURI_INTERNALS__) return ''
     try {
       const result = await ensureWorkspaceAgentInstructions(path, settings.agentsTemplate)
-      if (disposed || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path)) return ''
+      if (!stillCurrent()) return ''
       if (!result?.created) {
         const update = result?.created === false
           ? await readFile(`${path.replace(/\/$/, '')}/AGENTS.md`).then(scratchpadInstructionUpdate).catch(() => null) : null
+        if (!stillCurrent()) return ''
         return update ? 'AGENTS.md uses the previous shared Scratchpad. Open it to review the project Scratchpad update.' : ''
       }
       await workspaceFiles.refresh()
+      if (!stillCurrent()) return ''
       return workspaceFiles.error ? `AGENTS.md was created, but Files could not refresh: ${workspaceFiles.error}` : ''
     } catch (cause) {
       return `AGENTS.md could not be created: ${errorMessage(cause)}`
@@ -462,16 +496,16 @@ export function useWorkspaceBootstrap({
     }
   }
 
-  async function mountBusinessGraph(projectRoot = workspaceFiles.workspacePath, { mountedStatus = null } = {}) {
-    if (disposed || !projectRoot) return ''
+  async function mountBusinessGraph(projectRoot = workspaceFiles.workspacePath, { mountedStatus = null, isCurrent = () => !disposed } = {}) {
+    if (!isCurrent() || !projectRoot) return ''
     try {
       const ready = await graph.start(projectRoot, { mountedStatus })
-      if (disposed || ready === false) return ''
+      if (!isCurrent() || ready === false) return ''
       await editorFiles.refreshGraphDocuments?.()
       return ''
     } catch (cause) {
       const message = `Business graph could not open: ${errorMessage(cause)}`
-      diagnostic.value = message
+      if (isCurrent()) diagnostic.value = message
       return message
     }
   }
@@ -482,7 +516,7 @@ export function useWorkspaceBootstrap({
     else graph.reset()
   }
 
-  async function ensureWorkspaceConfiguration(path, { create = false, mountIntent } = {}) {
+  async function ensureWorkspaceConfiguration(path, { create = false, mountIntent, isCurrent = () => !disposed } = {}) {
     const workspace = String(path || '').trim()
     if (!workspace || !window.__TAURI_INTERNALS__) return null
     let teamRoot = ''
@@ -490,24 +524,24 @@ export function useWorkspaceBootstrap({
       const team = await teamRepositoryStatus()
       if (team?.managed) teamRoot = team.root
     } catch { /* Team setup is optional */ }
-    if (disposed) return false
+    if (!isCurrent()) return false
     if (!teamRoot) return null
 
     let existing = null
     if (!create) existing = await loadWorkspaceConfig(workspace)
 
-    if (disposed) return false
+    if (!isCurrent()) return false
     const graphRoot = create ? teamRoot : workspace
     // Setup reads the native index before the workspace is committed. Keep
     // renderer listeners paused, then adopt this mount after setup succeeds.
     graph.stop()
     mountIntent.root = graphRoot
     mountIntent.status = await openBusinessGraph(graphRoot)
-    if (disposed) return false
+    if (!isCurrent()) return false
 
     if (existing?.project) {
       const linked = await getGraphNode(existing.project)
-      if (disposed) return false
+      if (!isCurrent()) return false
       if (linked?.kind === 'project') return existing
     } else if (existing) {
       return existing
@@ -518,7 +552,7 @@ export function useWorkspaceBootstrap({
       kinds: ['project'],
       limit: 500,
     })
-    if (disposed) return false
+    if (!isCurrent()) return false
     const projects = Array.isArray(result?.items) ? result.items : []
     const draft = await requestWorkspaceSetup({
       path: workspace,
@@ -528,14 +562,17 @@ export function useWorkspaceBootstrap({
         ? 'The linked Project is unavailable. Select another Project or None.'
         : '',
     })
-    if (disposed || !draft) return false
+    if (!isCurrent() || !draft) return false
 
     if (create) {
       await invoke('create_dir', { path: workspace })
+      if (!isCurrent()) return false
       await setManagedProjectEnabled(workspace, true, { initialize: true })
+      if (!isCurrent()) return false
       // Repository ownership and visibility stay on GitHub. Until the user
       // connects an existing remote in Settings, this local repository is manual.
       await setManagedProjectEnabled(workspace, false)
+      if (!isCurrent()) return false
     }
     let project = String(draft.project || '').trim()
     const newProjectTitle = String(draft.newProjectTitle || '').trim()
@@ -546,6 +583,7 @@ export function useWorkspaceBootstrap({
         scopeId: 'team:main',
         properties: { projectStatus: 'planned' },
       })
+      if (!isCurrent()) return false
       project = created.id
     }
     return saveWorkspaceConfig(workspace, {
@@ -673,6 +711,7 @@ export function useWorkspaceBootstrap({
 
   function dispose() {
     disposed = true
+    openGeneration += 1
     stopGraphSourceWatch()
     graph.stop()
     automaticResumeEnabled = false

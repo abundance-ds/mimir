@@ -232,25 +232,25 @@ pub fn workspace_file_open_native(
     let target = resolve_existing(&root, &path)?;
 
     #[cfg(target_os = "macos")]
-    let mut command = {
+    let command = {
         let mut command = Command::new("open");
         command.arg(&target);
         command
     };
     #[cfg(target_os = "linux")]
-    let mut command = {
+    let command = {
         let mut command = Command::new("xdg-open");
         command.arg(&target);
         command
     };
     #[cfg(target_os = "windows")]
-    let mut command = {
+    let command = {
         let mut command = Command::new("explorer");
         command.arg(&target);
         command
     };
 
-    command.spawn().map_err(|error| {
+    spawn_and_reap(command).map_err(|error| {
         format!(
             "Could not open {}: {error}",
             display_relative(&root, &target)
@@ -268,30 +268,40 @@ pub fn workspace_file_reveal(
     let target = resolve_existing(&root, &path)?;
 
     #[cfg(target_os = "macos")]
-    let mut command = {
+    let command = {
         let mut command = Command::new("open");
         command.arg("-R").arg(&target);
         command
     };
     #[cfg(target_os = "linux")]
-    let mut command = {
+    let command = {
         let mut command = Command::new("xdg-open");
         command.arg(target.parent().unwrap_or(&target));
         command
     };
     #[cfg(target_os = "windows")]
-    let mut command = {
+    let command = {
         let mut command = Command::new("explorer");
         command.arg("/select,").arg(&target);
         command
     };
 
-    command.spawn().map_err(|error| {
+    spawn_and_reap(command).map_err(|error| {
         format!(
             "Could not reveal {}: {error}",
             display_relative(&root, &target)
         )
     })?;
+    Ok(())
+}
+
+pub(crate) fn spawn_and_reap(mut command: Command) -> std::io::Result<()> {
+    let mut child = command.spawn()?;
+    let _ = std::thread::Builder::new()
+        .name("mimir-child-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
     Ok(())
 }
 
@@ -324,7 +334,7 @@ fn create_entry(
 
 fn rename_entry(root: &Path, path: &str, new_name: &str) -> Result<WorkspaceEntry, String> {
     let root = canonical_root(root)?;
-    let source = resolve_existing(&root, path)?;
+    let source = resolve_existing_entry(&root, path)?;
     ensure_not_root(&root, &source)?;
     let name = validate_name(new_name)?;
     let destination = source
@@ -334,7 +344,9 @@ fn rename_entry(root: &Path, path: &str, new_name: &str) -> Result<WorkspaceEntr
     if destination == source {
         return entry_for_path(&root, &source);
     }
-    if destination.exists() {
+    if fs::symlink_metadata(&destination).is_ok()
+        && !is_case_only_same_entry(&source, &destination)
+    {
         return Err(format!(
             "{} already exists.",
             display_relative(&root, &destination)
@@ -354,7 +366,7 @@ fn rename_entry(root: &Path, path: &str, new_name: &str) -> Result<WorkspaceEntr
 /// original, so it is reserved for drags that start inside the workspace.
 fn move_entry(root: &Path, path: &str, destination: &str) -> Result<WorkspaceEntry, String> {
     let root = canonical_root(root)?;
-    let source = resolve_existing(&root, path)?;
+    let source = resolve_existing_entry(&root, path)?;
     ensure_not_root(&root, &source)?;
     let target = resolve_destination_directory(&root, destination)?;
     if target == source || target.starts_with(&source) {
@@ -370,7 +382,7 @@ fn move_entry(root: &Path, path: &str, destination: &str) -> Result<WorkspaceEnt
     if moved == source {
         return entry_for_path(&root, &source);
     }
-    if moved.exists() {
+    if fs::symlink_metadata(&moved).is_ok() {
         return Err(format!(
             "{} already exists.",
             display_relative(&root, &moved)
@@ -387,7 +399,7 @@ fn move_entry(root: &Path, path: &str, destination: &str) -> Result<WorkspaceEnt
 
 fn duplicate_entry(root: &Path, path: &str) -> Result<WorkspaceEntry, String> {
     let root = canonical_root(root)?;
-    let source = resolve_existing(&root, path)?;
+    let source = resolve_existing_entry(&root, path)?;
     ensure_not_root(&root, &source)?;
     let destination = duplicate_destination(&source)?;
     let metadata = fs::symlink_metadata(&source)
@@ -629,6 +641,76 @@ fn resolve_existing(root: &Path, supplied: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
+fn resolve_existing_entry(root: &Path, supplied: &str) -> Result<PathBuf, String> {
+    let root = canonical_root(root)?;
+    let supplied = supplied.trim();
+    let candidate = if Path::new(supplied).is_absolute() {
+        PathBuf::from(supplied)
+    } else {
+        reject_relative_traversal(supplied)?;
+        root.join(supplied)
+    };
+    if candidate == root {
+        return Ok(root);
+    }
+    let (Some(parent), Some(file_name)) = (candidate.parent(), candidate.file_name()) else {
+        return Err("The path must stay inside the open workspace.".into());
+    };
+    let canonical_parent = parent.canonicalize().map_err(|error| {
+        format!(
+            "{} does not exist or cannot be accessed: {error}",
+            candidate.display()
+        )
+    })?;
+    let resolved = canonical_parent.join(file_name);
+    if resolved == root {
+        return Ok(root);
+    }
+    if !canonical_parent.starts_with(&root) {
+        return Err("The path must stay inside the open workspace.".into());
+    }
+    fs::symlink_metadata(&resolved).map_err(|error| {
+        format!(
+            "{} does not exist or cannot be accessed: {error}",
+            candidate.display()
+        )
+    })?;
+    Ok(resolved)
+}
+
+fn is_case_only_same_entry(source: &Path, destination: &Path) -> bool {
+    if source.parent() != destination.parent() {
+        return false;
+    }
+    let (Some(source_name), Some(destination_name)) = (source.file_name(), destination.file_name())
+    else {
+        return false;
+    };
+    if source_name.to_string_lossy().to_lowercase()
+        != destination_name.to_string_lossy().to_lowercase()
+    {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(left), Ok(right)) = (
+            fs::symlink_metadata(source),
+            fs::symlink_metadata(destination),
+        ) {
+            return left.dev() == right.dev() && left.ino() == right.ino();
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        match (source.canonicalize(), destination.canonicalize()) {
+            (Ok(left), Ok(right)) => left == right,
+            _ => false,
+        }
+    }
+}
+
 fn resolve_new_path(root: &Path, supplied: &str) -> Result<PathBuf, String> {
     let root = canonical_root(root)?;
     let supplied = supplied.trim();
@@ -690,7 +772,7 @@ fn validate_trash_targets(root: &Path, paths: &[String]) -> Result<Vec<PathBuf>,
     }
     let mut targets = Vec::with_capacity(paths.len());
     for path in paths {
-        let target = resolve_existing(root, path)?;
+        let target = resolve_existing_entry(root, path)?;
         ensure_not_root(root, &target)?;
         if !targets.contains(&target) {
             targets.push(target);
@@ -800,14 +882,18 @@ fn display_relative(root: &Path, path: &Path) -> String {
 }
 
 fn text_readable(path: &Path) -> bool {
-    let Ok(mut file) = fs::File::open(path) else {
+    const PROBE_BYTES: usize = 8192;
+    let Ok(file) = fs::File::open(path) else {
         return false;
     };
-    let mut buffer = [0_u8; 8192];
-    let Ok(read) = file.read(&mut buffer) else {
+    let mut buffer = Vec::new();
+    if file.take(PROBE_BYTES as u64).read_to_end(&mut buffer).is_err() || buffer.contains(&0) {
         return false;
-    };
-    !buffer[..read].contains(&0) && std::str::from_utf8(&buffer[..read]).is_ok()
+    }
+    match std::str::from_utf8(&buffer) {
+        Ok(_) => true,
+        Err(error) => buffer.len() == PROBE_BYTES && error.error_len().is_none(),
+    }
 }
 
 fn classify_open_behavior(path: &Path, is_directory: bool) -> &'static str {
@@ -1250,5 +1336,77 @@ mod tests {
                 .unwrap_err()
                 .contains("root")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_rename_move_and_trash_target_the_link_not_its_target() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().unwrap();
+        let canonical = canonical_root(temp.path()).unwrap();
+        fs::create_dir(temp.path().join("docs")).unwrap();
+        fs::write(temp.path().join("real.md"), "keep me").unwrap();
+        symlink(temp.path().join("real.md"), temp.path().join("alias.md")).unwrap();
+
+        let renamed = rename_entry(temp.path(), "alias.md", "renamed-alias.md").unwrap();
+        assert_eq!(renamed.relative_path, "renamed-alias.md");
+        assert!(temp.path().join("real.md").exists());
+        assert!(fs::symlink_metadata(temp.path().join("renamed-alias.md"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(fs::symlink_metadata(temp.path().join("alias.md")).is_err());
+
+        let moved = move_entry(temp.path(), "renamed-alias.md", "docs").unwrap();
+        assert_eq!(moved.relative_path, "docs/renamed-alias.md");
+        assert!(temp.path().join("real.md").exists());
+        assert!(
+            fs::symlink_metadata(temp.path().join("docs/renamed-alias.md"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(fs::symlink_metadata(temp.path().join("renamed-alias.md")).is_err());
+
+        let trash_targets =
+            validate_trash_targets(temp.path(), &["docs/renamed-alias.md".into()]).unwrap();
+        assert_eq!(trash_targets, vec![canonical.join("docs/renamed-alias.md")]);
+        assert_ne!(trash_targets[0], canonical.join("real.md"));
+        assert_eq!(
+            fs::read_to_string(temp.path().join("real.md")).unwrap(),
+            "keep me"
+        );
+    }
+
+    #[test]
+    fn rename_allows_case_only_change_on_case_insensitive_filesystems() {
+        let temp = tempdir().unwrap();
+        fs::write(temp.path().join("notes.md"), "hello").unwrap();
+
+        let renamed = rename_entry(temp.path(), "notes.md", "Notes.md").unwrap();
+        assert_eq!(renamed.relative_path, "Notes.md");
+        assert_eq!(renamed.name, "Notes.md");
+        assert_eq!(
+            fs::read_to_string(temp.path().join("Notes.md")).unwrap(),
+            "hello"
+        );
+    }
+
+    #[test]
+    fn text_readable_accepts_multibyte_utf8_crossing_probe_boundary() {
+        let temp = tempdir().unwrap();
+        let path = temp.path().join("utf8-boundary.unknown");
+        let mut content = vec![b'a'; 8190];
+        // 4-byte UTF-8 character crosses byte 8192 (bytes 8190..8194).
+        content.extend_from_slice("🚀 trailing text".as_bytes());
+        fs::write(&path, &content).unwrap();
+
+        assert!(text_readable(&path));
+        assert_eq!(classify_open_behavior(&path, false), "text");
+
+        let invalid = temp.path().join("truncated-short.unknown");
+        fs::write(&invalid, [b'a', 0xf0, 0x9f]).unwrap();
+        assert!(!text_readable(&invalid));
     }
 }

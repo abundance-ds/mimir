@@ -1,4 +1,4 @@
-import { computed, ref } from 'vue'
+import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import {
   beginContentSearch,
@@ -15,7 +15,7 @@ import { useSettingsStore } from './settings.js'
 
 export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   const workspacePath = ref('')
-  const files = ref([])
+  const files = shallowRef([])
   const filteredFiles = ref(null)
   const query = ref('')
   const selectionIndex = ref(0)
@@ -33,6 +33,8 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   const treeErrors = ref({})
   const expandedDirectories = ref(new Set())
   const expandedByWorkspace = new Map()
+  let workspaceGeneration = 0
+  let directoryGeneration = 0
   let expansionGeneration = 0
   let activeSearchToken = null
   const contentRequests = new Map()
@@ -40,8 +42,10 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   let queryGeneration = 0
   let watchUnlisten = null
   let watchStartPromise = null
+  let watchGeneration = 0
   let watchApplyQueue = Promise.resolve()
 
+  const indexedPaths = computed(() => new Set(files.value.map(file => file.path)))
   const visibleFiles = computed(() => filteredFiles.value ?? files.value)
   const selectedFile = computed(() => visibleFiles.value[selectionIndex.value] || null)
   const breadcrumbs = computed(() => {
@@ -59,58 +63,84 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
     const next = String(path || '').trim()
     if (!next) throw new Error('Workspace path must not be empty.')
     if (workspacePath.value) expandedByWorkspace.set(workspacePath.value, [...expandedDirectories.value])
+    const wsGeneration = ++workspaceGeneration
     const generation = ++expansionGeneration
+    directoryGeneration += 1
     queryGeneration += 1
     loading.value = true
     error.value = ''
     try {
-      files.value = await openWorkspaceIndex(next)
+      const nextFiles = await openWorkspaceIndex(next)
+      if (wsGeneration !== workspaceGeneration) return
+      files.value = nextFiles
       workspacePath.value = next
       filteredFiles.value = null
       query.value = ''
       selectionIndex.value = 0
       currentDirectory.value = ''
+      directoryEntries.value = []
       treeChildren.value = {}
       treeLoadingPaths.value = new Set()
       treeErrors.value = {}
       expandedDirectories.value = new Set()
       await loadDirectory('')
-      const restored = []
-      for (const directory of expandedByWorkspace.get(next) || []) {
-        if (generation !== expansionGeneration) break
-        try { await loadTreeDirectory(directory); restored.push(directory) } catch { /* Keep missing folders closed. */ }
-      }
-      if (generation === expansionGeneration) {
-        expandedDirectories.value = new Set([...expandedDirectories.value, ...restored])
+      if (wsGeneration !== workspaceGeneration) return
+      const savedExpanded = expandedByWorkspace.get(next) || []
+      if (savedExpanded.length) {
+        const results = await Promise.allSettled(
+          savedExpanded.map(async (directory) => {
+            await loadTreeDirectory(directory)
+            return directory
+          }),
+        )
+        if (wsGeneration !== workspaceGeneration) return
+        if (generation === expansionGeneration) {
+          const restored = results
+            .filter((result) => result.status === 'fulfilled')
+            .map((result) => result.value)
+          expandedDirectories.value = new Set([...expandedDirectories.value, ...restored])
+        }
       }
       await startWatching()
     } catch (cause) {
+      if (wsGeneration !== workspaceGeneration) return
       error.value = errorMessage(cause)
       throw cause
     } finally {
-      loading.value = false
+      if (wsGeneration === workspaceGeneration) loading.value = false
     }
   }
 
   async function loadDirectory(path = currentDirectory.value) {
     const next = normalizeRelativeDirectory(path)
+    const wsGeneration = workspaceGeneration
+    const dirGeneration = ++directoryGeneration
     directoryLoading.value = true
     directoryError.value = ''
     try {
       const entries = await listWorkspaceDirectory(next)
-      directoryEntries.value = Array.isArray(entries) ? entries : []
+      if (wsGeneration !== workspaceGeneration || dirGeneration !== directoryGeneration) {
+        return directoryEntries.value
+      }
+      const normalized = Array.isArray(entries) ? entries : []
+      directoryEntries.value = normalized
       treeChildren.value = {
         ...treeChildren.value,
-        [next]: directoryEntries.value,
+        [next]: normalized,
       }
       currentDirectory.value = next
       selectionIndex.value = 0
       return directoryEntries.value
     } catch (cause) {
+      if (wsGeneration !== workspaceGeneration || dirGeneration !== directoryGeneration) {
+        return directoryEntries.value
+      }
       directoryError.value = errorMessage(cause)
       throw cause
     } finally {
-      directoryLoading.value = false
+      if (wsGeneration === workspaceGeneration && dirGeneration === directoryGeneration) {
+        directoryLoading.value = false
+      }
     }
   }
 
@@ -130,23 +160,28 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
       return treeChildren.value[next]
     }
     if (treeLoadingPaths.value.has(next)) return treeChildren.value[next] || []
+    const wsGeneration = workspaceGeneration
     treeLoadingPaths.value = new Set([...treeLoadingPaths.value, next])
     const errors = { ...treeErrors.value }
     delete errors[next]
     treeErrors.value = errors
     try {
       const entries = await listWorkspaceDirectory(next)
+      if (wsGeneration !== workspaceGeneration) return []
       const normalized = Array.isArray(entries) ? entries : []
       treeChildren.value = { ...treeChildren.value, [next]: normalized }
       if (next === currentDirectory.value) directoryEntries.value = normalized
       return normalized
     } catch (cause) {
+      if (wsGeneration !== workspaceGeneration) return []
       treeErrors.value = { ...treeErrors.value, [next]: errorMessage(cause) }
       throw cause
     } finally {
-      const loading = new Set(treeLoadingPaths.value)
-      loading.delete(next)
-      treeLoadingPaths.value = loading
+      if (wsGeneration === workspaceGeneration) {
+        const nextLoading = new Set(treeLoadingPaths.value)
+        nextLoading.delete(next)
+        treeLoadingPaths.value = nextLoading
+      }
     }
   }
 
@@ -295,13 +330,19 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   async function startWatching() {
     if (watchUnlisten || watchStartPromise) return watchStartPromise
     if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) return false
+    const generation = watchGeneration
     watchStartPromise = import('@tauri-apps/api/event')
       .then(({ listen }) => listen('mimir://workspace-files-changed', (event) => {
+        if (generation !== watchGeneration) return
         watchApplyQueue = watchApplyQueue
           .catch(() => {})
           .then(() => applyWorkspaceChange(event.payload))
       }))
       .then((unlisten) => {
+        if (generation !== watchGeneration) {
+          unlisten?.()
+          return false
+        }
         watchUnlisten = unlisten
         return true
       })
@@ -393,7 +434,11 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   }
 
   async function dispose() {
+    workspaceGeneration += 1
+    directoryGeneration += 1
+    expansionGeneration += 1
     queryGeneration += 1
+    watchGeneration += 1
     contentRequests.clear()
     if (activeSearchToken) await cancelContentSearch(activeSearchToken)
     activeSearchToken = null
@@ -405,6 +450,7 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   return {
     workspacePath,
     files,
+    indexedPaths,
     query,
     selectionIndex,
     loading,
