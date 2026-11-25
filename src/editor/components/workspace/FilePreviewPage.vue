@@ -78,14 +78,15 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import {
   IconExternalLink,
   IconFileUnknown,
   IconFolderSymlink,
 } from '@tabler/icons-vue'
-import PdfPreview from './PdfPreview.vue'
 import ImagePreview from './ImagePreview.vue'
+
+const PdfPreview = defineAsyncComponent(() => import('./PdfPreview.vue'))
 import { imageMimeType } from '../../../shared/utils/filePreview.js'
 import { openPreviewInDefaultApp } from '../../../services/fileSystem.js'
 import {

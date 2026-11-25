@@ -269,7 +269,7 @@ describe('EditorSurface feature extensions', () => {
     expect(mode()).toBe('markdown')
 
     await wrapper.setProps({ path: '/work/one.py' })
-    expect(mode()).toBe('python')
+    await vi.waitFor(() => expect(mode()).toBe('python'))
     await wrapper.setProps({ content: 'const x = 1', path: '/work/two.js', fileId: 2 })
     await wrapper.setProps({ content: '# one', path: '/work/one.py', fileId: 1 })
     expect(mode()).toBe('python')
@@ -299,6 +299,51 @@ describe('EditorSurface feature extensions', () => {
     undo(view)
     expect(view.state.doc.toString()).toBe('file one')
 
+    wrapper.unmount()
+  })
+
+  it('skips background diff work when the echoed content matches the last emitted edit', async () => {
+    const wrapper = mount(EditorSurface, {
+      props: { content: 'hello', path: '/work/one.md', fileId: 1, openFileIds: [1] },
+      global: { plugins: [createPinia()] },
+    })
+    const view = wrapper.vm.getView()
+    view.dispatch({ changes: { from: 5, insert: ' world' } })
+    const toStringSpy = vi.spyOn(view.state.doc, 'toString')
+
+    await wrapper.setProps({ content: 'hello world' })
+    expect(toStringSpy).not.toHaveBeenCalled()
+
+    await wrapper.setProps({ content: 'external update' })
+    expect(view.state.doc.toString()).toBe('external update')
+    wrapper.unmount()
+  })
+
+  it('skips compartment reconfiguration on cached tab switch when settings are unchanged', async () => {
+    const pinia = createPinia()
+    const extensions = []
+    const wrapper = mount(EditorSurface, {
+      props: { content: 'one', path: '/work/one.md', fileId: 1, openFileIds: [1, 2], extensions },
+      global: { plugins: [pinia] },
+    })
+    const settings = useSettingsStore(pinia)
+    const view = wrapper.vm.getView()
+
+    await wrapper.setProps({ content: 'two', path: '/work/two.md', fileId: 2 })
+    const dispatchSpy = vi.spyOn(view, 'dispatch')
+
+    await wrapper.setProps({ content: 'one', path: '/work/one.md', fileId: 1 })
+    expect(dispatchSpy).not.toHaveBeenCalled()
+
+    // Changing a setting while on tab 1 reconfigures only that setting upon return to tab 2.
+    settings.set('editorLineNumbers', true)
+    await wrapper.vm.$nextTick()
+    dispatchSpy.mockClear()
+
+    await wrapper.setProps({ content: 'two', path: '/work/two.md', fileId: 2 })
+    expect(dispatchSpy).toHaveBeenCalledTimes(1)
+    expect(dispatchSpy.mock.calls[0][0].effects).toHaveLength(1)
+    expect(wrapper.find('.cm-lineNumbers').exists()).toBe(true)
     wrapper.unmount()
   })
 })

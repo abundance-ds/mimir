@@ -561,9 +561,32 @@ function buildDecorations(view, isEnabled, getFilePath, ownedLinks = () => [], {
   return builder.finish()
 }
 
-function buildTableDecorations(state, isEnabled, resizableTables) {
-  if (!isEnabled()) return Decoration.none
+const NON_TABLE_CONTAINERS = new Set([
+  'FencedCode',
+  'CodeBlock',
+  'Paragraph',
+  'ATXHeading1',
+  'ATXHeading2',
+  'ATXHeading3',
+  'ATXHeading4',
+  'ATXHeading5',
+  'ATXHeading6',
+  'SetextHeading1',
+  'SetextHeading2',
+  'HTMLBlock',
+  'HorizontalRule',
+  'LinkReference',
+])
 
+function docHasPipe(doc) {
+  const iter = doc.iter()
+  while (!iter.next().done) {
+    if (iter.value.includes('|')) return true
+  }
+  return false
+}
+
+function selectionCursorLines(state) {
   const cursorLines = new Set()
   for (const range of state.selection.ranges) {
     const headLine = state.doc.lineAt(range.head).number
@@ -572,21 +595,41 @@ function buildTableDecorations(state, isEnabled, resizableTables) {
       cursorLines.add(l)
     }
   }
+  return cursorLines
+}
 
+function tableHasCursor(fromLine, toLine, cursorLines) {
+  for (let l = fromLine; l <= toLine; l++) {
+    if (cursorLines.has(l)) return true
+  }
+  return false
+}
+
+function buildTableState(state, isEnabled, resizableTables, previous = null) {
+  if (!isEnabled()) {
+    if (previous && !previous.enabled) return previous
+    return { decorations: Decoration.none, tables: null, enabled: false }
+  }
+
+  if (!docHasPipe(state.doc)) {
+    if (previous && previous.enabled && previous.tables && previous.tables.length === 0) return previous
+    return { decorations: Decoration.none, tables: [], enabled: true }
+  }
+
+  const cursorLines = selectionCursorLines(state)
   const decos = []
+  const tables = []
 
   syntaxTree(state).iterate({
     enter(node) {
       const name = node.type.name
-      if (name === 'FencedCode' || name === 'CodeBlock') return false
+      if (NON_TABLE_CONTAINERS.has(name)) return false
 
       if (name === 'Table') {
         const fromLine = state.doc.lineAt(node.from)
         const toLine = state.doc.lineAt(node.to > node.from ? node.to - 1 : node.to)
-        let cursorInTable = false
-        for (let l = fromLine.number; l <= toLine.number; l++) {
-          if (cursorLines.has(l)) { cursorInTable = true; break }
-        }
+        const cursorInTable = tableHasCursor(fromLine.number, toLine.number, cursorLines)
+        tables.push({ fromLine: fromLine.number, toLine: toLine.number, cursorInTable })
         if (!cursorInTable) {
           const raw = state.sliceDoc(node.from, node.to)
           const text = stripCommentTags(raw)
@@ -614,13 +657,17 @@ function buildTableDecorations(state, isEnabled, resizableTables) {
     },
   })
 
+  if (tables.length === 0 && previous && previous.enabled && previous.tables && previous.tables.length === 0) {
+    return previous
+  }
+
   decos.sort((a, b) => a.from - b.from || a.value.startSide - b.value.startSide)
 
   const builder = new RangeSetBuilder()
   for (const d of decos) {
     builder.add(d.from, d.to, d.value)
   }
-  return builder.finish()
+  return { decorations: builder.finish(), tables, enabled: true }
 }
 
 function navigateIntoTable(view, direction, isEnabled) {
@@ -826,30 +873,44 @@ export function livePreviewExtension(isEnabled, getFilePath, ownedLinks = () => 
     { decorations: (v) => v.decorations },
   )
 
-  let tableEnabled = isEnabled()
   const tableField = StateField.define({
     create(state) {
-      return buildTableDecorations(state, isEnabled, resizableTables)
+      return buildTableState(state, isEnabled, resizableTables)
     },
     update(value, tr) {
       const nowEnabled = isEnabled()
-      if (
-        nowEnabled !== tableEnabled ||
-        tr.docChanged ||
-        tr.effects.some(effect => effect.is(setTableWidths) || effect.is(setActiveComment) || effect.is(setResolvedCommentsVisible)) ||
-        tr.selection ||
-        syntaxTree(tr.state) !== syntaxTree(tr.startState)
-      ) {
-        tableEnabled = nowEnabled
-        return buildTableDecorations(tr.state, isEnabled, resizableTables)
+      if (!nowEnabled) {
+        return value.enabled ? { decorations: Decoration.none, tables: null, enabled: false } : value
+      }
+      const treeChanged = syntaxTree(tr.state) !== syntaxTree(tr.startState)
+      const effectChanged = tr.effects.some(effect => (
+        effect.is(setTableWidths) || effect.is(setActiveComment) || effect.is(setResolvedCommentsVisible)
+      ))
+      if (nowEnabled !== value.enabled || tr.docChanged || treeChanged) {
+        return buildTableState(tr.state, isEnabled, resizableTables, value)
+      }
+      if (effectChanged) {
+        if (value.tables && value.tables.length === 0) return value
+        return buildTableState(tr.state, isEnabled, resizableTables, value)
+      }
+      if (tr.selection) {
+        if (value.tables && value.tables.length === 0) return value
+        if (value.tables) {
+          const cursorLines = selectionCursorLines(tr.state)
+          const boundaryChanged = value.tables.some(
+            table => tableHasCursor(table.fromLine, table.toLine, cursorLines) !== table.cursorInTable,
+          )
+          if (!boundaryChanged) return value
+        }
+        return buildTableState(tr.state, isEnabled, resizableTables, value)
       }
       return value
     },
     provide: f => [
-      EditorView.decorations.from(f),
+      EditorView.decorations.from(f, value => value.decorations),
       tableCommentIds.compute([f], state => {
         const ids = []
-        for (let iter = state.field(f).iter(); iter.value; iter.next()) {
+        for (let iter = state.field(f).decorations.iter(); iter.value; iter.next()) {
           const data = iter.value.spec.widget?.discussions
           if (data?.config) ids.push(...data.comments.map(comment => comment.id))
         }

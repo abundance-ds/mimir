@@ -27,7 +27,7 @@ import { Compartment, Transaction } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import { undo, redo, selectAll, isolateHistory } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
-import { createEditor, createEditorState, darkModeCompartment, editorInputAttributesExtension, languageCompartment, languageExtensionForPath, lineIndicatorCompartment, lineIndicatorExtensions, wrapCompartment, spellcheckCompartment } from '../../codemirror/core.js'
+import { createEditor, createEditorState, darkModeCompartment, editorInputAttributesExtension, hasPendingLanguageForPath, languageCompartment, languageExtensionForPath, lineIndicatorCompartment, lineIndicatorExtensions, loadLanguageExtensionForPath, wrapCompartment, spellcheckCompartment } from '../../codemirror/core.js'
 import { useSettingsStore } from '../../../stores/settings.js'
 import { editorTypographyVars } from '../../../shared/fonts.js'
 import * as fmt from '../../codemirror/formatting.js'
@@ -64,9 +64,12 @@ const settings = useSettingsStore()
 const cmHost = ref(null)
 const view = shallowRef(null)
 let applyingExternalContent = false
+let lastEmittedContent = null
 let typographyMeasureGeneration = 0
+let languageLoadGeneration = 0
 let activeFileId = props.fileId
 let activeLineEnding = lineEndingFor(props.content)
+let activeLanguageExt = languageExtensionForPath(props.path)
 const featureCompartment = new Compartment()
 const fileStates = new Map()
 
@@ -243,7 +246,9 @@ function onCMChange(update) {
   if (applyingExternalContent) return
   // Bind the transaction to the loaded document, even when props already name
   // the next document. The parent commits this text before dispatch returns.
-  emit('change', { fileId: activeFileId, content: documentContent(update.state) })
+  const content = documentContent(update.state)
+  lastEmittedContent = content
+  emit('change', { fileId: activeFileId, content })
 }
 
 function onCMCursor(info) {
@@ -282,14 +287,34 @@ function stateOptionsFor(doc, path) {
   }
 }
 
-function currentSettingsEffects() {
-  return [
-    wrapCompartment.reconfigure(settings.editorWordWrap ? EditorView.lineWrapping : []),
-    spellcheckCompartment.reconfigure(editorInputAttributesExtension(settings.editorSpellCheck)),
-    lineIndicatorCompartment.reconfigure(lineIndicatorExtensions(settings.editorLineNumbers)),
-    darkModeCompartment.reconfigure(settings.isDarkTheme ? EditorView.darkTheme.of(true) : []),
-    featureCompartment.reconfigure(props.extensions),
-  ]
+function currentSettingsSnapshot() {
+  return {
+    wordWrap: settings.editorWordWrap,
+    spellCheck: settings.editorSpellCheck,
+    lineNumbers: settings.editorLineNumbers,
+    isDark: settings.isDarkTheme,
+    extensions: props.extensions,
+  }
+}
+
+function diffSettingsEffects(prev, next) {
+  const effects = []
+  if (!prev || prev.wordWrap !== next.wordWrap) {
+    effects.push(wrapCompartment.reconfigure(next.wordWrap ? EditorView.lineWrapping : []))
+  }
+  if (!prev || prev.spellCheck !== next.spellCheck) {
+    effects.push(spellcheckCompartment.reconfigure(editorInputAttributesExtension(next.spellCheck)))
+  }
+  if (!prev || prev.lineNumbers !== next.lineNumbers) {
+    effects.push(lineIndicatorCompartment.reconfigure(lineIndicatorExtensions(next.lineNumbers)))
+  }
+  if (!prev || prev.isDark !== next.isDark) {
+    effects.push(darkModeCompartment.reconfigure(next.isDark ? EditorView.darkTheme.of(true) : []))
+  }
+  if (!prev || prev.extensions !== next.extensions) {
+    effects.push(featureCompartment.reconfigure(next.extensions))
+  }
+  return effects
 }
 
 function syncDerivedViewState() {
@@ -306,6 +331,7 @@ function syncDerivedViewState() {
 }
 
 function applyBackgroundContent(newContent) {
+  lastEmittedContent = null
   activeLineEnding = lineEndingFor(newContent, activeLineEnding)
   newContent = newContent.replace(/\r\n?/g, '\n')
   const currentContent = view.value.state.doc.toString()
@@ -344,16 +370,34 @@ function applyBackgroundContent(newContent) {
   }
 }
 
-function languageEffect(path) {
-  return languageCompartment.reconfigure(languageExtensionForPath(path))
+async function ensureLanguageLoaded(fileId, path) {
+  if (!hasPendingLanguageForPath(path)) return
+  const generation = ++languageLoadGeneration
+  try {
+    const ext = await loadLanguageExtensionForPath(path)
+    if (
+      generation !== languageLoadGeneration
+      || !view.value
+      || activeFileId !== fileId
+      || props.path !== path
+      || ext === activeLanguageExt
+    ) return
+    activeLanguageExt = ext
+    view.value.dispatch({ effects: languageCompartment.reconfigure(ext) })
+  } catch {
+    // Keep plain-text editing usable if a lazy language chunk fails to load.
+  }
 }
 
 function switchFile(fileId, content, path, previousPath) {
+  lastEmittedContent = null
   fileStates.set(activeFileId, {
     state: view.value.state,
     scrollTop: view.value.scrollDOM.scrollTop,
     lineEnding: activeLineEnding,
     path: previousPath,
+    language: activeLanguageExt,
+    settings: currentSettingsSnapshot(),
   })
   activeFileId = fileId
 
@@ -361,25 +405,34 @@ function switchFile(fileId, content, path, previousPath) {
   if (cached) {
     activeLineEnding = cached.lineEnding
     view.value.setState(cached.state)
-    view.value.dispatch({
-      effects: cached.path === path
-        ? currentSettingsEffects()
-        : [...currentSettingsEffects(), languageEffect(path)],
-    })
+    const nextSettings = currentSettingsSnapshot()
+    const effects = diffSettingsEffects(cached.settings, nextSettings)
+    const nextLang = languageExtensionForPath(path)
+    if (cached.path !== path || cached.language !== nextLang) {
+      effects.push(languageCompartment.reconfigure(nextLang))
+    }
+    activeLanguageExt = nextLang
+    if (effects.length) {
+      view.value.dispatch({ effects })
+    }
     view.value.scrollDOM.scrollTop = cached.scrollTop
     syncDerivedViewState()
     applyBackgroundContent(content)
+    void ensureLanguageLoaded(fileId, path)
     return
   }
 
+  activeLanguageExt = languageExtensionForPath(path)
   const state = createEditorState(stateOptionsFor(content, path))
   activeLineEnding = lineEndingFor(content)
   view.value.setState(state)
   view.value.scrollDOM.scrollTop = 0
   syncDerivedViewState()
+  void ensureLanguageLoaded(fileId, path)
 }
 
 onMounted(() => {
+  activeLanguageExt = languageExtensionForPath(props.path)
   view.value = createEditor({
     parent: cmHost.value,
     ...stateOptionsFor(props.content, props.path),
@@ -389,12 +442,16 @@ onMounted(() => {
     scrollTop: 0,
     lineEnding: activeLineEnding,
     path: props.path,
+    language: activeLanguageExt,
+    settings: currentSettingsSnapshot(),
   })
+  void ensureLanguageLoaded(activeFileId, props.path)
   void remeasureTypography()
 })
 
 onUnmounted(() => {
   typographyMeasureGeneration++
+  languageLoadGeneration++
   if (view.value) {
     view.value.destroy()
     view.value = null
@@ -455,7 +512,18 @@ watch(
       switchFile(fileId, content, path, previousPath)
       return
     }
-    if (path !== previousPath) view.value.dispatch({ effects: languageEffect(path) })
+    if (path !== previousPath) {
+      const nextLang = languageExtensionForPath(path)
+      if (nextLang !== activeLanguageExt) {
+        activeLanguageExt = nextLang
+        view.value.dispatch({ effects: languageCompartment.reconfigure(nextLang) })
+      }
+      void ensureLanguageLoaded(fileId, path)
+    }
+    if (content === lastEmittedContent) {
+      lastEmittedContent = null
+      return
+    }
     applyBackgroundContent(content)
   },
   // Visibility must be patched before switchFile reads the retained Source scroll.

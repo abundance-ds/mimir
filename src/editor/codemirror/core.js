@@ -4,23 +4,13 @@ import { editorKeyBinding } from '../../shared/shortcuts.js'
 import { EditorState, Compartment, Prec } from '@codemirror/state'
 import { EditorView, keymap, highlightActiveLine, highlightActiveLineGutter, drawSelection, dropCursor, rectangularSelection, crosshairCursor, lineNumbers } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
-import { HighlightStyle, StreamLanguage, bracketMatching, indentOnInput, foldKeymap, syntaxHighlighting, syntaxTree } from '@codemirror/language'
+import { HighlightStyle, LanguageDescription, LanguageSupport, StreamLanguage, bracketMatching, indentOnInput, foldKeymap, syntaxHighlighting, syntaxTree } from '@codemirror/language'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { javascript } from '@codemirror/lang-javascript'
-import { json } from '@codemirror/lang-json'
 import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
-import { python } from '@codemirror/lang-python'
-import { sql } from '@codemirror/lang-sql'
-import { yaml } from '@codemirror/lang-yaml'
-import { xml } from '@codemirror/lang-xml'
-import { rust } from '@codemirror/lang-rust'
-import { r } from '@codemirror/legacy-modes/mode/r'
-import { shell } from '@codemirror/legacy-modes/mode/shell'
-import { toml } from '@codemirror/legacy-modes/mode/toml'
-import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile'
 import { tags as t, styleTags } from '@lezer/highlight'
 import { Strikethrough } from '@lezer/markdown'
 import { detectActiveFormats } from './formatting.js'
@@ -200,14 +190,22 @@ export function lineIndicatorExtensions(showLineNumbers = false) {
     : highlightActiveLine()
 }
 
+const editorContentAttributes = EditorView.contentAttributes.of({
+  ...manualTextInputAttributes,
+  translate: 'no',
+  'data-gramm': 'false',
+  'data-gramm_editor': 'false',
+  'data-enable-grammarly': 'false',
+})
+const editorInputAttributesOff = [editorContentAttributes]
+let editorInputAttributesOn = null
+
 export function editorInputAttributesExtension(spellcheck = false) {
-  return [EditorView.contentAttributes.of({
-    ...manualTextInputAttributes,
-    translate: 'no',
-    'data-gramm': 'false',
-    'data-gramm_editor': 'false',
-    'data-enable-grammarly': 'false',
-  }), spellcheck ? spellingExtension() : []]
+  if (!spellcheck) return editorInputAttributesOff
+  if (!editorInputAttributesOn) {
+    editorInputAttributesOn = [editorContentAttributes, spellingExtension()]
+  }
+  return editorInputAttributesOn
 }
 
 // Remap Markdown node tags: HeaderMark gets the heading colour, CodeText
@@ -224,7 +222,7 @@ const markdownStyleRemap = {
   })],
 }
 
-// Map a fence info string to a Language instance, or null.
+// Map a fence info string to a Language or LanguageDescription, or null.
 const infoAliases = {
   js: 'javascript', javascript: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'jsx',
   ts: 'typescript', typescript: 'typescript', tsx: 'tsx',
@@ -236,26 +234,68 @@ const infoAliases = {
   toml: 'toml', dockerfile: 'docker', docker: 'docker',
 }
 
-function languageForAlias(alias) {
-  switch (alias) {
-    case 'javascript': return javascript().language
-    case 'jsx': return javascript({ jsx: true }).language
-    case 'typescript': return javascript({ typescript: true }).language
-    case 'tsx': return javascript({ typescript: true, jsx: true }).language
-    case 'json': return json().language
-    case 'css': return css().language
-    case 'html': return html().language
-    case 'python': return python().language
-    case 'sql': return sql().language
-    case 'yaml': return yaml().language
-    case 'xml': return xml().language
-    case 'rust': return rust().language
-    case 'r': return StreamLanguage.define(r)
-    case 'shell': return StreamLanguage.define(shell)
-    case 'toml': return StreamLanguage.define(toml)
-    case 'docker': return StreamLanguage.define(dockerFile)
-    default: return null
+// @codemirror/lang-markdown already statically imports html -> css + javascript,
+// so keeping these three eager adds zero bundle cost and avoids Rollup
+// static+dynamic import warnings. All other languages load dynamically on demand.
+const eagerLanguageFactories = {
+  javascript: () => javascript(),
+  jsx: () => javascript({ jsx: true }),
+  typescript: () => javascript({ typescript: true }),
+  tsx: () => javascript({ typescript: true, jsx: true }),
+  css: () => css(),
+  html: () => html(),
+}
+
+const lazyLanguageLoaders = {
+  json: async () => (await import('@codemirror/lang-json')).json(),
+  python: async () => (await import('@codemirror/lang-python')).python(),
+  sql: async () => (await import('@codemirror/lang-sql')).sql(),
+  yaml: async () => (await import('@codemirror/lang-yaml')).yaml(),
+  xml: async () => (await import('@codemirror/lang-xml')).xml(),
+  rust: async () => (await import('@codemirror/lang-rust')).rust(),
+  r: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/r')).r),
+  shell: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/shell')).shell),
+  toml: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/toml')).toml),
+  docker: async () => StreamLanguage.define((await import('@codemirror/legacy-modes/mode/dockerfile')).dockerFile),
+}
+
+const languageSupportCache = new Map()
+const languageLoadPromises = new Map()
+const languageDescriptions = new Map()
+
+function loadLanguageByAlias(alias) {
+  if (languageSupportCache.has(alias)) return Promise.resolve(languageSupportCache.get(alias))
+  if (eagerLanguageFactories[alias]) {
+    const ext = eagerLanguageFactories[alias]()
+    languageSupportCache.set(alias, ext)
+    return Promise.resolve(ext)
   }
+  const loader = lazyLanguageLoaders[alias]
+  if (!loader) return Promise.resolve(null)
+  if (!languageLoadPromises.has(alias)) {
+    const promise = loader().then((ext) => {
+      languageSupportCache.set(alias, ext)
+      return ext
+    }).catch((error) => {
+      languageLoadPromises.delete(alias)
+      throw error
+    })
+    languageLoadPromises.set(alias, promise)
+  }
+  return languageLoadPromises.get(alias)
+}
+
+function descriptionForAlias(alias) {
+  if (!languageDescriptions.has(alias)) {
+    languageDescriptions.set(alias, LanguageDescription.of({
+      name: alias,
+      async load() {
+        const ext = await loadLanguageByAlias(alias)
+        return ext instanceof LanguageSupport ? ext : new LanguageSupport(ext)
+      },
+    }))
+  }
+  return languageDescriptions.get(alias)
 }
 
 export function codeLanguageForInfo(info) {
@@ -263,7 +303,19 @@ export function codeLanguageForInfo(info) {
   if (!word) return null
   const alias = infoAliases[word]
   if (!alias) return null
-  return languageForAlias(alias)
+  if (languageSupportCache.has(alias)) {
+    const cached = languageSupportCache.get(alias)
+    return cached instanceof LanguageSupport ? cached.language : cached
+  }
+  if (eagerLanguageFactories[alias]) {
+    const ext = eagerLanguageFactories[alias]()
+    languageSupportCache.set(alias, ext)
+    return ext instanceof LanguageSupport ? ext.language : ext
+  }
+  if (lazyLanguageLoaders[alias]) {
+    return descriptionForAlias(alias)
+  }
+  return null
 }
 
 const markdownExtension = markdown({
@@ -272,33 +324,54 @@ const markdownExtension = markdown({
   codeLanguages: codeLanguageForInfo,
 })
 
-function languageForExt(ext, lower) {
-  if (['js', 'mjs', 'cjs'].includes(ext)) return javascript()
-  if (['jsx'].includes(ext)) return javascript({ jsx: true })
-  if (['ts', 'mts', 'cts'].includes(ext)) return javascript({ typescript: true })
-  if (['tsx'].includes(ext)) return javascript({ typescript: true, jsx: true })
-  if (['json', 'jsonc', 'map'].includes(ext)) return json()
-  if (['css'].includes(ext)) return css()
-  if (['html', 'htm'].includes(ext)) return html()
-  if (['py', 'pyw'].includes(ext)) return python()
-  if (['sql'].includes(ext)) return sql()
-  if (['yaml', 'yml'].includes(ext)) return yaml()
-  if (['xml', 'svg', 'xhtml'].includes(ext)) return xml()
-  if (['rs'].includes(ext)) return rust()
-  if (['r', 'rprofile', 'rmd', 'qmd'].includes(ext)) return StreamLanguage.define(r)
-  if (['sh', 'bash', 'zsh', 'fish', 'env'].includes(ext) || lower === 'makefile') return StreamLanguage.define(shell)
-  if (['toml'].includes(ext)) return StreamLanguage.define(toml)
-  if (lower === 'dockerfile' || ext === 'dockerfile') return StreamLanguage.define(dockerFile)
-  return null
-}
-
-export function languageExtensionForPath(path = '') {
+function aliasForPath(path = '') {
   const filename = String(path || '').split('/').pop() || ''
   const lower = filename.toLowerCase()
   const ext = lower.includes('.') ? lower.split('.').pop() : lower
 
-  if (['md', 'markdown', 'mdown', 'mkd'].includes(ext)) return markdownExtension
-  return languageForExt(ext, lower) ?? []
+  if (['md', 'markdown', 'mdown', 'mkd'].includes(ext)) return 'markdown'
+  if (['js', 'mjs', 'cjs'].includes(ext)) return 'javascript'
+  if (ext === 'jsx') return 'jsx'
+  if (['ts', 'mts', 'cts'].includes(ext)) return 'typescript'
+  if (ext === 'tsx') return 'tsx'
+  if (['json', 'jsonc', 'map'].includes(ext)) return 'json'
+  if (ext === 'css') return 'css'
+  if (['html', 'htm'].includes(ext)) return 'html'
+  if (['py', 'pyw'].includes(ext)) return 'python'
+  if (ext === 'sql') return 'sql'
+  if (['yaml', 'yml'].includes(ext)) return 'yaml'
+  if (['xml', 'svg', 'xhtml'].includes(ext)) return 'xml'
+  if (ext === 'rs') return 'rust'
+  if (['r', 'rprofile', 'rmd', 'qmd'].includes(ext)) return 'r'
+  if (['sh', 'bash', 'zsh', 'fish', 'env'].includes(ext) || lower === 'makefile') return 'shell'
+  if (ext === 'toml') return 'toml'
+  if (lower === 'dockerfile' || ext === 'dockerfile') return 'docker'
+  return null
+}
+
+export function languageExtensionForPath(path = '') {
+  const alias = aliasForPath(path)
+  if (!alias) return []
+  if (alias === 'markdown') return markdownExtension
+  if (languageSupportCache.has(alias)) return languageSupportCache.get(alias)
+  if (eagerLanguageFactories[alias]) {
+    const ext = eagerLanguageFactories[alias]()
+    languageSupportCache.set(alias, ext)
+    return ext
+  }
+  return []
+}
+
+export function hasPendingLanguageForPath(path = '') {
+  const alias = aliasForPath(path)
+  return Boolean(alias && lazyLanguageLoaders[alias] && !languageSupportCache.has(alias))
+}
+
+export async function loadLanguageExtensionForPath(path = '') {
+  const alias = aliasForPath(path)
+  if (!alias) return []
+  if (alias === 'markdown') return markdownExtension
+  return (await loadLanguageByAlias(alias)) ?? []
 }
 
 export function createEditorState({ doc, path = '', extensions = [], onChange, onCursor, onStats, onSelectionCommand, onActiveFormats, isSelectionRewriteEnabled = () => true, initialSettings }) {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EditorState } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
-import { StreamLanguage, syntaxHighlighting, ensureSyntaxTree, forceParsing, syntaxTree } from '@codemirror/language'
+import { LanguageDescription, StreamLanguage, syntaxHighlighting, ensureSyntaxTree, forceParsing, syntaxTree } from '@codemirror/language'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { Strikethrough } from '@lezer/markdown'
 import { tags as t, styleTags } from '@lezer/highlight'
@@ -11,6 +11,7 @@ import {
   editorHighlightStyle,
   editorInputAttributesExtension,
   languageExtensionForPath,
+  loadLanguageExtensionForPath,
   lineIndicatorExtensions,
   codeLanguageForInfo,
   wrapCompartment,
@@ -70,24 +71,34 @@ describe('languageExtensionForPath', () => {
     }
   })
 
-  it('maps common extensions to their language support', () => {
+  it('maps common extensions to their language support and caches loaded languages', async () => {
     expect(languageExtensionForPath('app.js').language.name).toBe('javascript')
     expect(languageExtensionForPath('app.jsx').language.name).toBe('javascript')
     expect(languageExtensionForPath('app.ts').language.name).toBe('typescript')
     expect(languageExtensionForPath('app.tsx').language.name).toBe('typescript')
-    expect(languageExtensionForPath('data.json').language.name).toBe('json')
     expect(languageExtensionForPath('style.css').language.name).toBe('css')
     expect(languageExtensionForPath('page.html').language.name).toBe('html')
-    expect(languageExtensionForPath('script.py').language.name).toBe('python')
-    expect(languageExtensionForPath('query.sql').language.name).toBe('sql')
-    expect(languageExtensionForPath('config.yaml').language.name).toBe('yaml')
-    expect(languageExtensionForPath('doc.xml').language.name).toBe('xml')
-    expect(languageExtensionForPath('main.rs').language.name).toBe('rust')
+
+    const lazyCases = [
+      ['data.json', 'json'],
+      ['script.py', 'python'],
+      ['query.sql', 'sql'],
+      ['config.yaml', 'yaml'],
+      ['doc.xml', 'xml'],
+      ['main.rs', 'rust'],
+    ]
+    for (const [path, expected] of lazyCases) {
+      const loaded = await loadLanguageExtensionForPath(path)
+      expect(loaded.language.name, path).toBe(expected)
+      expect(languageExtensionForPath(path), `${path} cached`).toBe(loaded)
+    }
   })
 
-  it('uses legacy stream modes for R, shell, toml, and container files', () => {
+  it('uses legacy stream modes for R, shell, toml, and container files', async () => {
     for (const path of ['stats.R', 'analysis.Rmd', 'deploy.sh', 'Cargo.toml', 'Dockerfile', 'Makefile', '.env']) {
-      expect(languageExtensionForPath(path), path).toBeInstanceOf(StreamLanguage)
+      const loaded = await loadLanguageExtensionForPath(path)
+      expect(loaded, path).toBeInstanceOf(StreamLanguage)
+      expect(languageExtensionForPath(path), `${path} cached`).toBe(loaded)
     }
   })
 
@@ -125,6 +136,11 @@ describe('editorInputAttributesExtension', () => {
 
     const off = makeView(editorInputAttributesExtension(false))
     expect(off.contentDOM.getAttribute('spellcheck')).toBe('false')
+  })
+
+  it('reuses a single extension instance when spellcheck is enabled or disabled', () => {
+    expect(editorInputAttributesExtension(true)).toBe(editorInputAttributesExtension(true))
+    expect(editorInputAttributesExtension(false)).toBe(editorInputAttributesExtension(false))
   })
 })
 
@@ -339,27 +355,37 @@ describe('codeLanguageForInfo', () => {
     expect(lang.name).toBe('typescript')
   })
 
-  it('resolves other known languages', () => {
-    expect(codeLanguageForInfo('json').name).toBe('json')
-    expect(codeLanguageForInfo('css').name).toBe('css')
-    expect(codeLanguageForInfo('html').name).toBe('html')
-    expect(codeLanguageForInfo('python').name).toBe('python')
-    expect(codeLanguageForInfo('py').name).toBe('python')
-    expect(codeLanguageForInfo('sql').name).toBe('sql')
-    expect(codeLanguageForInfo('yaml').name).toBe('yaml')
-    expect(codeLanguageForInfo('yml').name).toBe('yaml')
-    expect(codeLanguageForInfo('xml').name).toBe('xml')
-    expect(codeLanguageForInfo('rust').name).toBe('rust')
-    expect(codeLanguageForInfo('rs').name).toBe('rust')
+  it('resolves other known languages', async () => {
+    const resolveName = async (info) => {
+      const result = codeLanguageForInfo(info)
+      if (result instanceof LanguageDescription) return (await result.load()).language.name
+      return result?.name
+    }
+    expect(await resolveName('json')).toBe('json')
+    expect(await resolveName('css')).toBe('css')
+    expect(await resolveName('html')).toBe('html')
+    expect(await resolveName('python')).toBe('python')
+    expect(await resolveName('py')).toBe('python')
+    expect(await resolveName('sql')).toBe('sql')
+    expect(await resolveName('yaml')).toBe('yaml')
+    expect(await resolveName('yml')).toBe('yaml')
+    expect(await resolveName('xml')).toBe('xml')
+    expect(await resolveName('rust')).toBe('rust')
+    expect(await resolveName('rs')).toBe('rust')
   })
 
-  it('resolves legacy stream modes (shell, r, toml, dockerfile)', () => {
-    for (const info of ['sh', 'bash', 'zsh', 'shell']) {
-      expect(codeLanguageForInfo(info), info).toBeInstanceOf(StreamLanguage)
+  it('resolves legacy stream modes (shell, r, toml, dockerfile)', async () => {
+    const resolveLang = async (info) => {
+      const result = codeLanguageForInfo(info)
+      if (result instanceof LanguageDescription) return (await result.load()).language
+      return result
     }
-    expect(codeLanguageForInfo('r')).toBeInstanceOf(StreamLanguage)
-    expect(codeLanguageForInfo('toml')).toBeInstanceOf(StreamLanguage)
-    expect(codeLanguageForInfo('dockerfile')).toBeInstanceOf(StreamLanguage)
+    for (const info of ['sh', 'bash', 'zsh', 'shell']) {
+      expect(await resolveLang(info), info).toBeInstanceOf(StreamLanguage)
+    }
+    expect(await resolveLang('r')).toBeInstanceOf(StreamLanguage)
+    expect(await resolveLang('toml')).toBeInstanceOf(StreamLanguage)
+    expect(await resolveLang('dockerfile')).toBeInstanceOf(StreamLanguage)
   })
 
   it('returns null for unknown or empty info strings', () => {
