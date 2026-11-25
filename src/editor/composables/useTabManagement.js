@@ -118,6 +118,9 @@ export function useTabManagement({
     const decision = await confirmFileClose(file)
     if (decision === 'cancel') return false
 
+    const currentIndex = fileManager.openFiles.indexOf(file)
+    if (currentIndex < 0) return false
+
     const visibleFileCount = displayTabs.value.filter(candidate => candidate.type === 'file' || candidate.type === 'html-preview').length
     if (visibleFileCount === 1) {
       if (!embedded && fileManager.openFiles.length === 1) {
@@ -128,13 +131,13 @@ export function useTabManagement({
           ?? await closeEditorWindow()
       }
       if (embedded) {
-        fileManager.closeFile(fileIndex, { ensureOne: false })
+        fileManager.closeFile(currentIndex, { ensureOne: false })
         onEmpty?.()
       } else {
-        fileManager.closeFile(fileIndex)
+        fileManager.closeFile(currentIndex)
       }
     } else {
-      fileManager.closeFile(fileIndex, { ensureOne: !htmlPreviews?.visibleEntries.value.length })
+      fileManager.closeFile(currentIndex, { ensureOne: !htmlPreviews?.visibleEntries.value.length })
     }
     return true
   }
@@ -154,10 +157,12 @@ export function useTabManagement({
     if (action === 'cancel') { resume(); return 'cancel' }
     if (action === 'save') {
       const index = fileManager.openFiles.indexOf(file)
-      if (index < 0) return 'cancel'
-      if (index !== activeFileIndex.value) fileManager.setActiveTab(index)
+      if (index < 0) {
+        resume()
+        return 'cancel'
+      }
       try {
-        return await saveCurrentFile({ source: 'manual' }) ? 'saved' : 'cancel'
+        return await saveCurrentFile({ source: 'manual', file }) ? 'saved' : 'cancel'
       } catch {
         return 'cancel'
       } finally {

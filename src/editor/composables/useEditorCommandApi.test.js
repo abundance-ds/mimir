@@ -75,7 +75,6 @@ describe('Graph Editor command boundaries', () => {
     expect(() => commands.mimirSetContent('replacement')).toThrow('Open Source')
     expect(() => commands.mimirReplaceSelection('replacement')).toThrow('Open Source')
     expect(() => commands.mimirCommentAction('resolve', 'c1')).toThrow('Open Source')
-    expect(() => commands.mimirReviewProposal({ id: 'p1', targetText: 'saved' })).toThrow('Open Source')
     expect(surface.replaceRange).not.toHaveBeenCalled()
     expect(currentFile.value.graph.draft.title).toBe('Unsaved title')
   })
@@ -91,11 +90,11 @@ describe('Graph Editor command boundaries', () => {
     expect(currentFile.value.kind).toBe('text')
   })
 
-  it('rejects a delayed review from another source even if the text matches', () => {
+  it('leaves a closed target pending without reviewing the current document', () => {
     const { commands, currentFile, fileManager } = graphCommands()
     currentFile.value.kind = 'text'
-    expect(() => commands.mimirReviewProposal({ id: 'late', path: '/graph/other.md', targetText: 'saved', replacement: 'changed' }))
-      .toThrow('another document')
+    expect(commands.mimirReviewProposal({ id: 'late', path: '/graph/other.md', targetText: 'saved', replacement: 'changed' }))
+      .toEqual({ proposalId: 'late', status: 'pending_review' })
     expect(fileManager.setFileReviews).not.toHaveBeenCalled()
     expect(currentFile.value.content).toBe('saved source')
   })

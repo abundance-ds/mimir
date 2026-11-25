@@ -45,13 +45,14 @@ export function useEditorProposalLifecycle({
     },
     activateBatchDiff: (fileList, meta) => activateBatchDiff(fileList, meta),
     openFileForDiff: async (path, content) => {
-      const file = await fileManager.openFile(path, content)
+      const opened = await fileManager.openFile(path, content)
+      const file = fileManager.openFiles.find(file => file.id === opened?.id)
       if (file?.kind === 'graph' && !await fileManager.setGraphView(file, 'source')) {
         throw new Error('Save the Graph draft before opening Source.')
       }
       await checkProposalsForFile(file)
       await nextTick()
-      if (file && fileManager.currentFile !== file) throw new Error('The active document changed. Open the proposal again.')
+      if (file && fileManager.currentFile?.id !== file.id) throw new Error('The active document changed. Open the proposal again.')
       return file
     },
     stashFileReviews: review => {

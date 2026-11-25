@@ -145,4 +145,20 @@ describe('durable review state', () => {
     expect(records.get('/X/third.md').session.completed).not.toBe(true)
     expect(records.get('/X/third.md').session.previousKey).toBeUndefined()
   })
+
+  it('cleans up failed writes and moves so flushReviews never wedges permanently', async () => {
+    const failing = review()
+    const healthy = Object.assign(createReviewSession('A.', 'B.'), { key: '/X/other.md' })
+    invoke.mockImplementationOnce(async () => null)
+    invoke.mockRejectedValueOnce(new Error('Disk full'))
+    await expect(persistence.persistReview(failing)).rejects.toThrow('Disk full')
+
+    persistence.scheduleReviewSave(healthy)
+    await expect(persistence.flushReviews()).resolves.toBeUndefined()
+    expect(records.get('/X/other.md')?.session.id).toBe(healthy.id)
+
+    invoke.mockRejectedValueOnce(new Error('Move failed'))
+    await expect(persistence.moveReview(healthy, '/X/moved-fail.md')).rejects.toThrow('Move failed')
+    await expect(persistence.flushReviews()).resolves.toBeUndefined()
+  })
 })

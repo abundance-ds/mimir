@@ -63,6 +63,9 @@ export function persistReview(session) {
     throw error
   })
   queues.set(key, operation)
+  void operation.catch(() => {}).finally(() => {
+    if (queues.get(key) === operation) queues.delete(key)
+  })
   return operation
 }
 
@@ -74,9 +77,9 @@ export function scheduleReviewSave(session) {
 }
 
 export async function flushReviews() {
-  await Promise.all([...moves.values()])
+  await Promise.allSettled([...moves.values()])
   for (const key of [...timers.keys()]) void persistReview(owners.get(key)).catch(() => {})
-  await Promise.all([...queues.values()])
+  await Promise.allSettled([...queues.values()])
 }
 
 // The document owner calls this after a path change. Keep the old record until
@@ -102,6 +105,9 @@ export function moveReview(session, key) {
     }
   })
   moves.set(session.id, operation)
+  void operation.catch(() => {}).finally(() => {
+    if (moves.get(session.id) === operation) moves.delete(session.id)
+  })
   return operation
 }
 

@@ -215,6 +215,7 @@
     </div>
 
     <SettingsDialog
+      v-if="state.settingsOpen"
       :open="state.settingsOpen"
       :initial-section="settingsInitialSection"
       @close="closeSettings"
@@ -366,12 +367,11 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, provide } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, provide, defineAsyncComponent } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useEditorUIStore } from '../stores/editorUI.js'
 import { useKeyboardShortcuts } from './composables/useKeyboardShortcuts.js'
 import { pathIsInsideWorkspace, useFileStore } from '../stores/files.js'
-import GraphEditorTab from './components/workspace/GraphEditorTab.vue'
 import { useBusinessGraphStore } from '../stores/businessGraph.js'
 import { graphSourceBodyStart } from '../stores/graphDocuments.js'
 import { getGraphNode, graphSource, lookupGraph, graphLinkTargets } from '../services/businessGraph.js'
@@ -426,21 +426,26 @@ import { openExternalUrl } from '../services/externalLinks.js'
 
 import AppFooter from './components/shell/AppFooter.vue'
 import AppHeader from './components/shell/AppHeader.vue'
-import SettingsDialog from '../shared/ui/SettingsDialog.vue'
 import EditorSurface from './components/workspace/EditorSurface.vue'
 import EditorToolbar from './components/workspace/EditorToolbar.vue'
-import InlineAI from './components/workspace/InlineAI.vue'
 import DiffBar from './components/workspace/DiffBar.vue'
-import DiffView from './components/workspace/DiffView.vue'
-import BatchDiffView from './components/workspace/BatchDiffView.vue'
 import NewTabPage from './components/workspace/NewTabPage.vue'
-import FilePreviewPage from './components/workspace/FilePreviewPage.vue'
 import { isSvgPath } from '../shared/utils/filePreview.js'
-import GitDiffView from './components/workspace/GitDiffView.vue'
 import GitReviewBar from './components/workspace/GitReviewBar.vue'
 import PendingProposalBar from './components/workspace/PendingProposalBar.vue'
 import { useDiffStore } from '../stores/diff.js'
 import { useGitReviewStore } from '../stores/gitReview.js'
+
+let graphEditorTabPromise = null
+const loadGraphEditorTab = () => (graphEditorTabPromise ||= import('./components/workspace/GraphEditorTab.vue'))
+
+const SettingsDialog = defineAsyncComponent(() => import('../shared/ui/SettingsDialog.vue'))
+const InlineAI = defineAsyncComponent(() => import('./components/workspace/InlineAI.vue'))
+const DiffView = defineAsyncComponent(() => import('./components/workspace/DiffView.vue'))
+const BatchDiffView = defineAsyncComponent(() => import('./components/workspace/BatchDiffView.vue'))
+const GitDiffView = defineAsyncComponent(() => import('./components/workspace/GitDiffView.vue'))
+const FilePreviewPage = defineAsyncComponent(() => import('./components/workspace/FilePreviewPage.vue'))
+const GraphEditorTab = defineAsyncComponent(loadGraphEditorTab)
 
 const props = defineProps({
   hideSidebar: { type: Boolean, default: false },
@@ -859,14 +864,17 @@ function openMarkdownUrlLink(target) {
   })
 }
 
+const sourceGraphLinkMode = computed(() => (
+  isGraphSource.value ? 'graph' : isInstructionSource.value ? 'instruction' : ''
+))
 const sourceGraphLinks = computed(() => {
-  const file = currentFile.value
-  if (!file || (!isGraphSource.value && !isInstructionSource.value)) return null
+  const mode = sourceGraphLinkMode.value
+  if (!mode) return null
   return graphLinks({
     lookup: lookupGraph,
     resolve: graphLinkTargets,
     scopeIds: () => graph.activeScopeIds,
-    bodyStart: isGraphSource.value ? graphSourceBodyStart : () => 0,
+    bodyStart: mode === 'graph' ? graphSourceBodyStart : () => 0,
     open: id => { void mimirOpenGraph(id).catch(showDiagnosticError) },
     onError: message => { graphViewError.value = message },
   })
@@ -1548,6 +1556,7 @@ function onCommentGateConfirm(confirmed) {
 }
 
 async function onComment() {
+  if (commentGateVisible.value) return
   const view = editorSurfaceRef.value?.getView()
   if (!view) return
   const sel = view.state.selection.main
@@ -1570,10 +1579,30 @@ async function onComment() {
     if (Math.max(from, c.contentFrom) < Math.min(to, c.contentTo)) return
   }
 
+  const targetFile = currentFile.value
+  const targetDoc = view.state.doc
+
   if (!editorSettings.commentGateSkip && currentComments.length === 0) {
     const result = await showCommentGate()
     if (!result.confirmed) return
     if (result.skipFuture) editorSettings.set('commentGateSkip', true)
+    if (
+      editorDisposed
+      || editorSurfaceRef.value?.getView() !== view
+      || currentFile.value !== targetFile
+      || view.state.doc !== targetDoc
+      || from < 0
+      || to > view.state.doc.length
+      || from >= to
+    ) return
+    const latestExisting = commentManager.findActiveByRange(from, to)
+    if (latestExisting) {
+      commentManager.setActiveComment(latestExisting.id)
+      return
+    }
+    for (const c of getCommentsFromState(view.state)) {
+      if (Math.max(from, c.contentFrom) < Math.min(to, c.contentTo)) return
+    }
   }
 
   const id = Math.random().toString(36).slice(2, 6)
@@ -1799,6 +1828,7 @@ const {
   mimirDocumentState,
   mimirDocumentComments,
   mimirDocumentComment,
+  mimirDocumentPropose,
   mimirActive,
   mimirCloseActiveTab,
   mimirCommentAction,
@@ -1829,7 +1859,9 @@ async function setGraphView(view) {
     await fileManager.setGraphView(file, view)
     inlineAIState.value = null
     selectionText.value = ''
+    if (view === 'details') await loadGraphEditorTab()
     await nextTick()
+    if (view === 'details') await nextTick()
     restoreEditorFocus()
   } catch (cause) { graphViewError.value = String(cause?.message || cause) }
   finally { graphViewBusy.value = false }
@@ -1883,7 +1915,9 @@ async function mimirOpenGraph(request) {
   selectionText.value = ''
   graphViewError.value = ''
   emit('navigateEditor', { path: file.path })
+  if (file.kind === 'graph') await loadGraphEditorTab()
   await nextTick()
+  if (file.kind === 'graph') await nextTick()
   if (!isCurrent() || currentFile.value !== file) return null
   if (target.targetId) {
     if (file.kind === 'graph') graphEditorTabRef.value?.revealReference(target)
@@ -2042,6 +2076,7 @@ defineExpose({
   mimirDocumentState,
   mimirDocumentComments,
   mimirDocumentComment,
+  mimirDocumentPropose,
   mimirFocus: focusEditorPane,
   navigationTabs, activeNavigationTab, selectNavigationTab,
   mimirScratchpad: scratchpadEditor.show,

@@ -9,6 +9,7 @@ import { useFileStore } from '../stores/files.js'
 import { useScratchpadStore } from '../stores/scratchpad.js'
 import { useDiffStore } from '../stores/diff.js'
 import previousInstructions from '../test/fixtures/agents-starter-before-context-guide.md?raw'
+import { executeToolRequest } from '../services/toolRuntime.js'
 
 vi.mock('../services/session.js', () => ({ loadSession: vi.fn(async () => null), saveSession: vi.fn(async () => {}) }))
 vi.mock('./nativeMenu.js', () => ({ installNativeEditorMenu: vi.fn(async () => true), shouldInstallNativeEditorMenu: () => false }))
@@ -53,6 +54,49 @@ async function setup() {
   expect(surface.vm.getContent()).toBe('Ordinary note')
   return { wrapper, files, scratchpad, other, surface, store: useScratchpadStore() }
 }
+
+it('restores a closed Scratchpad proposal when the file first opens', async () => {
+  const { wrapper, files, scratchpad, store } = await setup()
+  files.closeFile(files.openFiles.indexOf(scratchpad))
+  await flushPromises()
+  const native = invoke.getMockImplementation()
+  const proposals = []
+  invoke.mockImplementation(async (command, args) => {
+    if (command === 'document_file_read') return { path: args.path, content: store.get(args.path).content, openPaths: [] }
+    if (command === 'proposal_create') { proposals.push(args.proposal); return args.proposal }
+    if (command === 'get_proposals_for_path') return proposals.filter(proposal => proposal.path === args.path)
+    return native(command, args)
+  })
+  window.__TAURI_INTERNALS__ = true
+  try {
+    await executeToolRequest({ tool: 'editor.propose', input: { path, old_text: 'Scratchpad text', new_text: 'Reviewed draft' } }, { editor: wrapper.vm })
+    expect(files.currentFile.path).toBe('/work/ordinary.md')
+    expect(files.openFiles.some(file => file.path === path)).toBe(false)
+    await wrapper.vm.mimirOpen(path, { source: true })
+    await flushPromises()
+    const diff = useDiffStore()
+    expect(diff.active).toBe(true)
+    expect(diff.modifiedContent).toBe('Reviewed draft')
+    expect(files.currentFile.content).toBe('Scratchpad text')
+    expect(store.get(path).content).toBe('Scratchpad text')
+  } finally { delete window.__TAURI_INTERNALS__ }
+})
+
+it('shows a hidden Scratchpad review only when its project is selected', async () => {
+  const { wrapper, files, scratchpad } = await setup()
+  await wrapper.setProps({ workspacePath: '/other' })
+  await flushPromises()
+  await executeToolRequest({ tool: 'editor.propose', input: { path, old_text: 'Scratchpad text', new_text: 'Reviewed draft' } }, { editor: wrapper.vm })
+  expect(files.currentFile.path).toBe(otherPath)
+  expect(scratchpad.reviews).toHaveLength(1)
+  expect(useDiffStore().active).toBe(false)
+  await wrapper.setProps({ workspacePath: '/work' })
+  await wrapper.vm.mimirOpen(path)
+  await flushPromises()
+  expect(useDiffStore().active).toBe(true)
+  expect(useDiffStore().modifiedContent).toBe('Reviewed draft')
+  expect(scratchpad.content).toBe('Scratchpad text')
+})
 
 it('updates a hidden Scratchpad without replacing the destination project document', async () => {
   const { wrapper, scratchpad, other, surface, files } = await setup()

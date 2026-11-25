@@ -1,4 +1,4 @@
-import { nextTick } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EditorView } from '@codemirror/view'
@@ -38,12 +38,18 @@ beforeEach(() => {
   renderWorkspaceAgentInstructions.mockReset().mockResolvedValue('# Default\n')
 })
 
+const InlineAIStub = defineComponent({
+  name: 'InlineAI',
+  props: ['selection', 'documentId', 'getDocument', 'projectPath', 'escapeBlocked', 'reviewActive'],
+  template: '<div />',
+})
+
 async function setup({ embedded = true, attachTo } = {}) {
   const files = useFileStore()
   const wrapper = mount(App, {
     props: { embedded, workspacePath: '/work', workspacePaths: ['/work'] },
     attachTo,
-    global: { stubs: { AppHeader: true, AppFooter: true, SettingsDialog: true, NewTabPage: true, InlineAI: true, GitDiffView: true, Teleport: true, Transition: false } },
+    global: { stubs: { AppHeader: true, AppFooter: true, SettingsDialog: true, NewTabPage: true, InlineAI: InlineAIStub, GitDiffView: true, Teleport: true, Transition: false } },
   })
   await flushPromises()
   const surface = wrapper.findComponent(EditorSurface)
@@ -808,7 +814,7 @@ describe('document lifecycle with the real editor', () => {
     const diff = useDiffStore()
     const suggest = async replacement => {
       inline.vm.$emit('activate-diff', { ...selection, replacement })
-      await nextTick()
+      await flushPromises()
       expect(EditorView.findFromDOM(wrapper.get('.diff-view .cm-editor').element).state.doc.toString())
         .toBe(`One\n${replacement}${suffix}\nThree`)
       expect(files.currentFile.content).toBe(content)
@@ -866,5 +872,42 @@ describe('document lifecycle with the real editor', () => {
     files.restorePath({ ...entry, savedContent: 'Text of /work/a.md\n' })
     files.updateContent('Text of /work/a.md\n')
     expect(files.currentFile.dirty).toBe(false)
+  })
+
+  it('aborts comment insertion when the tab or document changes while the comment gate is open', async () => {
+    useSettingsStore().commentGateSkip = false
+    const { files, wrapper, surface, open, type } = await setup()
+    await open('/work/a.md')
+    const view = surface.vm.getView()
+    view.dispatch({ selection: { anchor: 0, head: 4 } })
+    surface.vm.$emit('comment')
+    await nextTick()
+    expect(wrapper.find('#comment-gate-title').exists()).toBe(true)
+
+    // Switch to another file while the confirmation dialog is open, then confirm.
+    await open('/work/b.md')
+    await wrapper.get('.btn-save').trigger('click')
+    await flushPromises()
+    expect(files.openFiles.find(f => f.path === '/work/a.md').content).toBe('Text of /work/a.md\n')
+    expect(files.openFiles.find(f => f.path === '/work/b.md').content).toBe('Text of /work/b.md\n')
+
+    // Re-open gate on a.md, edit the document while open, then confirm.
+    await open('/work/a.md')
+    view.dispatch({ selection: { anchor: 0, head: 4 } })
+    surface.vm.$emit('comment')
+    await nextTick()
+    expect(wrapper.find('#comment-gate-title').exists()).toBe(true)
+    type('Changed ')
+    await wrapper.get('.btn-save').trigger('click')
+    await flushPromises()
+    expect(files.currentFile.content).toBe('Changed Text of /work/a.md\n')
+  })
+
+  it('keeps EditorSurface extensions stable when switching between regular files', async () => {
+    const { surface, open } = await setup()
+    await open('/work/a.md')
+    const extensionsA = surface.props('extensions')
+    await open('/work/b.md')
+    expect(surface.props('extensions')).toBe(extensionsA)
   })
 })

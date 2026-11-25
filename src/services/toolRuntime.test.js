@@ -479,139 +479,44 @@ describe('canonical renderer tool runtime', () => {
     expect(result).toEqual({ read: 'README.md' })
   })
 
-  it('opens MCP editor edits as real reviews and registers their lifecycle', async () => {
+  it.each(['editor.propose', 'files.edit'])('routes %s through the document owner and registers before showing review', async tool => {
     const editor = {
-      mimirActive: vi.fn(() => ({ path: '/work/a.md', dirty: true })),
-      mimirReviewProposal: vi.fn(async proposal => ({ proposalId: proposal.id })),
+      mimirActive: vi.fn(() => ({ path: '/visible/other.md' })),
+      mimirOpen: vi.fn(),
+      mimirDocumentPropose: vi.fn(async (input, publish) => {
+        expect(input).toMatchObject({ target: tool === 'editor.propose' ? '/caller/note.md' : '@editor', old_text: 'old', new_text: 'new' })
+        await publish({ id: 'proposal-1', path: '/caller/note.md', status: 'pending' })
+        return { proposalId: 'proposal-1', status: 'pending_review' }
+      }),
+      mimirReviewProposal: vi.fn(async () => {
+        expect(invoke).toHaveBeenCalledWith('proposal_create', { proposal: expect.objectContaining({ path: '/caller/note.md', sessionId: 'agent-1' }) })
+      }),
     }
-    createMimirTools.mockImplementation(context => ({
-      edit: {
-        execute: vi.fn(async () => {
-          const proposal = {
-            id: 'proposal-1',
-            status: 'pending',
-            type: 'edit',
-            targetText: 'old',
-            replacement: 'new',
-          }
-          await context.onProposal(proposal)
-          return { status: 'pending_review' }
-        }),
-      },
-    }))
-    invoke.mockResolvedValue(undefined)
-
-    const result = await executeToolRequest({
-      tool: 'files.edit',
-      input: { target: '@editor', old_text: 'old', new_text: 'new' },
+    const result = await executeToolRequest({ tool,
+      input: { ...(tool === 'editor.propose' ? { path: 'note.md' } : { target: '@editor' }), old_text: 'old', new_text: 'new' },
       context: { activityId: 'agent-1' },
-    }, { editor })
-
-    expect(result).toEqual({ status: 'pending_review' })
-    expect(editor.mimirReviewProposal).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'proposal-1',
-      path: '/work/a.md',
-      sessionId: 'agent-1',
-    }))
-    expect(invoke).toHaveBeenCalledWith('proposal_create', {
-      proposal: expect.objectContaining({
-        id: 'proposal-1',
-        absolutePath: '/work/a.md',
-        threadId: 'agent-1',
-      }),
-    })
-  })
-
-  it('opens an optional path and routes lean proposals through review', async () => {
-    const editor = {
-      mimirOpen: vi.fn(async () => ({ path: '/work/a.md' })),
-      mimirActive: vi.fn(() => ({ path: '/work/a.md', dirty: false })),
-      mimirReviewProposal: vi.fn(async proposal => ({ proposalId: proposal.id })),
-    }
-    createMimirTools.mockImplementation(context => ({
-      edit: {
-        execute: vi.fn(async (input) => {
-          expect(input.target).toBe('@editor')
-          const proposal = {
-            id: 'proposal-lean',
-            status: 'pending',
-            type: 'edit',
-            targetText: input.old_text,
-            replacement: input.new_text,
-          }
-          await context.onProposal(proposal)
-          return { proposalId: proposal.id, status: 'pending_review' }
-        }),
-      },
-    }))
-    invoke.mockResolvedValue(undefined)
-
-    await expect(executeToolRequest({
-      tool: 'editor.propose',
-      input: {
-        path: '/work/a.md',
-        old_text: 'before',
-        new_text: 'after',
-        rationale: 'Clarify.',
-      },
-      context: { activityId: 'agent-lean' },
-    }, { editor })).resolves.toEqual({
-      proposalId: 'proposal-lean',
-      status: 'pending_review',
-    })
-
-    expect(editor.mimirOpen).toHaveBeenCalledWith('/work/a.md', { source: true })
-    expect(editor.mimirReviewProposal).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'proposal-lean',
-      path: '/work/a.md',
-      sessionId: 'agent-lean',
-    }))
-  })
-
-  it.each(['editor.propose', 'files.edit'])('prepares the current Graph Source before %s reads a proposal target', async tool => {
-    const active = { path: '/work/graph/jon.md', kind: 'graph', dirty: true, content: 'Saved title' }
-    const editor = {
-      mimirActive: vi.fn(() => ({ ...active })),
-      mimirOpen: vi.fn(async (path, options) => {
-        expect(path).toBe(active.path)
-        expect(options).toEqual({ source: true })
-        Object.assign(active, { kind: 'text', dirty: false, content: 'Current title' })
-        return { ...active }
-      }),
-    }
-    createMimirTools.mockImplementation(context => ({
-      edit: { execute: vi.fn(async () => context.getDocument()) },
-    }))
-    await expect(executeToolRequest({ tool, input: { target: '@editor', old_text: 'Current title', new_text: 'New title' } }, { editor }))
-      .resolves.toMatchObject({ kind: 'text', content: 'Current title' })
-    expect(editor.mimirOpen).toHaveBeenCalledTimes(1)
-  })
-
-  it('does not create a proposal when its Graph draft cannot enter Source', async () => {
-    const editor = {
-      mimirActive: vi.fn(() => ({ path: '/work/graph/jon.md', kind: 'graph', dirty: true })),
-      mimirOpen: vi.fn(async () => { throw new Error('Source conflict') }),
-    }
-    await expect(executeToolRequest({ tool: 'editor.propose', input: { old_text: 'old', new_text: 'new' } }, { editor }))
-      .rejects.toThrow('Source conflict')
+    }, { editor, getActivity: () => ({ workspacePath: '/caller' }), getWorkspacePath: () => '/visible' })
+    expect(result).toEqual({ proposalId: 'proposal-1', status: 'pending_review' })
+    expect(editor.mimirReviewProposal).toHaveBeenCalledWith(expect.objectContaining({ absolutePath: '/caller/note.md', threadId: 'agent-1' }))
+    expect(editor.mimirOpen).not.toHaveBeenCalled()
     expect(createMimirTools).not.toHaveBeenCalled()
-    expect(invoke).not.toHaveBeenCalledWith('proposal_create', expect.anything())
   })
 
-  it.each(['editor.propose', 'files.edit'])('rejects %s if navigation changes during Source opening', async tool => {
-    let active = { path: '/work/graph/jon.md', kind: 'graph' }
-    let finishOpen
-    const editor = {
-      mimirActive: vi.fn(() => ({ ...active })),
-      mimirOpen: vi.fn(() => new Promise(resolve => { finishOpen = resolve })),
-    }
-    const pending = executeToolRequest({ tool, input: { target: '@editor', path: active.path, old_text: 'same', new_text: 'new' } }, { editor })
-    const rejection = expect(pending).rejects.toThrow('active document changed')
-    active = { path: '/work/other.md', kind: 'text' }
-    finishOpen({ path: '/work/graph/jon.md', kind: 'text' })
-    await rejection
-    expect(createMimirTools).not.toHaveBeenCalled()
-    expect(invoke).not.toHaveBeenCalledWith('proposal_create', expect.anything())
+  it('does not show a review if native registration fails', async () => {
+    const editor = { mimirDocumentPropose: (_input, publish) => publish({ id: 'p1', status: 'pending', path: '/a.md' }), mimirReviewProposal: vi.fn() }
+    invoke.mockRejectedValueOnce(new Error('Registration failed'))
+    await expect(executeToolRequest({ tool: 'editor.propose', input: { path: '/a.md' } }, { editor })).rejects.toThrow('Registration failed')
+    expect(editor.mimirReviewProposal).not.toHaveBeenCalled()
+  })
+
+  it('keeps a registered proposal successful if its UI cannot open yet', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const editor = { mimirDocumentPropose: (_input, publish) => publish({ id: 'p1', status: 'pending', path: '/a.md' }),
+        mimirReviewProposal: vi.fn(async () => { throw new Error('Surface not ready') }) }
+      await expect(executeToolRequest({ tool: 'editor.propose', input: { path: '/a.md' } }, { editor })).resolves.toMatchObject({ id: 'p1' })
+      expect(warn).toHaveBeenCalled()
+    } finally { warn.mockRestore() }
   })
 
   it('returns structured errors and cancels pending calls without replying late', async () => {

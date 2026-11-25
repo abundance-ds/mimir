@@ -107,7 +107,7 @@ export async function executeToolRequest(request, options = {}) {
     }
   }
 
-  if (tool === 'editor.propose') {
+  if (tool === 'editor.propose' || (tool === 'files.edit' && input.target === '@editor')) {
     return executeEditorProposal(request, options)
   }
   if (tool.startsWith('comments.') || tool === 'editor.comments' || (tool === 'editor.state' && input.target)) {
@@ -381,13 +381,6 @@ async function executeWorkspaceTool(request, options) {
   if (!alias) throw notFoundError(`Tool '${request.tool}' has no renderer handler.`)
 
   const editor = resolveEditor(options, false)
-  if (alias === 'edit' && request.input?.target === '@editor') {
-    const active = editor?.mimirActive?.()
-    if (active?.kind === 'graph') {
-      const opened = await editor.mimirOpen(active.path, { source: true })
-      requireProposalDocument(editor, opened)
-    }
-  }
   const workspacePath = options.getWorkspacePath?.()
     || request.context?.cwd
     || null
@@ -406,36 +399,18 @@ async function executeWorkspaceTool(request, options) {
   return implementation.execute(request.input || {})
 }
 
-async function executeEditorProposal(request, options) {
+function executeEditorProposal(request, options) {
   const editor = resolveEditor(options)
-  if (request.input?.path) {
-    const opened = await editor.mimirOpen(request.input.path, { source: true })
-    requireProposalDocument(editor, opened)
-  }
-  return executeWorkspaceTool({
-    ...request,
-    tool: 'files.edit',
-    input: {
-      target: '@editor',
-      old_text: request.input?.old_text,
-      new_text: request.input?.new_text,
-      rationale: request.input?.rationale,
-    },
-  }, options)
-}
-
-function requireProposalDocument(editor, opened) {
-  if (!opened?.path || editor.mimirActive()?.path !== opened.path) {
-    throw new Error('The active document changed. Start the proposal again.')
-  }
+  const target = documentTarget({ ...request, input: { target: request.input?.path || '@editor' } }, options)
+  return editor.mimirDocumentPropose({ ...request.input, target },
+    options.onProposal || createEditorProposalBridge(editor, request), options.signal)
 }
 
 function createEditorProposalBridge(editor, request) {
   return async (proposal) => {
     if (proposal?.status !== 'pending') return proposal
 
-    const active = editor?.mimirActive?.() || null
-    const path = proposal.path || active?.path || null
+    const path = proposal.path || null
     const enriched = {
       ...proposal,
       path,
@@ -444,11 +419,12 @@ function createEditorProposalBridge(editor, request) {
       threadId: request.context?.metadata?.activityId || request.context?.activityId || 'mcp',
     }
 
-    // Open the review immediately in the stable editor surface. Registering it
-    // natively afterwards keeps the same proposal visible to every caller and
-    // lets accept/reject complete the shared lifecycle.
-    await editor?.mimirReviewProposal?.(enriched)
     await invoke('proposal_create', { proposal: enriched })
+    // Native state owns pending proposals, including closed files. A later UI
+    // failure must not report a failed call and cause a duplicate proposal.
+    try { await editor?.mimirReviewProposal?.(enriched) } catch (error) {
+      console.warn('Proposal saved; its review will be restored when the document opens.', error)
+    }
     return enriched
   }
 }

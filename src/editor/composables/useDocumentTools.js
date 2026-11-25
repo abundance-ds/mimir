@@ -7,6 +7,7 @@ import { cloneGraphDocument, isGraphSourceCandidate } from '../../stores/graphDo
 import { reviewComments, reviewContent, mutateReviewComment, syncReviewComments } from '../reviewComments.js'
 import { loadReview, persistReview, reviewKey } from '../reviewPersistence.js'
 import { stripCommentTags } from '../../services/comments/parser.js'
+import { createEditProposal } from '../../services/ai/tools/edit.js'
 
 function conflict() {
   return Object.assign(new Error('Document conflict: the document changed. Read it again.'), { code: 'handler', data: { reason: 'document_conflict' } })
@@ -132,6 +133,25 @@ export function useDocumentTools({ fileManager, currentFile, onChanged = () => {
     } else if (openSet() !== snapshot.openSet) throw conflict()
   }
 
+  async function propose(input, publish, signal) {
+    let snapshot = await capture(input.target || '@editor', signal)
+    if (snapshot.readOnly) throw new Error('This view is read only. Use the working file path for a proposal.')
+    assertCurrent(snapshot)
+    if (snapshot.kind === 'graph') {
+      if (!await fileManager.setGraphView(snapshot.file, 'source')) throw new Error('Save the Graph draft before proposing a change.')
+      snapshot = await capture(snapshot.documentId, signal)
+    }
+    const proposal = { ...createEditProposal(snapshot, input), documentId: snapshot.documentId }
+    if (!snapshot.file) {
+      const latest = await invoke('document_file_read', { path: snapshot.path, openPaths: files().map(file => file.path).filter(Boolean) })
+      if (latest.path !== snapshot.path || latest.content !== snapshot.content) throw conflict()
+    }
+    checkSignal(signal)
+    assertCurrent(snapshot)
+    await publish(proposal)
+    return { proposalId: proposal.id, status: 'pending_review' }
+  }
+
   async function mutate(action, input, signal) {
     const snapshot = await capture(input.target || '@editor', signal)
     if (snapshot.readOnly) throw new Error(`${snapshot.contentSource === 'rendered' ? 'Rendered HTML' : 'History'} is read only. Use the working file path to change its comments.`)
@@ -191,5 +211,5 @@ export function useDocumentTools({ fileManager, currentFile, onChanged = () => {
     return { ...change.result, ...await describe({ ...snapshot, content: change.content }) }
   }
 
-  return { state, comments, mutate }
+  return { state, comments, mutate, propose }
 }

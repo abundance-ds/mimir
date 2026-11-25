@@ -71,19 +71,20 @@ export function useEditorCommandApi({
       const readVersion = fileManager.documentReadVersion?.()
       const content = kind === 'text' ? await readFile(path) : ''
       if (!isCurrent()) return null
-      const file = await fileManager.openFile(path, content, {
+      const opened = await fileManager.openFile(path, content, {
         kind,
         preview,
         meta: inspected,
         isCurrent,
         readVersion,
       })
+      const file = openFiles.value.find(file => file.id === opened?.id)
       if (!file || !isCurrent()) return null
       activateSource()
       if (source && file?.graph) await openSource(file)
       await nextTick()
       if (!isCurrent()) return null
-      if (source && currentFile.value !== file) throw new Error('The active document changed. Open Source again.')
+      if (source && currentFile.value?.id !== file.id) throw new Error('The active document changed. Open Source again.')
       // Background reveals (including Scratchpad updates) retain the reading position.
       if (focus && !preservePosition && !file?.meta?.scratchpad && file?.kind !== 'graph' && kind === 'text') editorSurfaceRef.value?.scrollToPos(0)
       if (focus) emitNavigate({ path })
@@ -106,7 +107,7 @@ export function useEditorCommandApi({
     if (!await fileManager.setGraphView(file, 'source')) {
       throw new Error('Save the Graph draft before opening Source.')
     }
-    if (currentFile.value !== file) throw new Error('The active document changed. Open Source again.')
+    if (currentFile.value?.id !== file.id) throw new Error('The active document changed. Open Source again.')
   }
 
   function mimirActive({ includeContent = false } = {}) {
@@ -281,16 +282,16 @@ export function useEditorCommandApi({
   }
 
   function mimirReviewProposal(proposal) {
-    requireSource()
     if (!proposal?.id || !proposal?.targetText) {
       throw new Error('A review proposal needs an id and targetText.')
     }
-    const file = currentFile.value
-    if (!file) throw new Error('No document is open.')
     const targetPath = proposal.absolutePath || proposal.path
-    if (targetPath && targetPath !== file.path) {
-      throw new Error('This proposal belongs to another document. Open its Source tab before reviewing it.')
-    }
+    const file = openFiles.value.find(file => proposal.documentId
+      ? `document:${file.id}` === proposal.documentId && (file.path || null) === (targetPath || null)
+      : file.path === targetPath)
+    // Closed documents remain in the native pending set until opened.
+    const result = { proposalId: proposal.id, status: 'pending_review' }
+    if (!file) return result
     flushEditorContent({ bridge: 'flush' })
     const review = {
       proposalId: proposal.id,
@@ -302,13 +303,12 @@ export function useEditorCommandApi({
       original: proposal.original,
       modified: proposal.modified,
     }
-    const diff = computeDiffFromReview(review, file.content || '')
-    if (!diff) {
-      // Do not stash: the caller receives this error before proposal_create
-      // runs, so no native proposal exists to back a stashed review.
-      throw new Error('The proposal target is no longer present in the active document.')
-    }
     fileManager.setFileReviews(file, [...(file.reviews || []).filter(item => item.proposalId !== review.proposalId), review])
+    // A project or tab switch cannot redirect the review or select its target.
+    if (currentFile.value?.id !== file.id || file.kind === 'graph' || getHtmlPreview()
+      || ['history', 'batch-review'].includes(getReviewState()?.kind)) return result
+    const diff = computeDiffFromReview(review, file.content || '')
+    if (!diff) return result
     activateDiff(diff.original, diff.modified, {
       review: {
         ids: [review.proposalId],
@@ -316,7 +316,7 @@ export function useEditorCommandApi({
         path: review.path,
       },
     })
-    return { proposalId: review.proposalId, status: 'pending_review' }
+    return result
   }
 
   async function mimirReveal({ path, line, column, offset, preview, entry, focus = true } = {}) {
@@ -402,6 +402,10 @@ export function useEditorCommandApi({
     mimirDocumentState: documents.state,
     mimirDocumentComments: documents.comments,
     mimirDocumentComment: documents.mutate,
+    mimirDocumentPropose: (input, publish, signal) => {
+      flushEditorContent({ bridge: 'flush' })
+      return documents.propose(input, publish, signal)
+    },
     mimirActive,
     mimirCloseActiveTab,
     mimirCommentAction,

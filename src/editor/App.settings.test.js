@@ -501,11 +501,16 @@ describe('Editor Settings bridge', () => {
         return () => null
       },
     })
+    const PreviewStub = defineComponent({
+      name: 'FilePreviewPage',
+      props: ['file', 'sourceMode', 'prepareOpen'],
+      template: '<div />',
+    })
     const wrapper = mount(App, {
       props: { embedded: true },
       global: { plugins: [pinia], stubs: {
         AppHeader: true, AppFooter: true, SettingsDialog: SettingsDialogStub,
-        EditorSurface: SourceEditor, FilePreviewPage: true, InlineAI: true,
+        EditorSurface: SourceEditor, FilePreviewPage: PreviewStub, InlineAI: true,
         DiffBar: true, DiffView: true, BatchDiffView: true, NewTabPage: true,
         Teleport: true, Transition: false,
       } },

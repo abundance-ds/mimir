@@ -125,7 +125,7 @@ describe('useTabManagement close safety', () => {
     await choose(h.manager, 'save')
     await expect(closing).resolves.toBe(true)
 
-    expect(h.saveCurrentFile).toHaveBeenCalledWith({ source: 'manual' })
+    expect(h.saveCurrentFile).toHaveBeenCalledWith({ source: 'manual', file: h.fileManager.openFiles[0] })
     expect(h.requestWindowClose).toHaveBeenCalledWith({
       confirmedFiles: [h.fileManager.openFiles[0]],
       discardedFiles: [],
@@ -305,5 +305,61 @@ describe('useTabManagement close safety', () => {
 
     expect(h.manager.requestDiscardTab(0)).toBe(false)
     expect(h.manager.discardConfirm.value).toBeNull()
+  })
+
+  it('saves an inactive or other-workspace dirty file explicitly without calling setActiveTab', async () => {
+    const other = { id: 1, path: '/alpha/other.md', dirty: true }
+    const active = { id: 2, path: '/beta/active.md', dirty: false }
+    const h = setup({
+      files: [other, active],
+      embedded: true,
+      visibleIds: [2],
+      activeIndex: 1,
+    })
+
+    const closing = h.manager.confirmFileClose(h.fileManager.openFiles[0])
+    await choose(h.manager, 'save')
+    await expect(closing).resolves.toBe('saved')
+
+    expect(h.fileManager.setActiveTab).not.toHaveBeenCalled()
+    expect(h.saveCurrentFile).toHaveBeenCalledWith({
+      source: 'manual',
+      file: h.fileManager.openFiles[0],
+    })
+  })
+
+  it('re-resolves the file index after close confirmation when openFiles shifts and bails out if removed', async () => {
+    const first = { id: 1, path: '/a.md', dirty: false }
+    const second = { id: 2, path: '/b.md', dirty: true }
+    const third = { id: 3, path: '/c.md', dirty: false }
+    const h = setup({
+      files: [first, second, third],
+      embedded: true,
+      activeIndex: 1,
+    })
+
+    const closing = h.manager.onCloseTab(1)
+    await nextTick()
+    // Shift openFiles while the confirmation dialog is open.
+    h.fileManager.openFiles.splice(0, 1)
+    h.manager.onCloseConfirm('discard')
+    await expect(closing).resolves.toBe(true)
+
+    expect(h.fileManager.closeFile).toHaveBeenCalledWith(0, { ensureOne: true })
+    expect(h.fileManager.openFiles.map(file => file.id)).toEqual([3])
+
+    const fourth = { id: 4, path: '/d.md', dirty: true }
+    const h2 = setup({
+      files: [fourth, third],
+      embedded: true,
+      activeIndex: 0,
+    })
+    const closingRemoved = h2.manager.onCloseTab(0)
+    await nextTick()
+    h2.fileManager.openFiles.splice(0, 1)
+    h2.manager.onCloseConfirm('discard')
+    await expect(closingRemoved).resolves.toBe(false)
+    expect(h2.fileManager.closeFile).not.toHaveBeenCalled()
+    expect(h2.fileManager.openFiles.map(file => file.id)).toEqual([3])
   })
 })

@@ -32,6 +32,23 @@ export function findUniqueRange(fileContent, oldText) {
   return matchInCleanContent(fileContent, oldText)
 }
 
+export function createEditProposal(document, { old_text, new_text, rationale }) {
+  if (!old_text || typeof new_text !== 'string') throw new Error('Provide old_text and new_text for the proposal.')
+  const range = findUniqueRange(document.content, old_text)
+  if (!range || range.error === 'not_found') {
+    throw new Error('Text not found in the target document. Read it again and verify the exact content.')
+  }
+  if (range.error === 'ambiguous') {
+    throw new Error(`Text matches ${range.count} locations in the target document. Provide a longer, unique passage.`)
+  }
+  return {
+    id: generateProposalId('proposal'), type: 'edit', path: document.path || null,
+    targetText: old_text, replacement: new_text, original: document.content,
+    modified: replaceCommentText(document.content, range.from, range.to, new_text),
+    rationale: rationale || '', createdAt: new Date().toISOString(), status: 'pending',
+  }
+}
+
 export function createEditTool(context = {}) {
   const workspacePath = context.workspacePath || context.projectPath || null
   const onProposal = context.onProposal || (() => {})
@@ -51,26 +68,9 @@ export function createEditTool(context = {}) {
       execute: withGate('edit', async ({ target, old_text, new_text, rationale }) => {
         if (target === '@editor') {
           const document = await readDocument(context.getDocument || null)
-          const range = findUniqueRange(document.content, old_text)
-          if (!range || range.error === 'not_found') {
-            return { error: 'Text not found in the active editor. Read @editor again and verify the exact content.' }
-          }
-          if (range.error === 'ambiguous') {
-            return { error: `Text matches ${range.count} locations in the active editor. Provide a longer, unique passage.` }
-          }
-          const modified = replaceCommentText(document.content, range.from, range.to, new_text)
-          const proposal = {
-            id: generateProposalId('proposal'),
-            type: 'edit',
-            path: document.path || null,
-            targetText: old_text,
-            replacement: new_text,
-            original: document.content,
-            modified,
-            rationale: rationale || '',
-            createdAt: new Date().toISOString(),
-            status: 'pending',
-          }
+          let proposal
+          try { proposal = createEditProposal(document, { old_text, new_text, rationale }) }
+          catch (error) { return { error: error.message } }
           await onProposal(proposal)
           return {
             proposalId: proposal.id,

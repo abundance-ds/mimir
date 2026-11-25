@@ -30,12 +30,13 @@ Read conditional references when their stated condition applies.
 - `mimir skill <query>` — find a workflow.
 - `mimir doctor` — check the connection.
 
-Use `mimir_propose` to show document changes as a diff for user review.
+Use `mimir_propose` when a document edit needs a diff for user review.
+Use normal file tools for Scratchpad drafts.
 
 Use this project's `.mimir/scratchpad.md` for LinkedIn posts, direct messages,
 emails, and other text intended for copying. In Mimir, use the absolute path
-in `MIMIR_SCRATCHPAD_PATH`. Read it before editing. Preserve unrelated drafts.
-Do not use another project's Scratchpad when the visible project changes.
+in `MIMIR_SCRATCHPAD_PATH`. This path stays bound to the agent's project when
+the visible project changes. Read it before editing. Preserve unrelated drafts.
 
 ## Custom instructions
 

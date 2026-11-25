@@ -303,8 +303,7 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
         } else {
             command.arg("-R").arg(&path);
         }
-        command
-            .spawn()
+        workspace_files::spawn_and_reap(command)
             .map_err(|e| format!("Failed to reveal in Finder: {}", e))?;
         return Ok(());
     }
@@ -318,16 +317,17 @@ fn reveal_in_finder(path: String) -> Result<(), String> {
                 .map(|pp| pp.to_str().unwrap_or(&path))
                 .unwrap_or(&path)
         };
-        let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(dir);
+        let _ = workspace_files::spawn_and_reap(command);
         return Ok(());
     }
 
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("explorer")
-            .arg("/select,")
-            .arg(&path)
-            .spawn()
+        let mut command = std::process::Command::new("explorer");
+        command.arg("/select,").arg(&path);
+        workspace_files::spawn_and_reap(command)
             .map_err(|e| format!("Failed to reveal in Explorer: {}", e))?;
         return Ok(());
     }
@@ -379,11 +379,10 @@ struct ProposalStore {
     editor_documents: HashMap<String, Vec<EditorProposalDocument>>,
 }
 
-struct ProposalState(std::sync::Mutex<ProposalStore>);
-impl Default for ProposalState {
-    fn default() -> Self {
-        Self(std::sync::Mutex::new(ProposalStore::default()))
-    }
+#[derive(Default)]
+struct ProposalState {
+    store: std::sync::Mutex<ProposalStore>,
+    publish_lock: std::sync::Mutex<()>,
 }
 
 impl ProposalState {
@@ -393,10 +392,13 @@ impl ProposalState {
         let proposals = proposals_path()
             .map(|path| load_proposals_at(&path))
             .unwrap_or_default();
-        Self(std::sync::Mutex::new(ProposalStore {
-            proposals,
-            editor_documents: HashMap::new(),
-        }))
+        Self {
+            store: std::sync::Mutex::new(ProposalStore {
+                proposals,
+                editor_documents: HashMap::new(),
+            }),
+            publish_lock: std::sync::Mutex::new(()),
+        }
     }
 }
 
@@ -733,9 +735,53 @@ fn apply_proposal_to_file(
     )
 }
 
+enum BeginApply {
+    Ready {
+        proposal: SharedProposal,
+        owner: Option<(String, bool)>,
+        snapshot: Vec<SharedProposal>,
+    },
+    Conflict {
+        updated: Option<SharedProposal>,
+        detail: String,
+        snapshot: Vec<SharedProposal>,
+    },
+}
+
+fn begin_apply_proposal(store: &mut ProposalStore, id: &str) -> Result<BeginApply, String> {
+    let proposal = store
+        .proposals
+        .iter()
+        .find(|p| proposal_id(p) == Some(id))
+        .cloned()
+        .ok_or_else(|| format!("Unknown proposal: {}", id))?;
+    let status = proposal_status(&proposal);
+    if status != "pending" {
+        return Err(format!("Proposal {} is not pending (status: {})", id, status));
+    }
+    match find_editor_owner(store, &proposal) {
+        Ok(owner) => {
+            set_proposal_status(store, id, "applying", None);
+            Ok(BeginApply::Ready {
+                proposal,
+                owner,
+                snapshot: store.proposals.clone(),
+            })
+        }
+        Err(detail) => {
+            let updated = set_proposal_status(store, id, "conflict", Some(&detail));
+            Ok(BeginApply::Conflict {
+                updated,
+                detail,
+                snapshot: store.proposals.clone(),
+            })
+        }
+    }
+}
+
 #[tauri::command]
 fn get_proposals_for_path(state: tauri::State<ProposalState>, path: String) -> Vec<SharedProposal> {
-    let store = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     pending_proposals(&store)
         .into_iter()
         .filter(|p| {
@@ -751,8 +797,9 @@ fn proposal_create(
     state: tauri::State<ProposalState>,
     proposal: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    let _publish = state.publish_lock.lock().unwrap_or_else(|e| e.into_inner());
     let proposals_snapshot = {
-        let mut store = state.0.lock().map_err(|e| e.to_string())?;
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
         upsert_proposal(&mut store, proposal.clone())?;
         store.proposals.clone()
     };
@@ -762,7 +809,7 @@ fn proposal_create(
 
 #[tauri::command]
 fn proposal_list(state: tauri::State<ProposalState>) -> Vec<SharedProposal> {
-    let store = state.0.lock().unwrap_or_else(|e| e.into_inner());
+    let store = state.store.lock().unwrap_or_else(|e| e.into_inner());
     store.proposals.clone()
 }
 
@@ -772,7 +819,7 @@ fn proposal_register_editor(
     window_label: String,
     documents: Vec<EditorProposalDocument>,
 ) -> Result<(), String> {
-    let mut store = state.0.lock().map_err(|e| e.to_string())?;
+    let mut store = state.store.lock().map_err(|e| e.to_string())?;
     store.editor_documents.insert(window_label, documents);
     Ok(())
 }
@@ -783,31 +830,34 @@ fn proposal_apply(
     state: tauri::State<ProposalState>,
     id: String,
 ) -> Result<serde_json::Value, String> {
-    let (proposal, owner, applying_snapshot) = {
-        let mut store = state.0.lock().map_err(|e| e.to_string())?;
-        let proposal = store
-            .proposals
-            .iter()
-            .find(|p| proposal_id(p) == Some(id.as_str()))
-            .cloned()
-            .ok_or_else(|| format!("Unknown proposal: {}", id))?;
-        let owner = match find_editor_owner(&store, &proposal) {
-            Ok(owner) => owner,
-            Err(detail) => {
-                let updated = set_proposal_status(&mut store, &id, "conflict", Some(&detail));
-                let snapshot = store.proposals.clone();
-                drop(store);
+    let (proposal, owner) = {
+        let _publish = state.publish_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let outcome = {
+            let mut store = state.store.lock().map_err(|e| e.to_string())?;
+            begin_apply_proposal(&mut store, &id)?
+        };
+        match outcome {
+            BeginApply::Conflict {
+                updated,
+                detail,
+                snapshot,
+            } => {
                 if let Some(p) = &updated {
                     broadcast_proposal_result(&app, p, "conflict", &detail);
                 }
                 publish_proposal_state(&app, &snapshot);
                 return Ok(serde_json::json!({ "status": "conflict", "detail": detail }));
             }
-        };
-        set_proposal_status(&mut store, &id, "applying", None);
-        (proposal, owner, store.proposals.clone())
+            BeginApply::Ready {
+                proposal,
+                owner,
+                snapshot,
+            } => {
+                publish_proposal_state(&app, &snapshot);
+                (proposal, owner)
+            }
+        }
     };
-    publish_proposal_state(&app, &applying_snapshot);
 
     if let Some((label, should_delegate)) = owner {
         if should_delegate {
@@ -815,24 +865,25 @@ fn proposal_apply(
                 let _ = window.emit("mimir://proposal-apply", &proposal);
                 return Ok(serde_json::json!({ "status": "delegated", "target": label }));
             }
-            let proposals_snapshot = {
-                let mut store = state.0.lock().map_err(|e| e.to_string())?;
+            let _publish = state.publish_lock.lock().unwrap_or_else(|e| e.into_inner());
+            let (updated, proposals_snapshot) = {
+                let mut store = state.store.lock().map_err(|e| e.to_string())?;
                 let updated = set_proposal_status(
                     &mut store,
                     &id,
                     "failed",
                     Some("Owning editor window is no longer available"),
                 );
-                if let Some(p) = &updated {
-                    broadcast_proposal_result(
-                        &app,
-                        p,
-                        "failed",
-                        "Owning editor window is no longer available",
-                    );
-                }
-                store.proposals.clone()
+                (updated, store.proposals.clone())
             };
+            if let Some(p) = &updated {
+                broadcast_proposal_result(
+                    &app,
+                    p,
+                    "failed",
+                    "Owning editor window is no longer available",
+                );
+            }
             publish_proposal_state(&app, &proposals_snapshot);
             return Ok(serde_json::json!({ "status": "failed" }));
         }
@@ -840,19 +891,21 @@ fn proposal_apply(
 
     let (status, detail, file_update) = apply_proposal_to_file(&proposal);
     let updated = {
-        let mut store = state.0.lock().map_err(|e| e.to_string())?;
-        let updated = set_proposal_status(
-            &mut store,
-            &id,
-            &status,
-            if status == "accepted" {
-                None
-            } else {
-                Some(&detail)
-            },
-        );
-        let snapshot = store.proposals.clone();
-        drop(store);
+        let _publish = state.publish_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let (updated, snapshot) = {
+            let mut store = state.store.lock().map_err(|e| e.to_string())?;
+            let updated = set_proposal_status(
+                &mut store,
+                &id,
+                &status,
+                if status == "accepted" {
+                    None
+                } else {
+                    Some(&detail)
+                },
+            );
+            (updated, store.proposals.clone())
+        };
         publish_proposal_state(&app, &snapshot);
         updated
     };
@@ -876,8 +929,9 @@ fn proposal_reject(
     state: tauri::State<ProposalState>,
     id: String,
 ) -> Result<(), String> {
+    let _publish = state.publish_lock.lock().unwrap_or_else(|e| e.into_inner());
     let (updated, proposals_snapshot) = {
-        let mut store = state.0.lock().map_err(|e| e.to_string())?;
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
         let updated = set_proposal_status(&mut store, &id, "rejected", None);
         (updated, store.proposals.clone())
     };
@@ -911,8 +965,9 @@ fn proposal_respond(
         "conflict" => "conflict",
         _ => "failed",
     };
+    let _publish = state.publish_lock.lock().unwrap_or_else(|e| e.into_inner());
     let proposals_snapshot = {
-        let mut store = state.0.lock().map_err(|e| e.to_string())?;
+        let mut store = state.store.lock().map_err(|e| e.to_string())?;
         if !id.is_empty() {
             set_proposal_status(
                 &mut store,
@@ -1077,7 +1132,6 @@ pub fn run() {
             configure_macos_text_input();
 
             scratchpad::initialize(app.handle().clone());
-            mimir_cli::install().map_err(std::io::Error::other)?;
             let meeting_engine =
                 meetings::native::bootstrap_native_meeting_engine_for_user(app.handle())
                     .map_err(std::io::Error::other)?;
@@ -1101,6 +1155,11 @@ pub fn run() {
                     .state::<tracker::TrackerRuntimeState>()
                     .background_launch_enabled();
             create_main_window(app, !background_launch)?;
+            tauri::async_runtime::spawn_blocking(|| {
+                if let Err(error) = mimir_cli::install() {
+                    log::error!("Could not install Mimir CLI and builtin skills: {error}");
+                }
+            });
             let supervisor = app.state::<activities::ActivitySupervisor>();
             activity_commands::TauriActivitySink::install(app.handle(), &supervisor);
             let routines = app.state::<routine_runtime::RoutineRuntime>();
@@ -1516,7 +1575,12 @@ pub fn run() {
                                             )
                                         })
                                     },
-                                    move || exit_app.exit(0),
+                                    move || {
+                                        exit_app
+                                            .state::<managed_git::ManagedGitRuntime>()
+                                            .flush();
+                                        exit_app.exit(0);
+                                    },
                                     move |error| {
                                         log::error!("{error}");
                                         if let Some(main) =
@@ -1537,6 +1601,9 @@ pub fn run() {
                 }
             }
             tauri::RunEvent::Exit => {
+                app_handle
+                    .state::<managed_git::ManagedGitRuntime>()
+                    .flush();
                 if let Err(error) = app_handle
                     .state::<meetings::native::NativeMeetingEngine>()
                     .shutdown()
@@ -1633,6 +1700,49 @@ mod proposal_persistence_tests {
         let wrong_shape = dir.path().join("wrong.json");
         fs::write(&wrong_shape, b"[{\"noId\":true}]").expect("write wrong shape");
         assert!(load_proposals_at(&wrong_shape).is_empty());
+    }
+
+    #[test]
+    fn begin_apply_rejects_non_pending_proposals_and_prevents_double_apply() {
+        let mut store = ProposalStore::default();
+        for (id, status) in [
+            ("p-pending", "pending"),
+            ("p-applying", "applying"),
+            ("p-accepted", "accepted"),
+            ("p-rejected", "rejected"),
+            ("p-conflict", "conflict"),
+            ("p-failed", "failed"),
+        ] {
+            upsert_proposal(
+                &mut store,
+                serde_json::json!({
+                    "id": id,
+                    "status": status,
+                    "path": "/w/a.md",
+                    "targetText": "old",
+                    "replacement": "new",
+                }),
+            )
+            .unwrap();
+        }
+
+        for id in ["p-applying", "p-accepted", "p-rejected", "p-conflict", "p-failed"] {
+            let err = match begin_apply_proposal(&mut store, id) {
+                Ok(_) => panic!("expected {id} to be rejected"),
+                Err(error) => error,
+            };
+            assert!(err.contains("not pending"), "{id}: {err}");
+        }
+
+        assert!(matches!(
+            begin_apply_proposal(&mut store, "p-pending"),
+            Ok(BeginApply::Ready { .. })
+        ));
+        let second = match begin_apply_proposal(&mut store, "p-pending") {
+            Ok(_) => panic!("second apply must be rejected while applying"),
+            Err(error) => error,
+        };
+        assert!(second.contains("not pending"));
     }
 }
 
