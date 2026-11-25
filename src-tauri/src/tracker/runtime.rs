@@ -226,12 +226,15 @@ impl TrackerRuntime {
         Ok(())
     }
 
+    fn worker_needed(&self, config: &TrackerConfig) -> Result<bool, String> {
+        Ok(config.enabled
+            || (config.classification_enabled
+                && lock(&self.inner.store).pending_progress()?.pending > 0))
+    }
+
     pub fn start(&self) -> Result<(), String> {
         let config = lock(&self.inner.config).clone();
-        if !config.enabled
-            && (!config.classification_enabled
-                || lock(&self.inner.store).pending_progress()?.pending == 0)
-        {
+        if !self.worker_needed(&config)? {
             return Ok(());
         }
         let (stop_tx, stop_rx) = mpsc::channel();
@@ -382,14 +385,14 @@ impl TrackerRuntime {
             if let Err(error) = self.ensure_tray() {
                 self.set_diagnostic(format!("Tracker menu-bar control is unavailable: {error}"));
             }
-            self.start_with_diagnostic()?;
-        } else if config.enabled {
-            self.start_with_diagnostic()?;
-            if previous.armed && !config.armed {
-                self.pause_at(now_ms(), "paused")?;
-            }
+        } else if config.enabled && previous.armed && !config.armed {
+            self.pause_at(now_ms(), "paused")?;
         }
-        self.start_with_diagnostic()?;
+        if self.worker_needed(&config)? {
+            self.start_with_diagnostic()?;
+        } else {
+            self.stop_worker()?;
+        }
         self.publish();
         self.status()
     }
@@ -1357,19 +1360,23 @@ fn local_day_start_ms(now_ms: i64, timezone: &str) -> Result<i64, String> {
         .map_err(|_| format!("Tracker timezone '{timezone}' is invalid."))?;
     let now = DateTime::<Utc>::from_timestamp_millis(now_ms)
         .ok_or_else(|| "Current timestamp is outside the supported range.".to_string())?;
-    let midnight = now
-        .with_timezone(&timezone)
-        .date_naive()
+    let date = now.with_timezone(&timezone).date_naive();
+    let midnight = date
         .and_hms_opt(0, 0, 0)
         .ok_or_else(|| "Could not construct local midnight.".to_string())?;
     let local = match timezone.from_local_datetime(&midnight) {
         LocalResult::Single(value) => value,
         LocalResult::Ambiguous(left, right) => left.min(right),
-        LocalResult::None => {
-            return Err(format!(
-                "Local midnight does not exist in timezone {timezone}."
-            ))
-        }
+        LocalResult::None => (1..=(24 * 60))
+            .find_map(|minutes| {
+                let candidate = midnight + chrono::Duration::minutes(minutes);
+                match timezone.from_local_datetime(&candidate) {
+                    LocalResult::Single(value) => Some(value),
+                    LocalResult::Ambiguous(left, right) => Some(left.min(right)),
+                    LocalResult::None => None,
+                }
+            })
+            .ok_or_else(|| format!("Local midnight does not exist in timezone {timezone}."))?,
     };
     Ok(local.with_timezone(&Utc).timestamp_millis())
 }
@@ -1670,6 +1677,53 @@ mod tests {
                 .to_rfc3339(),
             "2026-07-29T22:00:00+00:00"
         );
+    }
+
+    #[test]
+    fn local_day_start_handles_midnight_spring_forward_dst() {
+        // America/Havana springs forward at 00:00 -> 01:00 on 2026-03-08, so
+        // 2026-03-08T00:00:00 is LocalResult::None; the first valid local instant
+        // on that date is 2026-03-08T01:00:00-04:00 (05:00:00Z).
+        let now = "2026-03-08T15:00:00Z"
+            .parse::<DateTime<Utc>>()
+            .unwrap()
+            .timestamp_millis();
+        let start = local_day_start_ms(now, "America/Havana").unwrap();
+        assert_eq!(
+            DateTime::<Utc>::from_timestamp_millis(start)
+                .unwrap()
+                .to_rfc3339(),
+            "2026-03-08T05:00:00+00:00"
+        );
+    }
+
+    #[test]
+    fn disabling_tracker_stops_worker_when_no_pending_classifications() {
+        let directory = TempDir::new().unwrap();
+        let runtime = TrackerRuntime::new(TrackerRuntimeConfig {
+            database_path: directory.path().join("tracker.sqlite"),
+        })
+        .unwrap();
+
+        let enabled_config = TrackerConfig {
+            enabled: true,
+            armed: false,
+            classification_enabled: false,
+            launch_at_login: false,
+            nudges_enabled: false,
+            collect_window_titles: false,
+            timezone: "UTC".into(),
+            ..TrackerConfig::default()
+        };
+        runtime.update_config(enabled_config.clone()).unwrap();
+        assert!(lock(&runtime.inner.worker).is_some());
+
+        let disabled_config = TrackerConfig {
+            enabled: false,
+            ..enabled_config
+        };
+        runtime.update_config(disabled_config).unwrap();
+        assert!(lock(&runtime.inner.worker).is_none());
     }
 
     fn nudge_block(

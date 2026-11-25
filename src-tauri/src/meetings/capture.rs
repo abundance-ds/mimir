@@ -677,23 +677,16 @@ fn run_capture_worker(context: CaptureWorkerContext) -> Result<CaptureStopResult
             match event {
                 CaptureLoopEvent::Stop => break Ok(()),
                 CaptureLoopEvent::Microphone(frame) => {
-                    if let Err(error) =
-                        mic_writer.push_frame(frame, microphone_muted.load(Ordering::Acquire))
-                    {
+                    if let Err(error) = handle_microphone_frame(
+                        frame,
+                        microphone_muted.load(Ordering::Acquire),
+                        &mut mic_writer,
+                        &mut restart_policy,
+                        system.is_some(),
+                        system_writer.as_mut(),
+                        system_outage.as_mut(),
+                    ) {
                         break Err(error);
-                    }
-                    restart_policy.record_microphone_frame();
-                    if system.is_none() {
-                        let system_writer = system_writer
-                            .as_mut()
-                            .expect("system outage exists only for an authorized writer");
-                        let outage = system_outage
-                            .as_mut()
-                            .expect("authorized system channel owns outage evidence");
-                        if let Err(error) = outage.cover_to(system_writer, mic_writer.canonical_samples)
-                        {
-                            break Err(error);
-                        }
                     }
                 }
                 CaptureLoopEvent::System(frame) => {
@@ -950,6 +943,26 @@ impl SystemRetryPolicy {
         let shift = u32::from(self.failures.saturating_sub(1)).min(7);
         Duration::from_millis(250_u64.saturating_mul(1_u64 << shift)).min(Duration::from_secs(30))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn handle_microphone_frame(
+    frame: mimir_meeting_audio::RawAudioFrame,
+    muted: bool,
+    mic_writer: &mut ChannelWriter,
+    restart_policy: &mut CaptureRestartPolicy,
+    system_active: bool,
+    system_writer: Option<&mut ChannelWriter>,
+    system_outage: Option<&mut SystemChannelOutage>,
+) -> Result<(), String> {
+    mic_writer.push_frame(frame, muted)?;
+    restart_policy.record_microphone_frame();
+    if !system_active {
+        if let (Some(system_writer), Some(outage)) = (system_writer, system_outage) {
+            outage.cover_to(system_writer, mic_writer.canonical_samples)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -2172,6 +2185,87 @@ mod tests {
         assert!(private_audio_path(&root, "meeting/audio/mic/1.f32le").is_ok());
         assert!(private_audio_path(&root, "../secret").is_err());
         assert!(private_audio_path(&root, "/tmp/secret").is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mic_only_frame_processing_does_not_panic_without_system_channel() {
+        use crate::meetings::{
+            AudioChannelDraft, AudioChannelKind, MeetingDraft, MeetingOrigin, MeetingStatus,
+        };
+        use mimir_meeting_audio::{AudioFormat, AudioSource, RawAudioFrame, RawAudioSpan};
+        use serde_json::json;
+        use tempfile::tempdir;
+
+        let directory = tempdir().unwrap();
+        let store = Arc::new(MeetingStore::open_in_memory().unwrap());
+        store
+            .create_meeting(
+                &MeetingDraft {
+                    id: "mic-only-meeting".into(),
+                    title: "Mic only".into(),
+                    origin: MeetingOrigin::default(),
+                    channels: vec![AudioChannelDraft {
+                        id: "microphone".into(),
+                        kind: AudioChannelKind::Microphone,
+                        sample_rate_hz: CANONICAL_SAMPLE_RATE_HZ,
+                        channels: 1,
+                        sample_format: "f32le".into(),
+                        device_id: None,
+                    }],
+                    metadata: json!({}),
+                },
+                "2026-08-01T10:00:00Z",
+            )
+            .unwrap();
+        store
+            .transition_meeting(
+                "mic-only-meeting",
+                0,
+                MeetingStatus::Recording,
+                "2026-08-01T10:00:01Z",
+                None,
+            )
+            .unwrap();
+
+        let mut mic_writer = ChannelWriter::new(
+            Arc::clone(&store),
+            directory.path().to_path_buf(),
+            "mic-only-meeting".into(),
+            "microphone",
+            0,
+        );
+        let mut restart_policy = CaptureRestartPolicy::default();
+        let samples_per_frame = canonical_frame_samples();
+        let frame = RawAudioFrame {
+            source: AudioSource::Microphone,
+            sequence: 0,
+            format: AudioFormat::mono(CANONICAL_SAMPLE_RATE_HZ).unwrap(),
+            start_sample: 0,
+            sample_count: samples_per_frame,
+            spans: vec![RawAudioSpan::Samples {
+                start_sample: 0,
+                samples: vec![0.5; samples_per_frame as usize],
+            }],
+        };
+
+        handle_microphone_frame(
+            frame,
+            false,
+            &mut mic_writer,
+            &mut restart_policy,
+            false,
+            None,
+            None,
+        )
+        .unwrap();
+        mic_writer.finish().unwrap();
+
+        let chunks = store
+            .committed_audio_chunks("mic-only-meeting", "microphone", 0, 10)
+            .unwrap();
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(mic_writer.duration_ms(), FRAME_MILLISECONDS);
     }
 
     #[cfg(unix)]

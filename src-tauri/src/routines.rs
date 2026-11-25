@@ -387,14 +387,31 @@ fn default_timezone() -> String {
 }
 
 fn parse_timezone(value: &str) -> Result<Tz, String> {
-    let requested = if value.trim().is_empty() || value == "local" {
-        std::env::var("TZ").unwrap_or_else(|_| "UTC".into())
-    } else {
-        value.to_string()
-    };
-    requested
+    if value.trim().is_empty() || value == "local" {
+        let detected = iana_time_zone::get_timezone().ok();
+        let env_tz = std::env::var("TZ").ok();
+        return Ok(resolve_local_timezone(
+            detected.as_deref(),
+            env_tz.as_deref(),
+        ));
+    }
+    value
         .parse::<Tz>()
-        .map_err(|_| format!("Unknown IANA timezone '{requested}'."))
+        .map_err(|_| format!("Unknown IANA timezone '{value}'."))
+}
+
+fn resolve_local_timezone(detected: Option<&str>, env_tz: Option<&str>) -> Tz {
+    if let Some(tz) = detected.and_then(|value| value.trim().parse::<Tz>().ok()) {
+        return tz;
+    }
+    if let Some(tz) = env_tz.and_then(|value| {
+        let trimmed = value.trim();
+        let stripped = trimmed.strip_prefix(':').unwrap_or(trimmed);
+        stripped.parse::<Tz>().ok()
+    }) {
+        return tz;
+    }
+    Tz::UTC
 }
 
 fn parse_schedule(value: &str) -> Result<Schedule, String> {
@@ -430,21 +447,57 @@ fn normalize_standard_day_of_week(value: &str) -> Result<String, String> {
                 .split_once('/')
                 .map(|(base, step)| (base, Some(step)))
                 .unwrap_or((part, None));
-            let normalized = if base == "*"
+            if base == "*"
                 || base
                     .chars()
                     .any(|character| character.is_ascii_alphabetic())
             {
-                base.to_string()
-            } else if let Some((start, end)) = base.split_once('-') {
-                format!(
+                return Ok(match step {
+                    Some(step) => format!("{base}/{step}"),
+                    None => base.to_string(),
+                });
+            }
+            if let Some((start, end)) = base.split_once('-') {
+                let start_raw = parse_standard_weekday(start)?;
+                let end_raw = parse_standard_weekday(end)?;
+                if end_raw == 7 && start_raw <= end_raw {
+                    if let Some(step) = step {
+                        let step_value = step
+                            .parse::<usize>()
+                            .ok()
+                            .filter(|value| *value > 0)
+                            .ok_or_else(|| format!("Invalid day-of-week step '{step}'."))?;
+                        let mut mapped = Vec::new();
+                        for day in (start_raw..=end_raw).step_by(step_value) {
+                            let cron_day = map_standard_weekday_num(day);
+                            if !mapped.contains(&cron_day) {
+                                mapped.push(cron_day);
+                            }
+                        }
+                        return Ok(mapped
+                            .into_iter()
+                            .map(|day| day.to_string())
+                            .collect::<Vec<_>>()
+                            .join(","));
+                    }
+                    return Ok(match start_raw {
+                        0 | 1 => "1-7".to_string(),
+                        7 => "1".to_string(),
+                        6 => "7,1".to_string(),
+                        start_day => format!("{}-7,1", map_standard_weekday_num(start_day)),
+                    });
+                }
+                let normalized = format!(
                     "{}-{}",
-                    map_standard_weekday(start)?,
-                    map_standard_weekday(end)?
-                )
-            } else {
-                map_standard_weekday(base)?.to_string()
-            };
+                    map_standard_weekday_num(start_raw),
+                    map_standard_weekday_num(end_raw)
+                );
+                return Ok(match step {
+                    Some(step) => format!("{normalized}/{step}"),
+                    None => normalized,
+                });
+            }
+            let normalized = map_standard_weekday(base)?.to_string();
             Ok(match step {
                 Some(step) => format!("{normalized}/{step}"),
                 None => normalized,
@@ -454,17 +507,29 @@ fn normalize_standard_day_of_week(value: &str) -> Result<String, String> {
         .map(|parts| parts.join(","))
 }
 
-fn map_standard_weekday(value: &str) -> Result<u8, String> {
+fn parse_standard_weekday(value: &str) -> Result<u8, String> {
     let weekday = value
         .parse::<u8>()
         .map_err(|_| format!("Invalid day-of-week value '{value}'."))?;
-    match weekday {
-        0 | 7 => Ok(1),
-        1..=6 => Ok(weekday + 1),
-        _ => Err(format!(
+    if weekday <= 7 {
+        Ok(weekday)
+    } else {
+        Err(format!(
             "Day-of-week value '{weekday}' must be between 0 and 7."
-        )),
+        ))
     }
+}
+
+fn map_standard_weekday_num(weekday: u8) -> u8 {
+    match weekday {
+        0 | 7 => 1,
+        1..=6 => weekday + 1,
+        _ => unreachable!("validated standard weekday is 0..=7"),
+    }
+}
+
+fn map_standard_weekday(value: &str) -> Result<u8, String> {
+    Ok(map_standard_weekday_num(parse_standard_weekday(value)?))
 }
 
 fn validate_id(value: &str) -> Result<(), String> {
@@ -757,5 +822,76 @@ prompt = "Review."
         let tick = reconcile_tick(&catalog, &mut state, Utc::now(), &HashSet::new());
         assert!(tick.fires.is_empty());
         assert!(state.next_fires.is_empty());
+    }
+
+    #[test]
+    fn local_timezone_prefers_system_iana_then_posix_tz_then_utc() {
+        assert_eq!(
+            resolve_local_timezone(Some("Europe/Berlin"), Some("America/New_York")),
+            chrono_tz::Europe::Berlin
+        );
+        assert_eq!(
+            resolve_local_timezone(None, Some(":Europe/Berlin")),
+            chrono_tz::Europe::Berlin
+        );
+        assert_eq!(
+            resolve_local_timezone(Some("Not/A_Zone"), Some("America/New_York")),
+            chrono_tz::America::New_York
+        );
+        assert_eq!(resolve_local_timezone(None, Some("Invalid")), Tz::UTC);
+        assert_eq!(resolve_local_timezone(None, None), Tz::UTC);
+    }
+
+    #[test]
+    fn five_field_cron_ranges_ending_in_sunday_seven_parse_and_fire_on_expected_weekdays() {
+        use chrono::Weekday;
+
+        // 2026-07-20 is a Monday; collect all distinct weekdays matched over 7 days.
+        let monday_start = Utc.with_ymd_and_hms(2026, 7, 20, 0, 0, 0).unwrap();
+        let weekdays_for = |dow: &str| -> Vec<Weekday> {
+            let mut def = routine(&format!("0 9 * * {dow}"));
+            def.timezone = "UTC".into();
+            let schedule = parse_schedule(def.schedule.as_deref().unwrap()).unwrap();
+            let mut days = schedule
+                .after(&monday_start)
+                .take(7)
+                .filter(|dt| *dt < monday_start + chrono::Duration::days(7))
+                .map(|dt| dt.weekday())
+                .collect::<Vec<_>>();
+            days.dedup();
+            days
+        };
+
+        assert_eq!(
+            weekdays_for("5-7"),
+            vec![Weekday::Fri, Weekday::Sat, Weekday::Sun]
+        );
+        assert_eq!(weekdays_for("6-7"), vec![Weekday::Sat, Weekday::Sun]);
+        assert_eq!(
+            weekdays_for("1-7"),
+            vec![
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri,
+                Weekday::Sat,
+                Weekday::Sun,
+            ]
+        );
+        assert_eq!(
+            weekdays_for("0-7"),
+            vec![
+                Weekday::Mon,
+                Weekday::Tue,
+                Weekday::Wed,
+                Weekday::Thu,
+                Weekday::Fri,
+                Weekday::Sat,
+                Weekday::Sun,
+            ]
+        );
+        assert_eq!(weekdays_for("7"), vec![Weekday::Sun]);
+        assert_eq!(weekdays_for("5-7/2"), vec![Weekday::Fri, Weekday::Sun]);
     }
 }

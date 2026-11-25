@@ -279,8 +279,8 @@ impl ActivityStore {
         let (ack_tx, ack_rx) = mpsc::channel();
         self.send_result(StoreCommand::Flush(ack_tx))?;
         receive(ack_rx, "flushing Activity store")??;
-        let errors = lock(&self.errors);
-        errors.last().map_or(Ok(()), |error| Err(error.clone()))
+        let errors = self.take_errors();
+        errors.into_iter().last().map_or(Ok(()), Err)
     }
 
     pub fn take_errors(&self) -> Vec<String> {
@@ -316,7 +316,8 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     let connection = Connection::open(path)
         .map_err(|error| format!("Could not open {}: {error}", path.display()))?;
     connection
-        .pragma_update(None, "journal_mode", "WAL")
+        .busy_timeout(Duration::from_millis(5_000))
+        .and_then(|_| connection.pragma_update(None, "journal_mode", "WAL"))
         .and_then(|_| connection.pragma_update(None, "synchronous", "NORMAL"))
         .and_then(|_| connection.pragma_update(None, "foreign_keys", "ON"))
         .and_then(|_| connection.pragma_update(None, "wal_autocheckpoint", 1000))
@@ -969,8 +970,13 @@ fn load_all(transaction: &Transaction<'_>) -> Result<Vec<LoadedActivity>, String
             cols,
             rows,
         ) = row.map_err(|error| format!("Could not read Activity row: {error}"))?;
-        let record = serde_json::from_slice(&record_json)
-            .map_err(|error| format!("Could not decode Activity {activity_id}: {error}"))?;
+        let record = match serde_json::from_slice(&record_json) {
+            Ok(record) => record,
+            Err(error) => {
+                log::warn!("Skipping corrupt Activity record {activity_id}: {error}");
+                continue;
+            }
+        };
         let events = load_events(
             transaction,
             &activity_id,
@@ -1600,5 +1606,55 @@ mod tests {
         assert!(database_path.exists());
         assert!(!database_path.with_extension("sqlite3-wal").exists());
         assert!(!database_path.with_extension("sqlite3-shm").exists());
+    }
+
+    #[test]
+    fn open_database_sets_busy_timeout() {
+        let directory = tempdir().unwrap();
+        let connection = open_database(&ActivityStore::database_path(directory.path())).unwrap();
+        let timeout: i64 = connection
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .unwrap();
+        assert_eq!(timeout, 5_000);
+    }
+
+    #[test]
+    fn flush_reports_accumulated_error_once_without_permanent_poisoning() {
+        let directory = tempdir().unwrap();
+        let store = ActivityStore::start(directory.path()).unwrap();
+        store.begin_run(record("healthy", "run-1"), 1024, 80, 24);
+        store.flush().unwrap();
+
+        lock(&store.errors).push("transient background failure".into());
+        let first = store.flush().unwrap_err();
+        assert_eq!(first, "transient background failure");
+        // Subsequent flushes succeed once the error has been drained.
+        store.flush().unwrap();
+    }
+
+    #[test]
+    fn load_all_skips_corrupt_record_json_rows_and_loads_valid_ones() {
+        let directory = tempdir().unwrap();
+        let store = ActivityStore::start(directory.path()).unwrap();
+        store.begin_run(record("valid-one", "run-1"), 1024, 80, 24);
+        store.begin_run(record("corrupt-row", "run-1"), 1024, 80, 24);
+        store.begin_run(record("valid-two", "run-1"), 1024, 80, 24);
+        store.flush().unwrap();
+        drop(store);
+
+        let connection = Connection::open(ActivityStore::database_path(directory.path())).unwrap();
+        connection
+            .execute(
+                "UPDATE activity_records SET record_json = ?1 WHERE activity_id = 'corrupt-row'",
+                params![b"{not valid json".as_slice()],
+            )
+            .unwrap();
+        drop(connection);
+
+        let reopened = ActivityStore::start(directory.path()).unwrap();
+        let loaded = reopened.load_all().unwrap();
+        let mut ids: Vec<String> = loaded.into_iter().map(|entry| entry.record.id).collect();
+        ids.sort();
+        assert_eq!(ids, vec!["valid-one", "valid-two"]);
     }
 }

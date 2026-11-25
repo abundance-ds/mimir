@@ -19,9 +19,21 @@ pub struct AiKeyStatus {
 }
 
 pub fn resolve_api_key(provider: &AiProviderConfig) -> Result<(String, String), String> {
-    if let Some(value) = read_keyring(&provider.api_key_env)? {
-        return Ok((value, "keychain".to_string()));
-    }
+    resolve_api_key_with_keyring(provider, read_keyring)
+}
+
+fn resolve_api_key_with_keyring<F>(
+    provider: &AiProviderConfig,
+    keyring_reader: F,
+) -> Result<(String, String), String>
+where
+    F: FnOnce(&str) -> Result<Option<String>, String>,
+{
+    let keyring_error = match keyring_reader(&provider.api_key_env) {
+        Ok(Some(value)) => return Ok((value, "keychain".to_string())),
+        Ok(None) => None,
+        Err(err) => Some(err),
+    };
 
     if let Ok(value) = std::env::var(&provider.api_key_env) {
         if !value.trim().is_empty() {
@@ -44,6 +56,10 @@ pub fn resolve_api_key(provider: &AiProviderConfig) -> Result<(String, String), 
                 return Ok((value.to_string(), "file".to_string()));
             }
         }
+    }
+
+    if let Some(err) = keyring_error {
+        return Err(err);
     }
 
     Err(format!(
@@ -407,5 +423,27 @@ DUPLICATE=second
         save_file_keys(&HashMap::new()).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "");
         assert!(load_file_keys().unwrap().is_empty());
+    }
+
+    #[test]
+    fn resolve_api_key_falls_back_to_env_when_keyring_errors() {
+        let home = tempfile::tempdir().unwrap();
+        let _home_guard = EnvGuard::set("HOME", home.path());
+        const TEST_ENV: &str = "MIMIR_TEST_KEYRING_FALLBACK_KEY";
+        let provider = AiProviderConfig {
+            url: "https://example.com".into(),
+            api_key_env: TEST_ENV.into(),
+        };
+
+        std::env::set_var(TEST_ENV, "env-secret-value");
+        let resolved =
+            resolve_api_key_with_keyring(&provider, |_| Err("keychain is locked".into())).unwrap();
+        assert_eq!(resolved, ("env-secret-value".into(), "env".into()));
+
+        std::env::remove_var(TEST_ENV);
+        let error =
+            resolve_api_key_with_keyring(&provider, |_| Err("keychain is locked".into()))
+                .unwrap_err();
+        assert_eq!(error, "keychain is locked");
     }
 }

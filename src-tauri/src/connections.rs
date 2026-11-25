@@ -101,9 +101,19 @@ impl ConnectionManager {
     pub fn install(&self, app: &tauri::AppHandle) -> Result<(), String> {
         let _ = self.app.set(app.clone());
         setup::install(self)?;
-        for provider in ["google", "slack", "granola"] {
-            self.refresh_provider(provider)?;
-        }
+        let manager = self.clone();
+        tauri::async_runtime::spawn(async move {
+            let _mutation = manager.mutation.lock().await;
+            let worker = manager.clone();
+            let _ = tauri::async_runtime::spawn_blocking(move || {
+                for provider in ["google", "slack", "granola"] {
+                    if let Err(error) = worker.refresh_provider(provider) {
+                        log::warn!("Could not refresh {provider} connection at startup: {error}");
+                    }
+                }
+            })
+            .await;
+        });
         Ok(())
     }
 

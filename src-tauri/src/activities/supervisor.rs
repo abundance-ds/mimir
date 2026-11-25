@@ -1262,22 +1262,22 @@ impl ActivitySupervisor {
     /// hydration does the same if the app exits before completion is observed.
     pub fn request_close(&self, activity_id: &str) -> Result<ActivityRecord, SupervisorError> {
         let activity = self.activity(activity_id)?;
-        let live = lock(&activity.command_tx).is_some();
-        let retains_history = {
-            let record = lock(&activity.record);
-            record.retention == ActivityRetention::Durable || record.kind == ActivityKind::Terminal
-        };
-        if !retains_history {
-            if live {
-                self.kill_with_intent(activity_id, &activity, USER_STOP_INTENT)?;
-            }
-            return Ok(lock(&activity.record).clone());
-        }
-
-        let (record, sinks) = {
+        let (record, sinks, should_kill) = {
             let dispatch = lock(&self.inner.dispatch);
             let mut record = lock(&activity.record);
             let scrollback = lock(&activity.scrollback);
+            let live = lock(&activity.command_tx).is_some() && !record.status.is_ended();
+            let retains_history = record.retention == ActivityRetention::Durable
+                || record.kind == ActivityKind::Terminal;
+            if !retains_history {
+                drop(scrollback);
+                drop(record);
+                drop(dispatch);
+                if live {
+                    self.kill_with_intent(activity_id, &activity, USER_STOP_INTENT)?;
+                }
+                return Ok(lock(&activity.record).clone());
+            }
             if record.is_archived() {
                 return Ok(record.clone());
             }
@@ -1299,7 +1299,7 @@ impl ActivitySupervisor {
                     .save_record(record.clone(), scrollback.byte_cap());
             }
             let sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
-            (snapshot, sinks)
+            (snapshot, sinks, live)
         };
 
         // A successful close acknowledgement means the intent survives a
@@ -1314,7 +1314,7 @@ impl ActivitySupervisor {
                 record: record.clone(),
             },
         );
-        if live {
+        if should_kill {
             if let Err(error) = self.kill_with_intent(activity_id, &activity, USER_STOP_INTENT) {
                 self.rollback_close_intent(&activity)?;
                 return Err(error);
@@ -1493,12 +1493,15 @@ impl ActivitySupervisor {
         activity: &Arc<ManagedActivity>,
         intent: u8,
     ) -> Result<(), SupervisorError> {
-        if lock(&activity.command_tx).is_none() {
-            return if lock(&activity.record).status.is_ended() {
-                Ok(())
-            } else {
-                Err(SupervisorError::NotRunning(activity_id.to_string()))
-            };
+        {
+            let record = lock(&activity.record);
+            if lock(&activity.command_tx).is_none() {
+                return if record.status.is_ended() || record.close_requested_at.is_some() {
+                    Ok(())
+                } else {
+                    Err(SupervisorError::NotRunning(activity_id.to_string()))
+                };
+            }
         }
         activity.stop_intent.store(intent, Ordering::Release);
         let killer = lock(&activity.killer).take();
@@ -4005,6 +4008,42 @@ mv "$temporary" "$MIMIR_SCRATCHPAD_PATH"
         );
         assert!(recovered.record.close_requested_at.is_none());
         assert_eq!(recovered.record.status, ActivityStatus::Interrupted);
+    }
+
+    #[test]
+    fn request_close_archives_immediately_when_command_channel_already_closed() {
+        let temp = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let mut record = durable_record(
+            "close-race",
+            "/bin/sh",
+            vec!["-c".into(), "while :; do sleep 1; done".into()],
+        );
+        record.kind = ActivityKind::Terminal;
+        supervisor
+            .spawn(SpawnActivityRequest::new(record, 80, 24))
+            .unwrap();
+
+        let activity = supervisor.activity("close-race").unwrap();
+        // Simulate `complete()` having cleared `command_tx` right before
+        // `request_close` acquires the record lock.
+        let _ = lock(&activity.command_tx).take();
+        let closed = supervisor.request_close("close-race").unwrap();
+        assert!(closed.archived_at.is_some());
+        assert!(closed.close_requested_at.is_none());
+
+        // Also verify `kill_with_intent` does not fail with NotRunning while
+        // `close_requested_at` is set and `command_tx` has just been cleared.
+        {
+            let mut rec = lock(&activity.record);
+            rec.archived_at = None;
+            rec.close_requested_at = Some(timestamp());
+        }
+        assert!(supervisor
+            .kill_with_intent("close-race", &activity, USER_STOP_INTENT)
+            .is_ok());
+
+        let _ = supervisor.shutdown(Duration::from_millis(250));
     }
 
     #[test]

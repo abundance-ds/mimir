@@ -1,6 +1,7 @@
 use serde::Serialize;
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,7 @@ const MAX_OUTPUT_BYTES: usize = 100_000;
 const OUTPUT_SLACK_BYTES: usize = 4 * 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
+const TIMEOUT_DRAIN_GRACE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Serialize)]
 pub struct ShellExecResult {
@@ -63,43 +65,89 @@ fn truncate_output(bytes: Vec<u8>, max: usize) -> String {
     }
 }
 
+struct PipeDrain {
+    buffer: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Receiver<()>,
+    handle: JoinHandle<()>,
+}
+
+impl PipeDrain {
+    fn collect_all(self) -> Vec<u8> {
+        let _ = self.handle.join();
+        self.buffer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn collect_bounded(self, wait: Duration) -> Vec<u8> {
+        if self.done.recv_timeout(wait).is_ok() {
+            let _ = self.handle.join();
+        }
+        // If a detached grandchild still holds the pipe open, return whatever
+        // was captured so far without blocking indefinitely.
+        self.buffer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+}
+
 /// Reads a child pipe to EOF on a dedicated thread, keeping at most
 /// `MAX_OUTPUT_BYTES + OUTPUT_SLACK_BYTES`. Draining must continue past the
 /// cap: if the pipe fills (~64KB), the child blocks on write and never exits,
 /// which previously turned any large-output command into a false timeout.
-fn drain_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut collected = Vec::new();
+fn drain_pipe<R: Read + Send + 'static>(pipe: Option<R>) -> PipeDrain {
+    let buffer = Arc::new(Mutex::new(Vec::new()));
+    let thread_buffer = Arc::clone(&buffer);
+    let (done_tx, done_rx) = mpsc::sync_channel(1);
+    let handle = std::thread::spawn(move || {
         let Some(mut pipe) = pipe else {
-            return collected;
+            let _ = done_tx.send(());
+            return;
         };
         let cap = MAX_OUTPUT_BYTES + OUTPUT_SLACK_BYTES;
         let mut buf = [0u8; 8 * 1024];
         loop {
             match pipe.read(&mut buf) {
-                Ok(0) | Err(_) => return collected,
+                Ok(0) | Err(_) => {
+                    let _ = done_tx.send(());
+                    return;
+                }
                 Ok(n) => {
+                    let mut collected = thread_buffer
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
                     let room = cap.saturating_sub(collected.len());
-                    collected.extend_from_slice(&buf[..n.min(room)]);
+                    if room > 0 {
+                        collected.extend_from_slice(&buf[..n.min(room)]);
+                    }
                 }
             }
         }
-    })
+    });
+    PipeDrain {
+        buffer,
+        done: done_rx,
+        handle,
+    }
 }
 
 /// Kills the child's entire process group (the child is spawned as group
 /// leader via `process_group(0)`), so pipeline members die with it instead of
-/// being orphaned holding the pipes open. `libc` is not a declared dependency
-/// of this crate, so the group signal goes through the `kill` binary; "--"
-/// keeps the negative (group) pid from being parsed as an option.
+/// being orphaned holding the pipes open.
 #[cfg(unix)]
 fn kill_child(child: &mut Child) {
-    let _ = Command::new("kill")
-        .args(["-9", "--"])
-        .arg(format!("-{}", child.id()))
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        if pid > 0 {
+            // SAFETY: `child` was spawned as leader of its own process group
+            // via `process_group(0)`, and `child` has not been reaped yet so
+            // `pid` cannot have been recycled.
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+        }
+    }
     // Direct kill as a fallback so the leader is dead even if the group
     // signal failed; harmless no-op otherwise.
     let _ = child.kill();
@@ -165,8 +213,8 @@ pub async fn shell_exec(
             match child.try_wait() {
                 Ok(Some(status)) => {
                     let duration_ms = start.elapsed().as_millis() as u64;
-                    let stdout_bytes = stdout_drain.join().unwrap_or_default();
-                    let stderr_bytes = stderr_drain.join().unwrap_or_default();
+                    let stdout_bytes = stdout_drain.collect_all();
+                    let stderr_bytes = stderr_drain.collect_all();
 
                     return Ok(ShellExecResult {
                         exit_code: status.code(),
@@ -181,10 +229,11 @@ pub async fn shell_exec(
                         kill_child(&mut child);
                         let _ = child.wait();
 
-                        // The group kill closed every writer, so the drains
-                        // reach EOF promptly with whatever was emitted.
-                        let stdout_bytes = stdout_drain.join().unwrap_or_default();
-                        let stderr_bytes = stderr_drain.join().unwrap_or_default();
+                        // Give drain threads a brief grace window to flush output
+                        // already in the kernel pipe buffer, but never block
+                        // indefinitely if a detached grandchild kept an FD open.
+                        let stdout_bytes = stdout_drain.collect_bounded(TIMEOUT_DRAIN_GRACE);
+                        let stderr_bytes = stderr_drain.collect_bounded(TIMEOUT_DRAIN_GRACE);
 
                         return Ok(ShellExecResult {
                             exit_code: None,
@@ -197,6 +246,8 @@ pub async fn shell_exec(
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 Err(e) => {
+                    kill_child(&mut child);
+                    let _ = child.wait();
                     return Err(format!("Failed to wait for command: {}", e));
                 }
             }
@@ -458,6 +509,25 @@ mod exec_tests {
         assert!(
             !result.stdout.contains("must-not-leak"),
             "sensitive var value leaked to the child"
+        );
+    }
+
+    #[test]
+    fn timeout_does_not_hang_when_detached_grandchild_inherits_pipes() {
+        // Spawn a grandchild in its own session (outside the shell's process
+        // group) that inherits stdout/stderr and stays alive for 3s. The outer
+        // shell times out after 100ms and must return promptly without blocking
+        // for the grandchild's 3s lifetime.
+        let command =
+            "echo before-timeout; perl -MPOSIX -e 'POSIX::setsid(); sleep 3' & sleep 3";
+        let result = run(command, None, Some(100));
+        assert!(result.timed_out);
+        assert_eq!(result.exit_code, None);
+        assert!(result.stdout.contains("before-timeout"));
+        assert!(
+            result.duration_ms < 2_000,
+            "timeout hung waiting for detached grandchild pipe: {}ms",
+            result.duration_ms
         );
     }
 }

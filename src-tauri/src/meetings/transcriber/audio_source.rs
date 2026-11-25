@@ -123,7 +123,13 @@ impl PersistedAudioSource {
         }
         let microphone =
             self.authorized_channel_chunks("microphone", first_sequence, maximum_chunks)?;
-        let system = self.authorized_channel_chunks("system", first_sequence, maximum_chunks)?;
+        let system = self.authorized_optional_channel_chunks(
+            "system",
+            first_sequence,
+            maximum_chunks,
+        )?;
+        let has_system_channel = system.is_some();
+        let system = system.unwrap_or_default();
         let mut result = Vec::new();
         let mut sequence = first_sequence;
         while result.len() < maximum_chunks && sequence < self.end_sequence.load(Ordering::Acquire)
@@ -133,6 +139,7 @@ impl PersistedAudioSource {
             match (microphone_chunk, system_chunk) {
                 (None, None) => break,
                 (Some(_), Some(_)) => {}
+                (Some(_), None) if !has_system_channel => {}
                 _ if include_unpaired_final_chunks => {}
                 _ => break,
             }
@@ -162,6 +169,49 @@ impl PersistedAudioSource {
                 .ok_or_else(|| "audio chunk sequence overflow".to_string())?;
         }
         Ok(result)
+    }
+
+    fn authorized_optional_channel_chunks(
+        &self,
+        channel: &str,
+        first_sequence: u64,
+        maximum_chunks: usize,
+    ) -> Result<Option<BTreeMap<u64, AuthorizedAudioChunk>>, String> {
+        validate_path_component(channel, "audio channel")?;
+        match &self.authority {
+            AudioAuthority::CommittedStore(store) => {
+                match store.committed_audio_chunks(
+                    &self.meeting_id,
+                    channel,
+                    first_sequence,
+                    maximum_chunks as u32,
+                ) {
+                    Ok(chunks) => Ok(Some(
+                        chunks
+                            .into_iter()
+                            .map(|chunk| {
+                                let sequence = chunk.definition.sequence;
+                                (sequence, AuthorizedAudioChunk::Committed(Box::new(chunk)))
+                            })
+                            .collect::<BTreeMap<_, _>>(),
+                    )),
+                    Err(crate::meetings::MeetingStoreError::NotFound {
+                        entity: "audio channel",
+                        ..
+                    }) => Ok(None),
+                    Err(error) => Err(error.to_string()),
+                }
+            }
+            #[cfg(test)]
+            AudioAuthority::FixtureDirectory => {
+                let directory = self.root.join(&self.meeting_id).join("audio").join(channel);
+                if !directory.is_dir() {
+                    return Ok(None);
+                }
+                self.fixture_channel_chunks(channel, first_sequence, maximum_chunks)
+                    .map(Some)
+            }
+        }
     }
 
     fn authorized_channel_chunks(
@@ -461,4 +511,103 @@ pub(super) fn interleave_f32le(microphone: &[u8], system: &[u8]) -> Result<Vec<u
         }
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod mic_only_tests {
+    use super::*;
+    use crate::meetings::{
+        AudioChannelDraft, AudioChannelKind, AudioChunkDraft, MeetingDraft, MeetingOrigin,
+        MeetingStatus,
+    };
+    use tempfile::TempDir;
+
+    fn commit_mic_chunk(
+        store: &MeetingStore,
+        root: &Path,
+        meeting_id: &str,
+        sequence: u64,
+        samples: &[f32],
+    ) {
+        let bytes = samples
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect::<Vec<_>>();
+        let start_ms = sequence * 1_000;
+        let duration_ms = (samples.len() as u64 * 1_000) / SAMPLE_RATE_HZ as u64;
+        let definition = AudioChunkDraft {
+            id: format!("{meeting_id}-microphone-{sequence:08}"),
+            meeting_id: meeting_id.into(),
+            channel_id: "microphone".into(),
+            sequence,
+            start_ms: start_ms as i64,
+            end_ms: start_ms.saturating_add(duration_ms.max(1)) as i64,
+            sample_count: samples.len() as u64,
+            byte_len: bytes.len() as u64,
+            sha256: format!("{:x}", Sha256::digest(&bytes)),
+            relative_path: format!("{meeting_id}/audio/microphone/{sequence:08}.f32le"),
+        };
+        let path = root.join(&definition.relative_path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        store
+            .stage_audio_chunk(&definition, "2026-08-01T10:00:02Z")
+            .unwrap();
+        store
+            .commit_audio_chunk(&definition.id, "2026-08-01T10:00:03Z")
+            .unwrap();
+    }
+
+    #[test]
+    fn mic_only_meeting_streams_live_chunks_without_waiting_for_system_channel() {
+        let temporary = TempDir::new().unwrap();
+        let store = Arc::new(MeetingStore::open_in_memory().unwrap());
+        store
+            .create_meeting(
+                &MeetingDraft {
+                    id: "mic-only-live".into(),
+                    title: "Mic only live".into(),
+                    origin: MeetingOrigin::default(),
+                    channels: vec![AudioChannelDraft {
+                        id: "microphone".into(),
+                        kind: AudioChannelKind::Microphone,
+                        sample_rate_hz: SAMPLE_RATE_HZ,
+                        channels: 1,
+                        sample_format: "f32le".into(),
+                        device_id: None,
+                    }],
+                    metadata: json!({}),
+                },
+                "2026-08-01T10:00:00Z",
+            )
+            .unwrap();
+        store
+            .transition_meeting(
+                "mic-only-live",
+                0,
+                MeetingStatus::Recording,
+                "2026-08-01T10:00:01Z",
+                None,
+            )
+            .unwrap();
+
+        commit_mic_chunk(&store, temporary.path(), "mic-only-live", 0, &[0.25, 0.5]);
+        commit_mic_chunk(&store, temporary.path(), "mic-only-live", 1, &[0.75]);
+
+        let source =
+            PersistedAudioSource::authoritative(store, temporary.path(), "mic-only-live").unwrap();
+        let chunks = source.paired_chunks_from(0).unwrap();
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0].sequence, 0);
+        assert_eq!(chunks[1].sequence, 1);
+
+        let samples = chunks[0]
+            .bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
+            .collect::<Vec<_>>();
+        assert_eq!(samples, vec![0.25, 0.0, 0.5, 0.0]);
+    }
 }

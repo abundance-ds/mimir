@@ -2,7 +2,7 @@ use crate::persistence::{load_json_optional_quarantining, write_json_atomic, Qua
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
@@ -16,6 +16,12 @@ const DEFAULT_MIMIR_MCP_URL: &str = "http://127.0.0.1:17532/mcp";
 const MIMIR_SERVER_ID: &str = "mimir_workbench";
 static DETECTED_AGENTS: OnceLock<AgentDetectionCache> = OnceLock::new();
 static PI_MODEL_CATALOG: OnceLock<Mutex<Option<PiModelCatalog>>> = OnceLock::new();
+#[cfg(not(windows))]
+type LoginShellPathKey = (PathBuf, Option<OsString>);
+#[cfg(not(windows))]
+type LoginShellPathCache = Mutex<HashMap<LoginShellPathKey, OsString>>;
+#[cfg(not(windows))]
+static LOGIN_SHELL_PATH_CACHE: OnceLock<LoginShellPathCache> = OnceLock::new();
 
 #[derive(Default)]
 struct AgentDetectionCache {
@@ -521,12 +527,53 @@ fn launcher_path(
     // detection, including the runtime behind an /usr/bin/env shebang.
     #[cfg(not(windows))]
     if preset.kind == LauncherKind::Agent {
-        let path = login_shell_path(shell, inherited_path)?;
+        let path = cached_login_shell_path(shell, inherited_path)?;
         return crate::mimir_cli::path_with_mimir_at(home, Some(&path));
     }
     #[cfg(windows)]
     let _ = shell;
     crate::mimir_cli::path_with_mimir_at(home, inherited_path)
+}
+
+#[cfg(not(windows))]
+fn login_shell_path_cache() -> &'static Mutex<HashMap<(PathBuf, Option<OsString>), OsString>> {
+    LOGIN_SHELL_PATH_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+#[cfg(not(windows))]
+fn cached_login_shell_path(
+    shell: &Path,
+    inherited_path: Option<&OsStr>,
+) -> Result<OsString, String> {
+    let key = (shell.to_path_buf(), inherited_path.map(OsStr::to_os_string));
+    {
+        let cache = login_shell_path_cache()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(path) = cache.get(&key) {
+            return Ok(path.clone());
+        }
+    }
+    let path = login_shell_path(shell, inherited_path)?;
+    login_shell_path_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key, path.clone());
+    Ok(path)
+}
+
+#[cfg(not(windows))]
+fn refresh_login_shell_path(
+    shell: &Path,
+    inherited_path: Option<&OsStr>,
+) -> Result<OsString, String> {
+    let key = (shell.to_path_buf(), inherited_path.map(OsStr::to_os_string));
+    let path = login_shell_path(shell, inherited_path)?;
+    login_shell_path_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .insert(key, path.clone());
+    Ok(path)
 }
 
 #[cfg(not(windows))]
@@ -1121,10 +1168,31 @@ fn ensure_gemini_mcp_config(
 }
 
 pub fn detect_agents() -> Vec<DetectedAgent> {
-    agent_catalog()
-        .into_iter()
-        .map(detect_agent)
-        .collect::<Vec<_>>()
+    #[cfg(not(windows))]
+    let search_path = {
+        let shell = default_shell_path();
+        let inherited = std::env::var_os("PATH");
+        cached_login_shell_path(&shell, inherited.as_deref())
+            .ok()
+            .or(inherited)
+    };
+    #[cfg(windows)]
+    let search_path: Option<OsString> = None;
+
+    let catalog = agent_catalog();
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = catalog
+            .into_iter()
+            .map(|definition| {
+                let search_path = search_path.as_deref();
+                scope.spawn(move || detect_agent_with_path(definition, search_path))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("agent detection thread panicked"))
+            .collect()
+    })
 }
 
 fn detection_cache() -> &'static AgentDetectionCache {
@@ -1136,6 +1204,12 @@ fn cached_detect_agents() -> Vec<DetectedAgent> {
 }
 
 fn refresh_detected_agents() -> Vec<DetectedAgent> {
+    #[cfg(not(windows))]
+    {
+        let shell = default_shell_path();
+        let inherited = std::env::var_os("PATH");
+        let _ = refresh_login_shell_path(&shell, inherited.as_deref());
+    }
     detection_cache().refresh_with(detect_agents)
 }
 
@@ -1153,12 +1227,33 @@ fn detected_agents_for_resolution(
     }
 }
 
-fn detect_agent(definition: AgentDefinition) -> DetectedAgent {
-    let result = detect_binary(&definition.binary);
+fn detect_agent_with_path(
+    definition: AgentDefinition,
+    search_path: Option<&OsStr>,
+) -> DetectedAgent {
+    #[cfg(not(windows))]
+    let result = match search_path {
+        Some(path) => find_executable_in_path(&definition.binary, path).ok_or_else(|| {
+            format!(
+                "'{}' was not found in the login-shell environment.",
+                definition.binary
+            )
+        }),
+        None => detect_binary(&definition.binary),
+    };
+    #[cfg(windows)]
+    let result = {
+        let _ = search_path;
+        detect_binary(&definition.binary)
+    };
     match result {
         Ok(path) => {
-            let version = Command::new(&path)
-                .arg("--version")
+            let mut command = Command::new(&path);
+            command.arg("--version");
+            if let Some(search_path) = search_path {
+                command.env("PATH", search_path);
+            }
+            let version = command
                 .output()
                 .ok()
                 .filter(|output| output.status.success())
@@ -1185,35 +1280,82 @@ fn detect_agent(definition: AgentDefinition) -> DetectedAgent {
     }
 }
 
-pub(crate) fn detect_binary(binary: &str) -> Result<String, String> {
-    #[cfg(windows)]
-    let output = Command::new("where.exe").arg(binary).output();
-
-    #[cfg(not(windows))]
-    let output = {
-        let shell = default_shell_path();
-        Command::new(&shell)
-            .args([
-                login_shell_flag(&shell),
-                &format!("command -v -- {}", shell_quote(binary)),
-            ])
-            .output()
+#[cfg(not(windows))]
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
     };
-
-    let output = output.map_err(|error| format!("Could not run binary detection: {error}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "'{binary}' was not found in the login-shell environment."
-        ));
+    if !metadata.is_file() {
+        return false;
     }
-    absolute_binary_from_output(&String::from_utf8_lossy(&output.stdout))
-        .ok_or_else(|| format!("Detection for '{binary}' returned no absolute executable path."))
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
+#[cfg(not(windows))]
+fn find_executable_in_path(binary: &str, search_path: &OsStr) -> Option<String> {
+    let binary_path = Path::new(binary);
+    if binary_path.is_absolute() {
+        return is_executable_file(binary_path).then(|| binary.to_string());
+    }
+    if binary_path.components().count() > 1 {
+        return None;
+    }
+    for directory in std::env::split_paths(search_path) {
+        if directory.as_os_str().is_empty() {
+            continue;
+        }
+        let candidate = directory.join(binary);
+        if candidate.is_absolute() && is_executable_file(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+pub(crate) fn detect_binary(binary: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        let output = Command::new("where.exe")
+            .arg(binary)
+            .output()
+            .map_err(|error| format!("Could not run binary detection: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "'{binary}' was not found in the login-shell environment."
+            ));
+        }
+        return absolute_binary_from_output(&String::from_utf8_lossy(&output.stdout)).ok_or_else(
+            || format!("Detection for '{binary}' returned no absolute executable path."),
+        );
+    }
+
+    #[cfg(not(windows))]
+    {
+        let shell = default_shell_path();
+        let inherited = std::env::var_os("PATH");
+        let search_path = cached_login_shell_path(&shell, inherited.as_deref())
+            .ok()
+            .or(inherited)
+            .ok_or_else(|| format!("'{binary}' was not found in the login-shell environment."))?;
+        find_executable_in_path(binary, &search_path)
+            .ok_or_else(|| format!("'{binary}' was not found in the login-shell environment."))
+    }
+}
+
+#[cfg(test)]
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
+#[cfg(any(test, windows))]
 fn absolute_binary_from_output(value: &str) -> Option<String> {
     value
         .lines()
@@ -1322,7 +1464,7 @@ fn query_pi_models() -> PiModelCatalog {
     {
         let shell = default_shell_path();
         let inherited = std::env::var_os("PATH");
-        if let Ok(path) = login_shell_path(&shell, inherited.as_deref()) {
+        if let Ok(path) = cached_login_shell_path(&shell, inherited.as_deref()) {
             command.env("PATH", path);
         }
     }
@@ -1974,6 +2116,73 @@ zai           glm-5.3                       1M       131.1K   no        no
             write_executable(&shell, source);
             assert!(login_shell_path(&shell, Some(OsStr::new("/usr/bin:/bin"))).is_err());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cached_login_shell_path_runs_shell_once_and_refresh_updates_it() {
+        let home = tempdir().unwrap();
+        let counter = home.path().join("invocations");
+        let first_dir = home.path().join("first-bin");
+        let second_dir = home.path().join("second-bin");
+        fs::create_dir_all(&first_dir).unwrap();
+        fs::create_dir_all(&second_dir).unwrap();
+        let shell = home.path().join("counting-shell");
+        write_executable(
+            &shell,
+            &format!(
+                "#!/bin/sh\nprintf 'x' >> {}\nexport PATH={}\n/bin/sh -c \"$2\"\n",
+                shell_quote(counter.to_str().unwrap()),
+                shell_quote(first_dir.to_str().unwrap()),
+            ),
+        );
+
+        let first = cached_login_shell_path(&shell, Some(OsStr::new("/usr/bin"))).unwrap();
+        let second = cached_login_shell_path(&shell, Some(OsStr::new("/usr/bin"))).unwrap();
+        assert_eq!(first, first_dir.as_os_str());
+        assert_eq!(second, first_dir.as_os_str());
+        assert_eq!(fs::read_to_string(&counter).unwrap().len(), 1);
+
+        write_executable(
+            &shell,
+            &format!(
+                "#!/bin/sh\nprintf 'x' >> {}\nexport PATH={}\n/bin/sh -c \"$2\"\n",
+                shell_quote(counter.to_str().unwrap()),
+                shell_quote(second_dir.to_str().unwrap()),
+            ),
+        );
+        let refreshed = refresh_login_shell_path(&shell, Some(OsStr::new("/usr/bin"))).unwrap();
+        assert_eq!(refreshed, second_dir.as_os_str());
+        assert_eq!(
+            cached_login_shell_path(&shell, Some(OsStr::new("/usr/bin"))).unwrap(),
+            second_dir.as_os_str()
+        );
+        assert_eq!(fs::read_to_string(&counter).unwrap().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn find_executable_in_path_respects_order_symlinks_and_permissions() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+
+        // Non-executable file in first should be skipped in favor of executable in second.
+        fs::write(first.join("tool"), "#!/bin/sh\n").unwrap();
+        let real_tool = second.join("tool-real");
+        write_executable(&real_tool, "#!/bin/sh\n");
+        symlink(&real_tool, second.join("tool")).unwrap();
+
+        let joined = std::env::join_paths([&first, &second]).unwrap();
+        assert_eq!(
+            find_executable_in_path("tool", &joined).as_deref(),
+            Some(second.join("tool").to_string_lossy().as_ref())
+        );
+        assert_eq!(find_executable_in_path("missing-tool", &joined), None);
     }
 
     #[test]

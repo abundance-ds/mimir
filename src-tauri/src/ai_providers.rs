@@ -467,7 +467,8 @@ fn parse_json_text(text: &str, wants_json: bool) -> Option<Value> {
     serde_json::from_str(text.trim()).ok().or_else(|| {
         let start = text.find('{')?;
         let end = text.rfind('}')?;
-        serde_json::from_str(&text[start..=end]).ok()
+        let slice = text.get(start..=end)?;
+        serde_json::from_str(slice).ok()
     })
 }
 
@@ -1159,5 +1160,7 @@ mod tests {
             1
         );
         assert!(parse_json_text("no json here", true).is_none());
+        assert!(parse_json_text("} before {", true).is_none());
+        assert!(parse_json_text("}{", true).is_none());
     }
 }
