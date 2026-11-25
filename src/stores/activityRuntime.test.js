@@ -86,6 +86,34 @@ describe('activity runtime store', () => {
     expect(api.listenToActivityEvents).toHaveBeenCalledTimes(1)
   })
 
+  it('coalesces concurrent initialize calls, cleans up on failure, and guards mid-init disposal', async () => {
+    const firstUnlisten = vi.fn()
+    const secondUnlisten = vi.fn()
+    let finishListen
+    api.listenToActivityEvents
+      .mockImplementationOnce(() => new Promise(resolve => { finishListen = resolve }))
+      .mockResolvedValueOnce(secondUnlisten)
+    const runtime = useActivityRuntimeStore()
+
+    const first = runtime.initialize()
+    const second = runtime.initialize()
+    expect(api.listenToActivityEvents).toHaveBeenCalledTimes(1)
+    await runtime.dispose()
+    finishListen(firstUnlisten)
+    await Promise.all([first, second])
+    expect(firstUnlisten).toHaveBeenCalledTimes(1)
+    expect(runtime.ready).toBe(false)
+
+    api.listActivities.mockRejectedValueOnce(new Error('sqlite busy'))
+    await expect(runtime.initialize()).rejects.toThrow('sqlite busy')
+    expect(secondUnlisten).toHaveBeenCalledTimes(1)
+    expect(runtime.ready).toBe(false)
+
+    api.listenToActivityEvents.mockResolvedValueOnce(vi.fn())
+    await runtime.initialize()
+    expect(runtime.ready).toBe(true)
+  })
+
   it('launches exact resolved argv as a durable agent Activity', async () => {
     vi.spyOn(globalThis.crypto, 'randomUUID').mockReturnValueOnce('new-id')
     const runtime = useActivityRuntimeStore()

@@ -101,4 +101,19 @@ describe('tracker store', () => {
 
     expect(tracker.error).toBe('')
   })
+
+  it('cleans up listeners and does not mark initialized if disposed while initialize is in flight', async () => {
+    const unlisten = vi.fn()
+    let finishListen
+    vi.mocked(listenToTrackerChanges).mockImplementationOnce(() => new Promise(resolve => { finishListen = resolve }))
+    const tracker = useTrackerStore()
+
+    const pending = tracker.initialize()
+    tracker.dispose()
+    finishListen(unlisten)
+    await pending
+
+    expect(unlisten).toHaveBeenCalledTimes(1)
+    expect(tracker.initialized).toBe(false)
+  })
 })

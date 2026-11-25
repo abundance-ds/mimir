@@ -152,6 +152,28 @@ describe('meetings store', () => {
     expect(store.loaded).toBe(true)
   })
 
+  it('cleans up the event listener when initialize fails or disposes mid-flight', async () => {
+    const firstUnlisten = vi.fn()
+    const secondUnlisten = vi.fn()
+    let finishListen
+    vi.mocked(listenToMeetingEvents)
+      .mockImplementationOnce(() => new Promise(resolve => { finishListen = resolve }))
+      .mockResolvedValueOnce(secondUnlisten)
+    const store = useMeetingsStore()
+
+    const pending = store.initialize()
+    store.dispose()
+    finishListen(firstUnlisten)
+    await pending
+    expect(firstUnlisten).toHaveBeenCalledTimes(1)
+    expect(store.loaded).toBe(false)
+
+    vi.mocked(loadMeetingSnapshot).mockRejectedValueOnce(new Error('snapshot failed'))
+    await expect(store.initialize()).rejects.toThrow('snapshot failed')
+    expect(secondUnlisten).toHaveBeenCalledTimes(1)
+    expect(store.loaded).toBe(false)
+  })
+
   it('keeps a prepared row and hydrates exact detail for Graph and Scribe routes', async () => {
     const prepared = {
       id: 'prepared', title: 'Untitled meeting', lifecycle: 'arming', notes: '',

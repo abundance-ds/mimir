@@ -74,14 +74,27 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { IconAlertTriangle } from '@tabler/icons-vue'
-import BusinessGraphApp from '../apps/BusinessGraphApp.vue'
-import ScribeApp from '../apps/ScribeApp.vue'
-import TrackerApp from '../apps/TrackerApp.vue'
-import TodayApp from '../apps/TodayApp.vue'
-import EmbeddedAppHost from '../apps/EmbeddedAppHost.vue'
-import LaunchPlanHost from '../apps/LaunchPlanHost.vue'
+
+const BusinessGraphApp = defineAsyncComponent(
+  () => import('../apps/BusinessGraphApp.vue').then(module => module.default),
+)
+const ScribeApp = defineAsyncComponent(
+  () => import('../apps/ScribeApp.vue').then(module => module.default),
+)
+const TrackerApp = defineAsyncComponent(
+  () => import('../apps/TrackerApp.vue').then(module => module.default),
+)
+const TodayApp = defineAsyncComponent(
+  () => import('../apps/TodayApp.vue').then(module => module.default),
+)
+const EmbeddedAppHost = defineAsyncComponent(
+  () => import('../apps/EmbeddedAppHost.vue').then(module => module.default),
+)
+const LaunchPlanHost = defineAsyncComponent(
+  () => import('../apps/LaunchPlanHost.vue').then(module => module.default),
+)
 
 const props = defineProps({
   activity: { type: Object, required: true },
@@ -102,9 +115,26 @@ defineEmits([
 ])
 
 const surfaceRef = ref(null)
+let pendingFocus = false
+
+watch(surfaceRef, (instance) => {
+  if (pendingFocus && props.active && typeof instance?.focusEntry === 'function') {
+    pendingFocus = false
+    instance.focusEntry()
+  }
+})
+
+watch(() => props.active, (active) => {
+  if (!active) pendingFocus = false
+})
 
 function focusEntry() {
-  surfaceRef.value?.focusEntry?.()
+  if (typeof surfaceRef.value?.focusEntry === 'function') {
+    pendingFocus = false
+    surfaceRef.value.focusEntry()
+  } else if (props.active) {
+    pendingFocus = true
+  }
 }
 
 function todayState() {

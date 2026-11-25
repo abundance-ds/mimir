@@ -253,6 +253,7 @@ import { useFileStore } from '../stores/files.js'
 import { scratchpadMigration } from '../services/scratchpad.js'
 import { useLaunchersStore } from '../stores/launchers.js'
 import { useMeetingsStore } from '../stores/meetings.js'
+import { useRoutinesStore } from '../stores/routines.js'
 import { useSettingsStore } from '../stores/settings.js'
 import { useTrackerStore } from '../stores/tracker.js'
 import { useWorkbenchStore } from '../stores/workbench.js'
@@ -272,12 +273,9 @@ import { useActivityWorkspaceMove } from './composables/useActivityWorkspaceMove
 import ActivityTitle from './components/ActivityTitle.vue'
 import ActivityTabMenu from './components/ActivityTabMenu.vue'
 import { activityCloseLabel } from './composables/useActivityNavigation.js'
-import RoutinesActivity from './activities/RoutinesActivity.vue'
-import ChatActivity from './activities/ChatActivity.vue'
 import UnavailableActivity from './activities/UnavailableActivity.vue'
 import ActivityHost from './components/ActivityHost.vue'
 import PaneFrame from './components/PaneFrame.vue'
-import QuickOpen from './components/QuickOpen.vue'
 import WorkbenchShell from './components/WorkbenchShell.vue'
 import WorkbenchSidebar from './components/WorkbenchSidebar.vue'
 import ChatPaneActions from './components/ChatPaneActions.vue'
@@ -300,6 +298,15 @@ const TerminalActivity = defineAsyncComponent(
 const AppActivity = defineAsyncComponent(
   () => import('./activities/AppActivity.vue').then(module => module.default),
 )
+const RoutinesActivity = defineAsyncComponent(
+  () => import('./activities/RoutinesActivity.vue').then(module => module.default),
+)
+const ChatActivity = defineAsyncComponent(
+  () => import('./activities/ChatActivity.vue').then(module => module.default),
+)
+const QuickOpen = defineAsyncComponent(
+  () => import('./components/QuickOpen.vue').then(module => module.default),
+)
 const optionalSurfaces = {
   terminal: TerminalActivity,
   agent: TerminalActivity,
@@ -308,6 +315,7 @@ const optionalSurfaces = {
 }
 let stopManagedSyncLifecycle = () => {}
 let stopMeetingRecordRequests = () => {}
+let disposed = false
 let workbenchReady = false
 let recordRequestDrain = Promise.resolve()
 let processingMeetingRecordRequests = false
@@ -339,6 +347,7 @@ const appsCatalog = useAppsCatalogStore()
 const chat = useChatStore()
 const launchers = useLaunchersStore()
 const meetings = useMeetingsStore()
+const routines = useRoutinesStore()
 const workspaceFiles = useWorkspaceFilesStore()
 const settings = useSettingsStore()
 useGraphIdentity()
@@ -940,11 +949,18 @@ onMounted(async () => {
   window.__mimir_activityPaste = pasteToActiveTerminal
   prefetchOptionalSurfaces()
   try {
-    stopMeetingRecordRequests = await listenToMeetingRecordRequests(() => {
+    const stop = await listenToMeetingRecordRequests(() => {
       void drainMeetingRecordRequests()
     })
+    if (disposed) {
+      stop?.()
+      return
+    }
+    stopMeetingRecordRequests = stop
     await drainMeetingRecordRequests()
+    if (disposed) return
   } catch (cause) {
+    if (disposed) return
     if (!diagnostic.value) {
       diagnostic.value = `Scribe notification actions are unavailable: ${errorMessage(cause)}`
     }
@@ -952,19 +968,20 @@ onMounted(async () => {
   await Promise.all([
     workspaceBootstrap.start(),
     meetings.initialize().catch((cause) => {
-      if (!diagnostic.value) {
+      if (!disposed && !diagnostic.value) {
         diagnostic.value = `Scribe could not initialize: ${errorMessage(cause)}`
       }
     }),
     tracker.initialize()
-      .then(() => (tracker.enabled ? tracker.setContext(currentTrackerContext()) : undefined))
+      .then(() => (!disposed && tracker.enabled ? tracker.setContext(currentTrackerContext()) : undefined))
       .catch((cause) => {
-        if (!diagnostic.value) diagnostic.value = `Tracker could not initialize: ${errorMessage(cause)}`
+        if (!disposed && !diagnostic.value) diagnostic.value = `Tracker could not initialize: ${errorMessage(cause)}`
       }),
     chat.initialize().catch((cause) => {
-      if (!diagnostic.value) diagnostic.value = `Chat could not initialize: ${errorMessage(cause)}`
+      if (!disposed && !diagnostic.value) diagnostic.value = `Chat could not initialize: ${errorMessage(cause)}`
     }),
   ])
+  if (disposed) return
   if (!settings.identitySetupComplete) identitySetupOpen.value = true
   if (!tracker.enabled && activeActivity.value?.source?.appId === 'tracker') {
     workbench.closeTab(workbench.activeActivityId, mainNavigationTabs.value.map(tab => tab.id))
@@ -975,6 +992,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
   scratchpadNoticeActive = false
   workbenchReady = false
   stopMeetingRecordRequests()
@@ -996,6 +1014,7 @@ onUnmounted(() => {
   toolRuntime.stop()
   chat.dispose()
   meetings.dispose()
+  routines.dispose()
   tracker.dispose()
   if (window.__mimir_activityPaste === pasteToActiveTerminal) {
     delete window.__mimir_activityPaste

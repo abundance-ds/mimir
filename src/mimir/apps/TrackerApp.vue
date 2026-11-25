@@ -355,11 +355,15 @@ watch(() => props.active, (active) => {
   if (ready.value && active) void refreshAll()
 })
 
+let disposed = false
+
 onMounted(async () => {
   await tracker.initialize().catch(cause => { error.value = message(cause) })
+  if (disposed) return
   ready.value = true
   if (selectedTab.value === 'classifications') await loadClassifications()
   else await refreshData()
+  if (disposed) return
   tickTimer = window.setInterval(() => {
     now.value = Date.now()
     if (props.active) void tracker.refreshClassificationProgress().catch(cause => { error.value = message(cause) })
@@ -370,6 +374,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  disposed = true
   window.clearInterval(tickTimer)
   window.clearTimeout(searchTimer)
 })

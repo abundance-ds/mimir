@@ -30,13 +30,6 @@ export default defineConfig({
             '@codemirror/view',
             '@lezer/highlight',
           ],
-          'ai-sdk': [
-            '@ai-sdk/anthropic',
-            '@ai-sdk/google',
-            '@ai-sdk/openai',
-            '@ai-sdk/vue',
-            'ai',
-          ],
         },
       },
       onwarn(warning, warn) {

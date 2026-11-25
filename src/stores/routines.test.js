@@ -125,6 +125,28 @@ describe('routines store', () => {
     expect(store.runningCount).toBe(0)
   })
 
+  it('cleans up the event listener when initialize fails or disposes mid-flight', async () => {
+    const firstUnlisten = vi.fn()
+    const secondUnlisten = vi.fn()
+    let finishListen
+    vi.mocked(listenToRoutineEvents)
+      .mockImplementationOnce(() => new Promise(resolve => { finishListen = resolve }))
+      .mockResolvedValueOnce(secondUnlisten)
+    const store = useRoutinesStore()
+
+    const pending = store.initialize()
+    store.dispose()
+    finishListen(firstUnlisten)
+    await pending
+    expect(firstUnlisten).toHaveBeenCalledTimes(1)
+    expect(store.loaded).toBe(false)
+
+    vi.mocked(loadRoutineCatalog).mockRejectedValueOnce(new Error('catalog failed'))
+    await expect(store.initialize()).rejects.toThrow('catalog failed')
+    expect(secondUnlisten).toHaveBeenCalledTimes(1)
+    expect(store.loaded).toBe(false)
+  })
+
   it('counts manual routines separately from armed schedules', async () => {
     const catalog = structuredClone(baseCatalog)
     catalog.routines.push({

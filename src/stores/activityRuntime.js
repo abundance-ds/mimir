@@ -30,6 +30,8 @@ export const useActivityRuntimeStore = defineStore('activityRuntime', () => {
   const resumingActivityIds = ref(new Set())
   const blockingInputActivityIds = ref(new Set())
   let unlisten = null
+  let initializePromise = null
+  let initializeGeneration = 0
   let nextArchiveMutation = 0
   const archiveMutations = new Map()
   const resumePromises = new Map()
@@ -50,15 +52,32 @@ export const useActivityRuntimeStore = defineStore('activityRuntime', () => {
 
   async function initialize() {
     if (ready.value) return
-    error.value = ''
-    try {
-      unlisten = await listenToActivityEvents(onEvent)
-      for (const record of await listActivities()) upsertBackendRecord(record)
-      ready.value = true
-    } catch (cause) {
-      error.value = message(cause)
-      throw cause
-    }
+    if (initializePromise) return initializePromise
+    const generation = ++initializeGeneration
+    initializePromise = (async () => {
+      error.value = ''
+      let cleanup = null
+      try {
+        cleanup = await listenToActivityEvents(onEvent)
+        if (generation !== initializeGeneration) {
+          cleanup?.()
+          return
+        }
+        unlisten = cleanup
+        const records = await listActivities()
+        if (generation !== initializeGeneration) return
+        for (const record of records) upsertBackendRecord(record)
+        ready.value = true
+      } catch (cause) {
+        cleanup?.()
+        if (unlisten === cleanup) unlisten = null
+        if (generation === initializeGeneration) error.value = message(cause)
+        throw cause
+      } finally {
+        if (generation === initializeGeneration) initializePromise = null
+      }
+    })()
+    return initializePromise
   }
 
   async function launchPreset(preset, workspacePath, options = {}) {
@@ -507,6 +526,8 @@ export const useActivityRuntimeStore = defineStore('activityRuntime', () => {
   }
 
   async function dispose() {
+    initializeGeneration += 1
+    initializePromise = null
     if (unlisten) unlisten()
     unlisten = null
     archiveMutations.clear()

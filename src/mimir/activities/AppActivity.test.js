@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
 import AppActivity from './AppActivity.vue'
 
@@ -15,8 +15,18 @@ function activity(app, plan = {}) {
   }
 }
 
+async function mountApp(record, stubs = {}) {
+  const wrapper = mount(AppActivity, {
+    props: { activity: record, active: true },
+    global: { stubs },
+  })
+  await vi.dynamicImportSettled()
+  await flushPromises()
+  return wrapper
+}
+
 describe('AppActivity', () => {
-  it('routes the restored scratch identity to the focused Today surface', () => {
+  it('routes the restored scratch identity to the focused Today surface', async () => {
     const record = activity({
       id: 'scratch',
       title: 'Today',
@@ -24,51 +34,38 @@ describe('AppActivity', () => {
       entry: 'mimir://builtin/scratch',
       tools: [],
     }, { url: 'mimir://builtin/scratch' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: { stubs: { TodayApp: true, EmbeddedAppHost: true } },
-    })
+    const wrapper = await mountApp(record, { TodayApp: true, EmbeddedAppHost: true })
 
     expect(wrapper.findComponent({ name: 'TodayApp' }).exists()).toBe(true)
     expect(wrapper.findComponent({ name: 'EmbeddedAppHost' }).exists()).toBe(false)
   })
 
-  it('routes the built-in business graph to its native Vue surface', () => {
+  it('routes the built-in business graph to its native Vue surface', async () => {
     const record = activity({
       id: 'business-graph',
       title: 'Business graph',
       mode: 'rust-helper',
       helper: 'business-graph',
     }, { helper: 'business-graph' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: {
-        stubs: {
-          BusinessGraphApp: true,
-          EmbeddedAppHost: true,
-        },
-      },
+    const wrapper = await mountApp(record, {
+      BusinessGraphApp: true,
+      EmbeddedAppHost: true,
     })
 
     expect(wrapper.findComponent({ name: 'BusinessGraphApp' }).exists()).toBe(true)
     expect(wrapper.findComponent({ name: 'EmbeddedAppHost' }).exists()).toBe(false)
   })
 
-  it('routes the built-in Scribe tool to its native meeting surface', () => {
+  it('routes the built-in Scribe tool to its native meeting surface', async () => {
     const record = activity({
       id: 'scribe',
       title: 'Scribe',
       mode: 'rust-helper',
       helper: 'scribe',
     }, { helper: 'scribe' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: {
-        stubs: {
-          ScribeApp: true,
-          EmbeddedAppHost: true,
-        },
-      },
+    const wrapper = await mountApp(record, {
+      ScribeApp: true,
+      EmbeddedAppHost: true,
     })
 
     expect(wrapper.findComponent({ name: 'ScribeApp' }).exists()).toBe(true)
@@ -82,50 +79,40 @@ describe('AppActivity', () => {
       mode: 'rust-helper',
       helper: 'scribe',
     }, { helper: 'scribe' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: {
-        stubs: {
-          ScribeApp: defineComponent({
-            name: 'ScribeApp',
-            emits: ['openSettings'],
-            setup(_, { emit }) {
-              return () => h('button', {
-                'data-open-scribe-settings': '',
-                onClick: () => emit('openSettings', 'scribe'),
-              })
-            },
-          }),
+    const wrapper = await mountApp(record, {
+      ScribeApp: defineComponent({
+        name: 'ScribeApp',
+        emits: ['openSettings'],
+        setup(_, { emit }) {
+          return () => h('button', {
+            'data-open-scribe-settings': '',
+            onClick: () => emit('openSettings', 'scribe'),
+          })
         },
-      },
+      }),
     })
 
     await wrapper.get('[data-open-scribe-settings]').trigger('click')
     expect(wrapper.emitted('openSettings')).toEqual([['scribe']])
   })
 
-  it('routes the built-in Tracker helper to its native Vue surface', () => {
+  it('routes the built-in Tracker helper to its native Vue surface', async () => {
     const record = activity({
       id: 'tracker',
       title: 'Tracker',
       mode: 'rust-helper',
       helper: 'tracker',
     }, { helper: 'tracker' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: {
-        stubs: {
-          TrackerApp: true,
-          EmbeddedAppHost: true,
-        },
-      },
+    const wrapper = await mountApp(record, {
+      TrackerApp: true,
+      EmbeddedAppHost: true,
     })
 
     expect(wrapper.findComponent({ name: 'TrackerApp' }).exists()).toBe(true)
     expect(wrapper.findComponent({ name: 'EmbeddedAppHost' }).exists()).toBe(false)
   })
 
-  it('forwards workbench entry focus to the hosted surface', () => {
+  it('forwards workbench entry focus to the hosted surface', async () => {
     const focusEntry = vi.fn()
     const record = activity({
       id: 'business-graph',
@@ -133,26 +120,21 @@ describe('AppActivity', () => {
       mode: 'rust-helper',
       helper: 'business-graph',
     }, { helper: 'business-graph' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: {
-        stubs: {
-          BusinessGraphApp: defineComponent({
-            name: 'BusinessGraphApp',
-            setup(_, { expose }) {
-              expose({ focusEntry })
-              return () => h('div')
-            },
-          }),
+    const wrapper = await mountApp(record, {
+      BusinessGraphApp: defineComponent({
+        name: 'BusinessGraphApp',
+        setup(_, { expose }) {
+          expose({ focusEntry })
+          return () => h('div')
         },
-      },
+      }),
     })
 
     wrapper.vm.focusEntry()
     expect(focusEntry).toHaveBeenCalledTimes(1)
   })
 
-  it('forwards live Today state to the workbench tool runtime', () => {
+  it('forwards live Today state to the workbench tool runtime', async () => {
     const state = { text: 'Current draft', loading: false, dirty: true, live: true }
     const record = activity({
       id: 'scratch',
@@ -161,19 +143,14 @@ describe('AppActivity', () => {
       entry: 'mimir://builtin/scratch',
       tools: [],
     }, { url: 'mimir://builtin/scratch' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: {
-        stubs: {
-          TodayApp: defineComponent({
-            name: 'TodayApp',
-            setup(_, { expose }) {
-              expose({ todayState: () => state })
-              return () => h('div')
-            },
-          }),
+    const wrapper = await mountApp(record, {
+      TodayApp: defineComponent({
+        name: 'TodayApp',
+        setup(_, { expose }) {
+          expose({ todayState: () => state })
+          return () => h('div')
         },
-      },
+      }),
     })
 
     expect(wrapper.vm.todayState()).toEqual(state)
@@ -186,10 +163,7 @@ describe('AppActivity', () => {
       mode: 'rust-helper',
       helper: 'business-graph',
     }, { helper: 'business-graph' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: { stubs: { BusinessGraphApp: true } },
-    })
+    const wrapper = await mountApp(record, { BusinessGraphApp: true })
     const payload = { nodeId: 'issue-1', prompt: 'Work from graph context.' }
 
     wrapper.findComponent({ name: 'BusinessGraphApp' }).vm.$emit('startWork', payload)
@@ -205,10 +179,7 @@ describe('AppActivity', () => {
       mode: 'rust-helper',
       helper: 'business-graph',
     }, { helper: 'business-graph' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: { stubs: { BusinessGraphApp: true } },
-    })
+    const wrapper = await mountApp(record, { BusinessGraphApp: true })
 
     wrapper.findComponent({ name: 'BusinessGraphApp' }).vm.$emit('openMeeting', 'meeting-1')
     await wrapper.vm.$nextTick()
@@ -216,7 +187,7 @@ describe('AppActivity', () => {
     expect(wrapper.emitted('openMeeting')).toEqual([['meeting-1']])
   })
 
-  it('routes embedded apps and gives their host a stable instance identity', () => {
+  it('routes embedded apps and gives their host a stable instance identity', async () => {
     const record = activity({
       id: 'ledger',
       title: 'Ledger',
@@ -224,9 +195,14 @@ describe('AppActivity', () => {
       entry: 'index.html',
       tools: [],
     }, { url: 'mimir-app://ledger/index.html' })
-    const wrapper = mount(AppActivity, {
-      props: { activity: record, active: true },
-      global: { stubs: { EmbeddedAppHost: true } },
+    const wrapper = await mountApp(record, {
+      EmbeddedAppHost: defineComponent({
+        name: 'EmbeddedAppHost',
+        props: { instanceId: String },
+        setup() {
+          return () => h('div')
+        },
+      }),
     })
     const embedded = wrapper.findComponent({ name: 'EmbeddedAppHost' })
 
@@ -240,8 +216,7 @@ describe('AppActivity', () => {
       title: 'Runner',
       mode: 'process',
     }, { command: 'runner', args: [], cwd: '/work' })
-    const wrapper = mount(AppActivity, { props: { activity: record, active: true } })
-    await wrapper.vm.$nextTick()
+    const wrapper = await mountApp(record)
 
     expect(wrapper.emitted('launchPlan')).toHaveLength(1)
     expect(wrapper.emitted('launchPlan')[0][0].plan.command).toBe('runner')

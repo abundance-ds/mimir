@@ -31,6 +31,7 @@ export const useRoutinesStore = defineStore('routines', () => {
   const runErrors = ref({})
   let unlisten = null
   let initializing = null
+  let initializeGeneration = 0
 
   const selectedRoutine = computed(() => (
     routines.value.find((routine) => routine.id === selectedId.value)
@@ -50,30 +51,45 @@ export const useRoutinesStore = defineStore('routines', () => {
   async function initialize() {
     if (loaded.value) return
     if (initializing) return initializing
+    const generation = ++initializeGeneration
     initializing = (async () => {
       error.value = ''
+      let cleanup = null
       try {
-        if (!unlisten) unlisten = await listenToRoutineEvents(onChanged)
-        await load()
+        if (!unlisten) {
+          cleanup = await listenToRoutineEvents(onChanged)
+          if (generation !== initializeGeneration) {
+            cleanup?.()
+            return
+          }
+          unlisten = cleanup
+        }
+        await load(generation)
       } catch (cause) {
-        error.value = message(cause)
+        if (cleanup) {
+          cleanup()
+          if (unlisten === cleanup) unlisten = null
+        }
+        if (generation === initializeGeneration) error.value = message(cause)
         throw cause
       } finally {
-        initializing = null
+        if (generation === initializeGeneration) initializing = null
       }
     })()
     return initializing
   }
 
-  async function load() {
+  async function load(generation = initializeGeneration) {
     if (loading.value) return
     loading.value = true
     error.value = ''
     try {
-      applyCatalog(await loadRoutineCatalog())
+      const catalog = await loadRoutineCatalog()
+      if (generation !== initializeGeneration) return
+      applyCatalog(catalog)
       loaded.value = true
     } catch (cause) {
-      error.value = message(cause)
+      if (generation === initializeGeneration) error.value = message(cause)
       throw cause
     } finally {
       loading.value = false
@@ -252,6 +268,7 @@ export const useRoutinesStore = defineStore('routines', () => {
   }
 
   function dispose() {
+    initializeGeneration += 1
     unlisten?.()
     unlisten = null
     initializing = null

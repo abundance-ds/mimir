@@ -1503,4 +1503,43 @@ describe('TerminalActivity', () => {
     expect(api.stop).not.toHaveBeenCalled()
     expect(api.write).not.toHaveBeenCalled()
   })
+
+  it('does not schedule a follow-up checkpoint or throw when unmounted mid-checkpoint or mid-restore', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      let resolveCheckpoint
+      api.checkpoint.mockImplementationOnce(() => new Promise(resolve => { resolveCheckpoint = resolve }))
+      const wrapper = await initialize()
+      vi.advanceTimersByTime(800)
+      await flushPromises()
+      expect(api.checkpoint).toHaveBeenCalledTimes(1)
+
+      // Trigger another output while checkpoint is in flight, then unmount.
+      api.callback({ type: 'output', activityId: agent.id, sequence: 3, bytes: [65] })
+      await flushPromises()
+      wrapper.unmount()
+      resolveCheckpoint({ revision: 1, throughSequence: 2 })
+      await flushPromises()
+      vi.advanceTimersByTime(5000)
+      await flushPromises()
+      expect(api.checkpoint).toHaveBeenCalledTimes(1)
+
+      // Unmount during checkpoint image restoration should exit cleanly.
+      let resolveRestore
+      images.restore.mockImplementationOnce(() => new Promise(resolve => { resolveRestore = resolve }))
+      api.attach.mockResolvedValueOnce(snapshot({
+        checkpoint: { formatVersion: 2, cols: 80, rows: 24, throughSequence: 5,
+          data: JSON.stringify({ text: 'screen', images: { images: [], uploads: [], cells: [], links: [] } }) },
+        baseSequence: 5,
+        events: [{ type: 'output', sequence: 6, bytes: [65] }],
+      }))
+      const second = render()
+      await flushPromises()
+      second.unmount()
+      resolveRestore()
+      await flushPromises()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

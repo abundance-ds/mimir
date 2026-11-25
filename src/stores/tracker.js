@@ -82,6 +82,7 @@ export const useTrackerStore = defineStore('tracker', () => {
   const error = ref('')
   const openRequestRevision = ref(0)
   let initializePromise = null
+  let initializeGeneration = 0
   let unlistenChanges = null
   let unlistenOpen = null
 
@@ -92,30 +93,50 @@ export const useTrackerStore = defineStore('tracker', () => {
   async function initialize() {
     if (initialized.value) return status.value
     if (initializePromise) return initializePromise
+    const generation = ++initializeGeneration
     initializePromise = (async () => {
       loading.value = true
       error.value = ''
       try {
-        if (!unlistenChanges) unlistenChanges = await listenToTrackerChanges(onChanged)
+        if (!unlistenChanges) {
+          const cleanup = await listenToTrackerChanges(onChanged)
+          if (generation !== initializeGeneration) {
+            cleanup?.()
+            return status.value
+          }
+          unlistenChanges = cleanup
+        }
         if (!unlistenOpen) {
-          unlistenOpen = await listenToTrackerOpen(() => {
+          const cleanup = await listenToTrackerOpen(() => {
             openRequestRevision.value += 1
           })
+          if (generation !== initializeGeneration) {
+            cleanup?.()
+            return status.value
+          }
+          unlistenOpen = cleanup
         }
-        applyStatus(await trackerStatus())
+        const nextStatus = await trackerStatus()
+        if (generation !== initializeGeneration) return status.value
+        applyStatus(nextStatus)
         await refreshClassificationProgress()
+        if (generation !== initializeGeneration) return status.value
         initialized.value = true
         return status.value
       } catch (cause) {
-        error.value = message(cause)
-        unlistenChanges?.()
-        unlistenOpen?.()
-        unlistenChanges = null
-        unlistenOpen = null
+        if (generation === initializeGeneration) {
+          error.value = message(cause)
+          unlistenChanges?.()
+          unlistenOpen?.()
+          unlistenChanges = null
+          unlistenOpen = null
+        }
         throw cause
       } finally {
-        loading.value = false
-        initializePromise = null
+        if (generation === initializeGeneration) {
+          loading.value = false
+          initializePromise = null
+        }
       }
     })()
     return initializePromise
@@ -193,6 +214,9 @@ export const useTrackerStore = defineStore('tracker', () => {
   }
 
   function dispose() {
+    initializeGeneration += 1
+    initializePromise = null
+    loading.value = false
     unlistenChanges?.()
     unlistenOpen?.()
     unlistenChanges = null

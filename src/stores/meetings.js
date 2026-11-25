@@ -71,6 +71,7 @@ export const useMeetingsStore = defineStore('meetings', () => {
   let unlisten = null
   let unlistenAudioTest = null
   let initializing = null
+  let initializeGeneration = 0
   let refreshQueued = false
   let transcriptRefreshTimer = null
   let configMutationTail = Promise.resolve()
@@ -117,32 +118,49 @@ export const useMeetingsStore = defineStore('meetings', () => {
   async function initialize() {
     if (loaded.value) return
     if (initializing) return initializing
+    const generation = ++initializeGeneration
     initializing = (async () => {
       error.value = ''
+      let cleanup = null
       try {
         // Events are notifications, not a queue. Install first, then reconcile
         // with the authoritative native snapshot.
-        if (!unlisten) unlisten = await listenToMeetingEvents(onEvent)
-        await refresh()
+        if (!unlisten) {
+          cleanup = await listenToMeetingEvents(onEvent)
+          if (generation !== initializeGeneration) {
+            cleanup?.()
+            return
+          }
+          unlisten = cleanup
+        }
+        await refresh(generation)
       } catch (cause) {
-        loadError.value = message(cause)
-        error.value = message(cause)
+        if (cleanup) {
+          cleanup()
+          if (unlisten === cleanup) unlisten = null
+        }
+        if (generation === initializeGeneration) {
+          loadError.value = message(cause)
+          error.value = message(cause)
+        }
         throw cause
       } finally {
-        initializing = null
+        if (generation === initializeGeneration) initializing = null
       }
     })()
     return initializing
   }
 
-  async function refresh() {
+  async function refresh(generation = initializeGeneration) {
     if (loading.value) {
       refreshQueued = true
       return
     }
     loading.value = true
     try {
-      applySnapshot(await loadMeetingSnapshot())
+      const snapshot = await loadMeetingSnapshot()
+      if (generation !== initializeGeneration) return
+      applySnapshot(snapshot)
       loadError.value = ''
       error.value = ''
       loaded.value = true
@@ -151,12 +169,14 @@ export const useMeetingsStore = defineStore('meetings', () => {
       // independently once the authoritative recorder state is visible.
       void refreshVisibleTranscripts()
     } catch (cause) {
-      loadError.value = message(cause)
-      error.value = message(cause)
+      if (generation === initializeGeneration) {
+        loadError.value = message(cause)
+        error.value = message(cause)
+      }
       throw cause
     } finally {
       loading.value = false
-      if (refreshQueued) {
+      if (refreshQueued && generation === initializeGeneration) {
         refreshQueued = false
         void refresh().catch(() => {})
       }
@@ -877,6 +897,8 @@ export const useMeetingsStore = defineStore('meetings', () => {
   }
 
   function dispose() {
+    initializeGeneration += 1
+    refreshQueued = false
     unlisten?.()
     unlisten = null
     unlistenAudioTest?.()

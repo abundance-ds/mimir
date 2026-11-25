@@ -94,6 +94,11 @@
   </section>
 </template>
 
+<script>
+const searchTextEncoder = new TextEncoder()
+const NON_ASCII_RE = /[^\x00-\x7f]/
+</script>
+
 <script setup>
 import '@xterm/xterm/css/xterm.css'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -142,7 +147,9 @@ import { parentPath } from '../../shared/utils/path.js'
 
 const graph = useBusinessGraphStore()
 const workspaceFiles = useWorkspaceFilesStore()
-const indexedPaths = computed(() => new Set(workspaceFiles.files.map(file => file.path)))
+const indexedPaths = computed(() => (
+  workspaceFiles.indexedPaths ?? new Set((workspaceFiles.files || []).map(file => file.path))
+))
 
 const props = defineProps({
   activity: { type: Object, required: true },
@@ -176,6 +183,7 @@ const renderer = ref('dom')
 
 const UNICODE_VERSION = '11'
 const CHECKPOINT_QUIET_MS = 750
+const CHECKPOINT_MIN_BURST_MS = 2000
 const CHECKPOINT_MAX_MS = 30_000
 const CHECKPOINT_OUTPUT_BYTES = 512 * 1024
 const OUTPUT_BATCH_BYTES = 256 * 1024
@@ -372,7 +380,9 @@ async function attachTerminalRun() {
     const saved = decodeTerminalCheckpoint(checkpoint)
     terminal.resize(Number(checkpoint.cols || 80), Number(checkpoint.rows || 24))
     await terminalWrite(saved.text)
+    if (disposed || !terminal) return
     await terminalImages.restore(saved.images)
+    if (disposed || !terminal) return
     appliedSequence = Number(checkpoint.throughSequence || 0)
     queuedSequence = appliedSequence
   } else {
@@ -381,6 +391,7 @@ async function attachTerminalRun() {
 
   for (const event of attachment.events || []) queueTerminalEvent(event)
   await terminalEventQueue
+  if (disposed || !terminal) return
   hydrated = true
   const queued = pendingEvents
   pendingEvents = []
@@ -539,15 +550,15 @@ function queueTerminalEvent(event) {
 }
 
 function terminalWrite(value) {
-  if (!value?.length) return Promise.resolve()
+  if (!value?.length || !terminal) return Promise.resolve()
   return new Promise((resolve) => terminal.write(value, resolve))
 }
 
 function scheduleCheckpoint() {
-  if (terminalOutputFailed || !serializeAddon || appliedSequence <= checkpointThroughSequence) return
+  if (disposed || terminalOutputFailed || !serializeAddon || appliedSequence <= checkpointThroughSequence) return
   if (checkpointTimer) clearTimeout(checkpointTimer)
   const elapsed = performance.now() - lastCheckpointAt
-  const immediate = outputBytesSinceCheckpoint >= CHECKPOINT_OUTPUT_BYTES
+  const immediate = (outputBytesSinceCheckpoint >= CHECKPOINT_OUTPUT_BYTES && elapsed >= CHECKPOINT_MIN_BURST_MS)
     || elapsed >= CHECKPOINT_MAX_MS
   checkpointTimer = window.setTimeout(() => {
     checkpointTimer = 0
@@ -608,7 +619,7 @@ async function persistCheckpoint(force = false) {
     })
     .finally(() => {
       if (checkpointInFlight === pending) checkpointInFlight = null
-      if (checkpointAgain) {
+      if (!disposed && checkpointAgain) {
         checkpointAgain = false
         scheduleCheckpoint()
       }
@@ -620,12 +631,13 @@ async function persistCheckpoint(force = false) {
 function terminalSearchText() {
   const buffer = terminal?.buffer?.active
   if (!buffer) return ''
-  const encoder = new TextEncoder()
   const lines = []
   let bytes = 0
   for (let index = buffer.length - 1; index >= 0; index -= 1) {
     const line = buffer.getLine(index)?.translateToString(true) || ''
-    const lineBytes = encoder.encode(`${line}\n`).byteLength
+    const lineBytes = NON_ASCII_RE.test(line)
+      ? searchTextEncoder.encode(line).byteLength + 1
+      : line.length + 1
     if (bytes + lineBytes > 4 * 1024 * 1024) break
     lines.push(line)
     bytes += lineBytes
@@ -975,6 +987,7 @@ onBeforeUnmount(() => {
   disposed = true
   hydrated = false
   pendingEvents = []
+  checkpointAgain = false
   if (checkpointTimer) clearTimeout(checkpointTimer)
   checkpointTimer = 0
   if (resizeFrame) cancelAnimationFrame(resizeFrame)
