@@ -28,10 +28,23 @@ impl ChatRuntime {
         log::info!("Installing native team chat runtime");
         *lock(&self.inner.app) = Some(app.clone());
         reserve_native_tool_names(registry)?;
-        if self.config()?.enabled {
-            register_native_tools(registry, self)?;
+        let config = self.config()?;
+        if !config.enabled {
+            self.update_status(ChatStatus::new(&config, ChatConnectionState::Disconnected));
+            return Ok(());
         }
-        self.start_configured()
+        register_native_tools(registry, self)?;
+        let initial_generation = self.inner.generation.load(Ordering::Acquire);
+        let runtime = self.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            if runtime.inner.generation.load(Ordering::Acquire) != initial_generation {
+                return;
+            }
+            if let Err(error) = runtime.start_configured() {
+                log::warn!("Could not start team chat at startup: {error}");
+            }
+        });
+        Ok(())
     }
 
     pub fn status(&self) -> ChatStatus {

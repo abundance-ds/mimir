@@ -1,19 +1,39 @@
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum HandleLineError {
+    Transient(String),
+    FatalAuth(String),
+}
+
+impl std::fmt::Display for HandleLineError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Transient(message) | Self::FatalAuth(message) => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<String> for HandleLineError {
+    fn from(message: String) -> Self {
+        Self::Transient(message)
+    }
+}
+
 pub(super) fn handle_irc_line(
     runtime: &ChatRuntime,
     config: &ChatConfig,
     password: &str,
     session: &mut SessionState,
     line: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, HandleLineError> {
     let message = match IrcMessage::from_str(line) {
         Ok(message) => message,
         // Extensions occasionally add numeric replies unknown to irc-proto
         // (for example WHOIS account metadata). They are informational and
         // must not tear down an otherwise healthy chat session.
         Err(_) if has_unknown_numeric_command(line) => return Ok(Vec::new()),
-        Err(error) => return Err(error.to_string()),
+        Err(error) => return Err(HandleLineError::Transient(error.to_string())),
     };
     let mut outgoing = Vec::new();
     match &message.command {
@@ -48,9 +68,9 @@ pub(super) fn handle_irc_line(
                         .split_whitespace()
                         .any(|capability| capability.split('=').next() == Some(required))
                     {
-                        return Err(format!(
+                        return Err(HandleLineError::Transient(format!(
                             "Chat server does not advertise required capability {required}."
-                        ));
+                        )));
                     }
                 }
                 session.requested_caps = true;
@@ -66,10 +86,10 @@ pub(super) fn handle_irc_line(
             outgoing.push("AUTHENTICATE PLAIN".into());
         }
         Command::CAP(_, CapSubCommand::NAK, continuation, capabilities) => {
-            return Err(format!(
+            return Err(HandleLineError::Transient(format!(
                 "Chat server rejected required capabilities: {}",
                 cap_payload(continuation, capabilities).unwrap_or("unknown")
-            ));
+            )));
         }
         Command::AUTHENTICATE(challenge) if challenge == "+" => {
             let payload = format!("\0{}\0{password}", config.account);
@@ -82,9 +102,11 @@ pub(super) fn handle_irc_line(
             Response::ERR_SASLFAIL | Response::ERR_SASLTOOLONG | Response::ERR_SASLABORT,
             _,
         ) => {
+            let message = "Chat authentication failed.".to_string();
             let mut status = ChatStatus::new(config, ChatConnectionState::Error);
-            status.diagnostic = Some("Chat authentication failed.".into());
+            status.diagnostic = Some(message.clone());
             runtime.update_status(status);
+            return Err(HandleLineError::FatalAuth(message));
         }
         Command::Response(Response::RPL_WELCOME, _) => {
             let mut status = ChatStatus::new(config, ChatConnectionState::Connected);
@@ -365,4 +387,46 @@ pub(super) fn cap_payload<'a>(
             .as_deref()
             .filter(|value| *value != "*")
     })
+}
+
+#[cfg(test)]
+mod handler_tests {
+    use super::*;
+
+    #[test]
+    fn sasl_failures_return_fatal_auth_error_and_set_error_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = ChatConfig::default();
+        let runtime = ChatRuntime {
+            inner: Arc::new(ChatInner {
+                config_path: dir.path().join("chat.json"),
+                credential_path: dir.path().join("chat.credential"),
+                database: ChatDatabase::open(dir.path().join("chat.sqlite3")).unwrap(),
+                status: RwLock::new(ChatStatus::new(&config, ChatConnectionState::Connecting)),
+                app: Mutex::new(None),
+                outbound: Mutex::new(None),
+                generation: AtomicU64::new(0),
+                active_target: RwLock::new(None),
+            }),
+        };
+
+        for line in [
+            ":server 904 waqr :SASL authentication failed",
+            ":server 905 waqr :SASL message too long",
+            ":server 906 waqr :SASL authentication aborted",
+        ] {
+            let mut session = SessionState::default();
+            let err = handle_irc_line(&runtime, &config, "bad", &mut session, line).unwrap_err();
+            assert_eq!(
+                err,
+                HandleLineError::FatalAuth("Chat authentication failed.".into())
+            );
+            let status = runtime.status();
+            assert_eq!(status.state, ChatConnectionState::Error);
+            assert_eq!(
+                status.diagnostic.as_deref(),
+                Some("Chat authentication failed.")
+            );
+        }
+    }
 }

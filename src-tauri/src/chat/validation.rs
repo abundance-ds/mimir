@@ -84,9 +84,14 @@ pub(super) fn validate_message_id(value: &str) -> Result<String, String> {
     let value = value.trim();
     if value.is_empty()
         || value.len() > 256
-        || value
-            .chars()
-            .any(|character| character.is_whitespace() || character == ';')
+        || matches!(value, "." | "..")
+        || value.contains("..")
+        || value.chars().any(|character| {
+            character.is_whitespace()
+                || character.is_control()
+                || matches!(character, ';' | '/' | '\\' | '\0')
+                || std::path::is_separator(character)
+        })
     {
         return Err("Invalid reply message ID.".into());
     }
@@ -284,4 +289,36 @@ pub(super) fn read_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockReadGuard<'_, T
 pub(super) fn write_lock<T>(lock: &RwLock<T>) -> std::sync::RwLockWriteGuard<'_, T> {
     lock.write()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn validate_message_id_rejects_path_traversal_and_separators() {
+        for valid in ["msg-1", "file_one.2", "local-0123456789abcdef", "abc:def"] {
+            assert_eq!(validate_message_id(valid).unwrap(), valid);
+        }
+        for invalid in [
+            "",
+            "   ",
+            ".",
+            "..",
+            "../secret",
+            "..\\secret",
+            "a/b",
+            "a\\b",
+            "foo..bar",
+            "id\0null",
+            "id\nnewline",
+            "id;tag=1",
+            "id with space",
+        ] {
+            assert!(
+                validate_message_id(invalid).is_err(),
+                "expected {invalid:?} to be rejected"
+            );
+        }
+    }
 }

@@ -1152,11 +1152,14 @@ watch(
   },
 )
 
+let disposed = false
+
 onMounted(async () => {
   document.addEventListener('keydown', onGlobalKeydown, true)
   document.addEventListener('pointerdown', onDocumentPointerdown, true)
   window.addEventListener('focus', onWindowFocus)
   await chat.initialize()
+  if (disposed) return
   chat.setViewActive(props.active)
   const record = chat.targets.find(candidate => candidate.id === chat.activeTarget)
   if (record?.firstUnreadId) {
@@ -1166,17 +1169,23 @@ onMounted(async () => {
     await chat.selectTarget(chat.activeTarget, { messageId: record.firstUnreadId })
   } else if (chat.activeTarget && !chat.activeMessages.length) {
     await chat.selectTarget(chat.activeTarget)
+    if (disposed) return
     await nextTick()
+    if (disposed) return
     restoreTimeline(chat.activeTarget)
   } else {
     await nextTick()
+    if (disposed) return
     restoreTimeline(chat.activeTarget)
   }
+  if (disposed) return
   await setupAttachmentDrop()
+  if (disposed) return
   void ensureImagePreviews()
 })
 
 onUnmounted(() => {
+  disposed = true
   document.removeEventListener('keydown', onGlobalKeydown, true)
   document.removeEventListener('pointerdown', onDocumentPointerdown, true)
   window.removeEventListener('focus', onWindowFocus)
@@ -1490,12 +1499,18 @@ function formatBytes(value) {
 }
 
 async function setupAttachmentDrop() {
-  if (!isTauriRuntime()) return
+  if (!isTauriRuntime() || disposed) return
   try {
     const { getCurrentWebview } = await import('@tauri-apps/api/webview')
-    unlistenDrop = await getCurrentWebview().onDragDropEvent(event => {
-      void handleAttachmentDrag(event?.payload)
+    if (disposed) return
+    const unlisten = await getCurrentWebview().onDragDropEvent(event => {
+      if (!disposed) void handleAttachmentDrag(event?.payload)
     })
+    if (disposed) {
+      unlisten?.()
+      return
+    }
+    unlistenDrop = unlisten
   } catch (error) {
     console.warn('[chat] attachment drag and drop is unavailable:', error)
   }

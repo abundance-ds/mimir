@@ -252,6 +252,21 @@ describe('chat store', () => {
     expect(secondUnlisten).not.toHaveBeenCalled()
   })
 
+  it('cleans up and avoids setting initialized if disposed while initialize is in flight', async () => {
+    const unlisten = vi.fn()
+    let finishListen
+    api.listenToChatEvents.mockImplementationOnce(() => new Promise(resolve => { finishListen = resolve }))
+    const chat = useChatStore()
+
+    const pending = chat.initialize()
+    chat.dispose()
+    finishListen(unlisten)
+    await pending
+
+    expect(unlisten).toHaveBeenCalledTimes(1)
+    expect(chat.initialized).toBe(false)
+  })
+
   it('sends to the room captured at submit time, not the room active at completion', async () => {
     api.sendChatMessage.mockResolvedValue()
     const chat = useChatStore()

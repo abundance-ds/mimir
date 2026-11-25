@@ -75,6 +75,7 @@ export const useChatStore = defineStore('chat', () => {
   })
   const newChatRequest = ref(null)
   let initializePromise = null
+  let initializeGeneration = 0
   let unlisten = null
   let searchGeneration = 0
   let selectionGeneration = 0
@@ -102,16 +103,26 @@ export const useChatStore = defineStore('chat', () => {
   async function initialize() {
     if (initialized.value) return
     if (initializePromise) return initializePromise
+    const generation = ++initializeGeneration
     initializePromise = (async () => {
       error.value = ''
+      let cleanup = null
       try {
-        if (!unlisten) unlisten = await listenToChatEvents(onEvent)
+        if (!unlisten) {
+          cleanup = await listenToChatEvents(onEvent)
+          if (generation !== initializeGeneration) {
+            cleanup?.()
+            return
+          }
+          unlisten = cleanup
+        }
         const [nextStatus, nextConfig, nextTargets, nextMembers] = await Promise.all([
           chatStatus(),
           chatConfig(),
           listChatTargets(),
           listChatMembers(),
         ])
+        if (generation !== initializeGeneration) return
         status.value = nextStatus
         config.value = { ...DEFAULT_CHAT_CONFIG, ...nextConfig }
         targets.value = normalizedTargets(nextTargets)
@@ -123,18 +134,25 @@ export const useChatStore = defineStore('chat', () => {
         }
         if (config.value.enabled && activeTarget.value) {
           await setActiveChatTarget(activeTarget.value)
+          if (generation !== initializeGeneration) return
         }
         initialized.value = true
         void updateChatBadge(config.value.enabled ? unreadTotal.value : 0)
       } catch (cause) {
-        error.value = errorMessage(cause)
-        // Release the listener so a retry does not register a second one and
-        // process every event twice.
-        unlisten?.()
-        unlisten = null
+        if (cleanup) {
+          cleanup()
+          if (unlisten === cleanup) unlisten = null
+        }
+        if (generation === initializeGeneration) {
+          error.value = errorMessage(cause)
+          // Release the listener so a retry does not register a second one and
+          // process every event twice.
+          unlisten?.()
+          unlisten = null
+        }
         throw cause
       } finally {
-        initializePromise = null
+        if (generation === initializeGeneration) initializePromise = null
       }
     })()
     return initializePromise
@@ -482,6 +500,7 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function dispose() {
+    initializeGeneration += 1
     unlisten?.()
     unlisten = null
     initialized.value = false
