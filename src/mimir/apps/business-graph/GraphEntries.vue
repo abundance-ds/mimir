@@ -32,12 +32,12 @@
                 <span>{{ node.title || 'Untitled entry' }}</span>
               </button>
             </td>
-            <td class="graph-entry-kind" :title="kindLabel(node.kind)">{{ kindLabel(node.kind) }}</td>
-            <td class="graph-entry-project" :title="projectNames(node).join(', ') || 'No project'">
-              <span>{{ projectNames(node)[0] || '—' }}</span><small v-if="projectNames(node).length > 1">+{{ projectNames(node).length - 1 }}</small>
+            <td class="graph-entry-kind" :title="rowDisplay(node).kind">{{ rowDisplay(node).kind }}</td>
+            <td class="graph-entry-project" :title="rowDisplay(node).projectTitle">
+              <span>{{ rowDisplay(node).projectPrimary }}</span><small v-if="rowDisplay(node).projectExtra">+{{ rowDisplay(node).projectExtra }}</small>
             </td>
             <td v-for="field in ['created', 'updated']" :key="field" :class="`graph-entry-${field}`">
-              <time v-if="validDate(node[`${field}At`])" :datetime="node[`${field}At`]" :title="fullDate(node[`${field}At`])">{{ shortDate(node[`${field}At`]) }}</time>
+              <time v-if="rowDisplay(node)[field]" :datetime="node[`${field}At`]" :title="rowDisplay(node)[field].full">{{ rowDisplay(node)[field].short }}</time>
               <span v-else aria-label="No date">—</span>
             </td>
           </tr>
@@ -100,8 +100,30 @@ const projectOptions = computed(() => {
   return [...options, { value: NO_PROJECT, label: 'No project' }]
 })
 const hasFilters = computed(() => props.kinds.length > 0 || props.projectIds.length > 0)
-const projectLabels = computed(() => new Map(props.nodes.map(node => [node.id, entryProjects(node, props.projects).map(project => project.title)])))
-function projectNames(node) { return projectLabels.value.get(node.id) || [] }
+const rowMeta = computed(() => {
+  const today = new Date()
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  const todayStr = today.toDateString()
+  const yesterdayStr = yesterday.toDateString()
+  const todayYear = today.getFullYear()
+  const map = new Map()
+  for (const node of props.nodes) {
+    const names = entryProjects(node, props.projects).map(project => project.title)
+    map.set(node.id, {
+      kind: kindLabel(node.kind),
+      projectTitle: names.join(', ') || 'No project',
+      projectPrimary: names[0] || '—',
+      projectExtra: names.length > 1 ? names.length - 1 : 0,
+      created: formatDateInfo(node.createdAt, todayStr, yesterdayStr, todayYear),
+      updated: formatDateInfo(node.updatedAt, todayStr, yesterdayStr, todayYear),
+    })
+  }
+  return map
+})
+function rowDisplay(node) {
+  return rowMeta.value.get(node.id) || { kind: kindLabel(node.kind), projectTitle: 'No project', projectPrimary: '—', projectExtra: 0, created: null, updated: null }
+}
 function clearFilters() { emit('update:kinds', []); emit('update:projectIds', []) }
 function sortColumn(sortBy) {
   emit('sort', { sortBy, direction: sortBy === props.sortBy ? (props.direction === 'asc' ? 'desc' : 'asc') : undefined })
@@ -150,16 +172,20 @@ function onRowKeydown(event) {
     : Math.max(0, Math.min(props.nodes.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))
   if (props.nodes[next]) focusRow(props.nodes[next].id)
 }
-function validDate(value) { return Boolean(value) && !Number.isNaN(Date.parse(value)) }
 const dateFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' })
-function shortDate(value) {
-  const date = new Date(value), today = new Date(), yesterday = new Date()
-  yesterday.setDate(today.getDate() - 1)
-  if (date.toDateString() === today.toDateString()) return 'Today'
-  if (date.toDateString() === yesterday.toDateString()) return 'Yesterday'
-  return date.getFullYear() === today.getFullYear() ? dateFormat.format(date) : `${dateFormat.format(date)} ${date.getFullYear()}`
+function formatDateInfo(value, todayStr, yesterdayStr, todayYear) {
+  if (!value) return null
+  const ms = Date.parse(value)
+  if (Number.isNaN(ms)) return null
+  const date = new Date(ms)
+  const dateStr = date.toDateString()
+  const short = dateStr === todayStr
+    ? 'Today'
+    : dateStr === yesterdayStr
+      ? 'Yesterday'
+      : date.getFullYear() === todayYear ? dateFormat.format(date) : `${dateFormat.format(date)} ${date.getFullYear()}`
+  return { short, full: date.toLocaleString() }
 }
-function fullDate(value) { return new Date(value).toLocaleString() }
 defineExpose({ focusEdge, focusNode, closeMenus })
 </script>
 
@@ -177,7 +203,7 @@ defineExpose({ focusEdge, focusNode, closeMenus })
 .graph-entry-kind { width: 132px; }
 .graph-entry-project { width: 152px; }
 .graph-entry-created, .graph-entry-updated { width: 100px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.graph-entry-row { cursor: pointer; background: var(--color-surface); }
+.graph-entry-row { cursor: pointer; background: var(--color-surface); content-visibility: auto; contain-intrinsic-size: auto 32px; }
 .graph-entry-row td { height: 32px; color: var(--color-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .graph-entry-row .graph-entry-title { color: var(--color-ink); }
 .graph-entry-row:hover { background: var(--color-chrome-mid); }

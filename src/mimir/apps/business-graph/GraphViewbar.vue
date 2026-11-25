@@ -314,7 +314,7 @@
           data-graph-control="work-show-closed"
           class="graph-display-checkbox"
           @update:model-value="$emit('update:showClosedIssues', $event)"
-        >Show closed issues</GraphCheckbox>
+        >Show done and cancelled issues</GraphCheckbox>
         <GraphCheckbox
           v-if="view === 'board' && groupBy === 'project'"
           :model-value="showEmptyProjects"
@@ -405,7 +405,7 @@ const ownerViewAccessibleLabel = computed(() => {
 const displaySummary = computed(() => [
   optionLabel(props.groupOptions, props.groupBy),
   optionLabel(props.sortOptions, props.sortBy),
-  props.showClosedIssues ? 'Closed issues shown' : 'Closed issues hidden',
+  props.showClosedIssues ? 'Done and cancelled issues shown' : 'Done and cancelled issues hidden',
   props.view === 'board' && props.groupBy === 'project'
     ? (props.showEmptyProjects ? 'Empty projects shown' : 'Empty projects hidden') : '',
   props.view === 'board' && props.groupBy === 'status' && collapsedLabels.value.length

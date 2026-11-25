@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
   createGraphNode,
@@ -37,9 +37,9 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   const identity = useIdentityStore()
   const status = ref(null)
   const changedSources = ref(null)
-  const nodes = ref([])
-  const diagnostics = ref([])
-  const events = ref([])
+  const nodes = shallowRef([])
+  const diagnostics = shallowRef([])
+  const events = shallowRef([])
   const eventTotal = ref(0)
   const eventOffset = ref(0)
   const eventLimit = ref(EVENT_PAGE_SIZE)
@@ -58,18 +58,18 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     projects: 'board',
   })
   const searchQuery = ref('')
-  const searchResults = ref([])
+  const searchResults = shallowRef([])
   const searching = ref(false)
   const selectedNode = ref(null)
   const requestedNodeId = ref('')
   const requestedProjectWork = ref(null)
   const homeProjectId = ref('')
   const workProjectId = ref('')
-  const workProjectItems = ref([])
+  const workProjectItems = shallowRef([])
   const workProjectLoadedId = ref('')
   const workProjectLoading = ref(false)
   let workProjectGeneration = 0
-  const selectedNeighbors = ref([])
+  const selectedNeighbors = shallowRef([])
   const lastDeletion = ref(null)
   const projectRoot = ref('')
   const teamRoot = ref('')
@@ -82,11 +82,11 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   const graphOrder = ref({ sortBy: 'updated', direction: 'desc' })
   const graphSearchOrder = ref({ sortBy: 'relevance', direction: 'desc' })
   const graphProjectIds = ref([])
-  const graphProjects = ref([])
-  const graphCompanies = ref([])
+  const graphProjects = shallowRef([])
+  const graphCompanies = shallowRef([])
   const projectCompanies = computed(() => [...new Map([...graphCompanies.value, ...nodes.value.filter(node => node.kind === 'company')].map(node => [node.id, node])).values()])
   const projectFilters = ref({ status: '*', client: '', showClosed: false })
-  const graphItems = ref([])
+  const graphItems = shallowRef([])
   const graphTotal = ref(0)
   const searchHasMore = ref(false)
   const loadingMore = ref(false)
@@ -101,6 +101,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   let deletionTimer = null
   let lifecycleGeneration = 0
   let nodeLoadGeneration = 0
+  let inspectGeneration = 0
   let resettingSearchOrder = false
 
   const scopes = computed(() => status.value?.scopes || [])
@@ -206,12 +207,11 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       throw cause
     }
     loading.value = false
-    try {
-      await loadAuxiliary(generation)
-    } catch (cause) {
+    if (generation !== lifecycleGeneration) return false
+    void loadAuxiliary(generation).catch((cause) => {
       if (generation === lifecycleGeneration) error.value = errorMessage(cause)
-    }
-    return generation === lifecycleGeneration
+    })
+    return true
   }
 
   async function refresh({ quiet = false, reconcile = false } = {}) {
@@ -537,15 +537,20 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   }
 
   async function openNode(id) {
+    const generation = lifecycleGeneration
+    const request = ++inspectGeneration
     const node = await getGraphNode(id)
+    if (generation !== lifecycleGeneration || request !== inspectGeneration) return null
     if (!node) throw new Error(`Graph node not found: ${id}`)
     const neighbors = await graphNeighbors(id, { scopeIds: activeScopeIds.value })
+    if (generation !== lifecycleGeneration || request !== inspectGeneration) return null
     selectedNode.value = node
     selectedNeighbors.value = Array.isArray(neighbors) ? neighbors : []
     return node
   }
 
   function closeInspector() {
+    inspectGeneration += 1
     selectedNode.value = null
     selectedNeighbors.value = []
   }
@@ -736,6 +741,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     graphAvailableKinds.value = []
     lifecycleGeneration += 1
     nodeLoadGeneration += 1
+    inspectGeneration += 1
     changedSources.value = null
     loading.value = false
     refreshing.value = false
@@ -785,10 +791,19 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   async function reloadSelected() {
     const id = selectedNode.value?.id
     if (!id) return
+    const generation = lifecycleGeneration
+    const request = ++inspectGeneration
     const [node, neighbors] = await Promise.all([
       getGraphNode(id),
       graphNeighbors(id, { scopeIds: activeScopeIds.value }),
     ])
+    if (
+      generation !== lifecycleGeneration
+      || request !== inspectGeneration
+      || selectedNode.value?.id !== id
+    ) {
+      return
+    }
     if (!node) {
       closeInspector()
       return
@@ -838,8 +853,13 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       sourcePath: node.provenance?.sourcePath,
     }
     const index = nodes.value.findIndex(item => item.id === node.id)
-    if (index >= 0) nodes.value.splice(index, 1, summary)
-    else nodes.value.unshift(summary)
+    if (index >= 0) {
+      const next = [...nodes.value]
+      next[index] = summary
+      nodes.value = next
+    } else {
+      nodes.value = [summary, ...nodes.value]
+    }
   }
 
   return {

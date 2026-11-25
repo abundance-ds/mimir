@@ -246,62 +246,57 @@ fn find(runtime: &GraphRuntime, input: Value) -> Result<NativeExecution, ToolErr
         }
         candidates.extend(std::mem::take(&mut result.items));
     }
-    let scores = query_text.map(|text| {
-        runtime
-            .search(text, &query.scope_ids, 100)
-            .map_err(internal_error)
-            .map(|items| {
-                items
-                    .into_iter()
-                    .map(|item| (item.node.id, item.score))
-                    .collect::<std::collections::HashMap<_, _>>()
-            })
-    });
-    let scores = match scores {
-        Some(result) => Some(result?),
-        None => None,
-    };
-    let candidates = candidates
-        .into_iter()
-        .map(|node| {
-            let relations = if relation.is_some() || target_id.is_some() {
-                runtime
-                    .effective_relations(&node.id)
-                    .map_err(internal_error)?
-            } else {
-                Vec::new()
-            };
-            Ok((node, relations))
-        })
-        .collect::<Result<Vec<_>, ToolError>>()?;
-    let mut items = candidates
-        .into_iter()
-        .filter(|(node, relations)| {
-            scores
-                .as_ref()
-                .is_none_or(|scores| scores.contains_key(&node.id))
-                && relation.is_none_or(|expected| {
-                    relations.iter().any(|edge| {
-                        edge.relation == expected
-                            && target_id.is_none_or(|target| edge.target == target)
-                    })
+    let mut filtered = Vec::new();
+    for node in candidates {
+        if updated_after.is_some_and(|after| node.updated_at.as_str() < after)
+            || updated_before.is_some_and(|before| node.updated_at.as_str() > before)
+        {
+            continue;
+        }
+        if relation.is_some() || target_id.is_some() {
+            let relations = runtime
+                .effective_relations(&node.id)
+                .map_err(internal_error)?;
+            let matches_relation = relation.is_none_or(|expected| {
+                relations.iter().any(|edge| {
+                    edge.relation == expected
+                        && target_id.is_none_or(|target| edge.target == target)
                 })
-                && (relation.is_some()
-                    || target_id
-                        .is_none_or(|target| relations.iter().any(|edge| edge.target == target)))
-                && updated_after.is_none_or(|after| node.updated_at.as_str() >= after)
-                && updated_before.is_none_or(|before| node.updated_at.as_str() <= before)
-        })
-        .map(|(node, _)| node)
-        .collect::<Vec<_>>();
-    if let Some(scores) = scores.as_ref() {
-        items.sort_by(|left, right| {
-            scores[&right.id]
-                .cmp(&scores[&left.id])
-                .then_with(|| right.updated_at.cmp(&left.updated_at))
-                .then_with(|| left.id.cmp(&right.id))
-        });
+            }) && (relation.is_some()
+                || target_id
+                    .is_none_or(|target| relations.iter().any(|edge| edge.target == target)));
+            if !matches_relation {
+                continue;
+            }
+        }
+        filtered.push(node);
     }
+    let items = if let Some(text) = query_text {
+        let terms = crate::business_graph::store::search_terms(text);
+        if terms.is_empty() {
+            Vec::new()
+        } else {
+            let mut scored = Vec::new();
+            for node in filtered {
+                let Some(full_node) = runtime.get(&node.id).map_err(internal_error)? else {
+                    continue;
+                };
+                let score = crate::business_graph::store::search_score(&full_node, &terms, text);
+                if score > 0 {
+                    scored.push((node, score));
+                }
+            }
+            scored.sort_by(|(left, left_score), (right, right_score)| {
+                right_score
+                    .cmp(left_score)
+                    .then_with(|| right.updated_at.cmp(&left.updated_at))
+                    .then_with(|| left.id.cmp(&right.id))
+            });
+            scored.into_iter().map(|(node, _)| node).collect::<Vec<_>>()
+        }
+    } else {
+        filtered
+    };
     let total = items.len();
     let items = items
         .into_iter()
@@ -592,4 +587,78 @@ fn graph_update_properties() -> Value {
             "description": "Replaces whole property values, including arrays/objects. Timesheet: preserve other rows, IDs and unknown fields; invoice: nonempty reference string (absent=Open)." },
         "removeProperties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
     })
+}
+
+#[cfg(test)]
+mod graph_find_tests {
+    use super::*;
+    use crate::business_graph::{GraphScopeKind, GraphSourceRoot};
+    use std::fs;
+    use tempfile::TempDir;
+
+    #[test]
+    fn graph_find_applies_filters_before_truncating_text_matches() {
+        let root = TempDir::new().unwrap();
+        let graph_dir = root.path().join("graph");
+        fs::create_dir_all(&graph_dir).unwrap();
+
+        // Create 120 high-scoring notes matching "alpha" in the title (more than
+        // MAX_SEARCH_LIMIT = 100) so an unfiltered top-100 search would exclude
+        // lower-scoring filtered issues.
+        for i in 0..120 {
+            fs::write(
+                graph_dir.join(format!("note-{i:03}.md")),
+                format!(
+                    "---\ntitle: alpha\ntype: note\nupdated: \"2026-08-01T12:00:00Z\"\n---\nNote {i}."
+                ),
+            )
+            .unwrap();
+        }
+        fs::write(
+            graph_dir.join("target-project.md"),
+            "---\ntitle: Target\ntype: project\n---\n",
+        )
+        .unwrap();
+        for i in 0..3 {
+            fs::write(
+                graph_dir.join(format!("issue-{i}.md")),
+                format!(
+                    "---\ntitle: Task {i}\ntype: issue\nstatus: review\ntags: [urgent]\nlinks: [\"part_of target-project\"]\nupdated: \"2026-07-15T10:00:00Z\"\n---\nMentions alpha in body."
+                ),
+            )
+            .unwrap();
+        }
+
+        let runtime = GraphRuntime::from_roots(vec![GraphSourceRoot::new(
+            "project:test",
+            GraphScopeKind::Project,
+            root.path(),
+        )]);
+
+        let found = find(
+            &runtime,
+            json!({
+                "query": "alpha",
+                "kinds": ["issue"],
+                "status": "review",
+                "tags": ["urgent"],
+                "relation": "part_of",
+                "targetId": "target-project",
+                "updatedAfter": "2026-07-01T00:00:00Z",
+                "updatedBefore": "2026-07-31T23:59:59Z",
+                "limit": 10
+            }),
+        )
+        .unwrap()
+        .value;
+
+        assert_eq!(found["total"], 3);
+        let ids = found["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["issue-0", "issue-1", "issue-2"]);
+    }
 }

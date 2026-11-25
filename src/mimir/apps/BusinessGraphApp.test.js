@@ -205,12 +205,12 @@ describe('BusinessGraphApp', () => {
   it('routes cards to Editor documents while keeping the board in place', async () => {
     const wrapper = render()
     await flushPromises()
-    expect(wrapper.findAll('[data-board-column]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-board-column]')).toHaveLength(7)
     expect(wrapper.findAll('[data-graph-section]').map(tab => tab.text())).toEqual(['Home', 'Work', 'Projects', 'Graph'])
     await wrapper.get('[data-board-card="issue-1"]').trigger('click')
     expect(wrapper.emitted('openGraphNode')).toEqual([[{ id: 'issue-1' }]])
     expect(wrapper.find('[data-graph-inspector]').exists()).toBe(false)
-    expect(wrapper.findAll('[data-board-column]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-board-column]')).toHaveLength(7)
     expect(getGraphNode).not.toHaveBeenCalled()
     await wrapper.get('[data-graph-section="all"]').trigger('click')
     await wrapper.get('[data-graph-node="project-alpha"]').trigger('click')
@@ -407,7 +407,7 @@ describe('BusinessGraphApp', () => {
 
     expect(wrapper.get('[data-board-column="backlog"]')
       .attributes('data-board-column-collapsed')).toBe('true')
-    expect(wrapper.findAll('[data-board-column]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-board-column]')).toHaveLength(7)
     wrapper.unmount()
   })
 
@@ -933,9 +933,20 @@ describe('BusinessGraphApp', () => {
     const graph = useBusinessGraphStore()
     expect(wrapper.findAll('[data-board-card]')).toHaveLength(2)
     expect(wrapper.get('[data-board-column="done"]').findAll('[data-board-card]')).toHaveLength(0)
-    expect(wrapper.find('[data-board-column="cancelled"]').exists()).toBe(false)
+    expect(wrapper.get('[data-board-column="cancelled"]').findAll('[data-board-card]')).toHaveLength(0)
 
     await wrapper.get('[data-graph-display-trigger]').trigger('click')
+    const showClosed = wrapper.get('[data-graph-control="work-show-closed"]')
+    expect(showClosed.text()).toBe('Show done and cancelled issues')
+    expect(showClosed.attributes('aria-checked')).toBe('false')
+    await wrapper.get('[data-board-columns-trigger]').trigger('click')
+    const cancelledControl = new DOMWrapper(document.querySelector('[data-graph-control="board-column-cancelled"]'))
+    await cancelledControl.trigger('click')
+    expect(wrapper.get('[data-board-column="cancelled"]').attributes('data-board-column-collapsed')).toBe('true')
+    await cancelledControl.trigger('click')
+    expect(wrapper.get('[data-board-column="cancelled"]').attributes('data-board-column-collapsed')).toBeUndefined()
+    expect(showClosed.attributes('aria-checked')).toBe('false')
+    await wrapper.get('[data-board-columns-trigger]').trigger('click')
     await wrapper.get('[data-board-group]').trigger('click')
     document.querySelector('[data-graph-select-option="project"]').click()
     await flushPromises()
@@ -965,16 +976,19 @@ describe('BusinessGraphApp', () => {
     wrapper.unmount()
   })
 
-  it('hides an issue dropped in Done and restores it with revision-safe Undo', async () => {
+  it.each(['done', 'cancelled'])('hides an issue dropped in %s and restores it with revision-safe Undo', async status => {
     const wrapper = render()
     await flushPromises()
-    const column = wrapper.get('[data-board-column="done"]').element
+    const column = wrapper.get(`[data-board-column="${status}"]`).element
     document.elementFromPoint = vi.fn(() => column)
     await wrapper.get('[data-board-card="issue-1"]')
       .trigger('pointerdown', { button: 0, clientX: 0, clientY: 0 })
     document.dispatchEvent(Object.assign(new Event('pointermove'), { clientX: 200, clientY: 200 }))
     document.dispatchEvent(new Event('pointerup'))
     await flushPromises()
+    expect(updateGraphNode).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'issue-1', setProperties: expect.objectContaining({ status }),
+    }))
     expect(wrapper.find('[data-board-card="issue-1"]').exists()).toBe(false)
     expect(wrapper.get('[data-graph-close-undo]').text()).toContain('Closed “Extract evidence”')
     await wrapper.get('[data-graph-control="undo-close-issues"]').trigger('click')
@@ -1227,7 +1241,7 @@ describe('BusinessGraphApp', () => {
     await flushPromises()
     expect(columnsReset.attributes('disabled')).toBeUndefined()
     expect(columnsReset.attributes('aria-label')).toContain('Plan')
-    expect(wrapper.findAll('[data-board-column]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-board-column]')).toHaveLength(7)
     expect(wrapper.get('[data-board-column="plan"]').attributes('data-board-column-collapsed'))
       .toBe('true')
     expect(wrapper.get('[data-board-expand="plan"]').text()).toContain('1')
@@ -1240,7 +1254,7 @@ describe('BusinessGraphApp', () => {
     await flushPromises()
     await columnsReset.trigger('click')
     expect(columnsReset.attributes('disabled')).toBeDefined()
-    expect(wrapper.findAll('[data-board-column]')).toHaveLength(6)
+    expect(wrapper.findAll('[data-board-column]')).toHaveLength(7)
     expect(wrapper.get('[data-board-column="plan"]').attributes('data-board-column-collapsed'))
       .toBeUndefined()
     wrapper.unmount()

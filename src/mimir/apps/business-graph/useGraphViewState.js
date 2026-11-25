@@ -71,10 +71,9 @@ export function useGraphViewState({ graph, settings }) {
     assignee: assigneeFilter.value,
     showClosed: showClosedIssues.value,
   }))
-  // Keep Done as a drop target. Cancelled has a column when closed work is shown.
-  const boardStatuses = computed(() => BOARD_STATUSES.filter(status => (
-    showClosedIssues.value || status.id !== 'cancelled'
-  )))
+  // Closed issue visibility filters cards, not columns or their collapse controls.
+  // Keep both Done and Cancelled available as drop targets.
+  const boardStatuses = computed(() => BOARD_STATUSES)
   // Columns follow task filters, but search only filters cards within them.
   const unsearchedWorkIssues = computed(() => filterWorkIssues(
     graph.workIssues, graph.projects, workFilters.value,
@@ -118,7 +117,7 @@ export function useGraphViewState({ graph, settings }) {
     if (graph.section === 'work') {
       return showClosedIssues.value
         ? 'Clear search or filters, include another scope, or create an issue.'
-        : 'Clear search or filters, or enable Show closed issues in Display.'
+        : 'Clear search or filters, or enable Show done and cancelled issues in Display.'
     }
     if (graph.graphKinds.length || graph.graphProjectIds.length) return 'Clear a filter or change the search.'
     return graph.searchQuery

@@ -73,10 +73,10 @@
             :data-board-row="issue.id"
             :data-drop-before="dropTarget?.beforeId === issue.id ? 'true' : undefined"
             :aria-label="rowLabel(issue, column)"
-            :aria-selected="selectedIds.includes(issue.id)"
+            :aria-selected="selectedIdSet.has(issue.id)"
             class="board-row"
             :class="{
-              'board-row-selected': selectedIds.includes(issue.id),
+              'board-row-selected': selectedIdSet.has(issue.id),
               'board-row-dragging': draggedId === issue.id,
               'board-row-drop-before': dropTarget?.beforeId === issue.id,
             }"
@@ -84,16 +84,16 @@
             @click="selectOrOpen($event, issue, column.id, index)"
             @keydown="onRowKeydown($event, issue, column.id, index)"
           >
-            <span class="board-row-title" :title="issue.title || 'Untitled issue'">
-              {{ issue.title || 'Untitled issue' }}
+            <span class="board-row-title" :title="issueDisplay(issue).title">
+              {{ issueDisplay(issue).title }}
             </span>
             <span
-              v-if="assignee(issue)"
+              v-if="issueDisplay(issue).owner"
               class="board-row-owner"
-              :class="{ 'board-row-owner-self': assignee(issue).self }"
-              :title="assignee(issue).self ? 'Assigned to you' : `Assigned to ${assignee(issue).name}`"
+              :class="{ 'board-row-owner-self': issueDisplay(issue).owner.self }"
+              :title="issueDisplay(issue).owner.self ? 'Assigned to you' : `Assigned to ${issueDisplay(issue).owner.name}`"
             >
-              {{ assignee(issue).label }}
+              {{ issueDisplay(issue).owner.label }}
             </span>
 
             <span class="board-row-context">
@@ -111,11 +111,11 @@
                 @update:model-value="setStatus(issue, $event)"
               />
               <span
-                v-else-if="!hideProject && projectLabel(issue)"
+                v-else-if="!hideProject && issueDisplay(issue).project"
                 class="meta-project"
-                :title="projectLabel(issue)"
+                :title="issueDisplay(issue).project"
               >
-                {{ projectLabel(issue) }}
+                {{ issueDisplay(issue).project }}
               </span>
             </span>
 
@@ -126,42 +126,42 @@
                 :data-graph-control="`card-due-${issue.id}`"
                 variant="row"
                 class="meta-due"
-                :class="`due-${due(issue).state}`"
-                :aria-label="dueAccessibleLabel(issue)"
+                :class="`due-${issueDisplay(issue).due.state}`"
+                :aria-label="issueDisplay(issue).dueAria"
                 @click.stop
                 @update:model-value="patchDue(issue, $event)"
               >
                 <template #trigger>
                   <IconCalendar v-if="!issue.dueDate" :size="12" aria-hidden="true" />
-                  <template v-else>{{ due(issue).label }}</template>
+                  <template v-else>{{ issueDisplay(issue).due.label }}</template>
                 </template>
               </GraphDatePicker>
               <span
-                v-if="waitingReason(issue)"
+                v-if="issueDisplay(issue).waiting"
                 class="meta-waiting"
-                :title="`Waiting for ${waitingReason(issue)}`"
+                :title="`Waiting for ${issueDisplay(issue).waiting}`"
               >
-                <span class="meta-key">waiting for</span> {{ waitingReason(issue) }}
+                <span class="meta-key">waiting for</span> {{ issueDisplay(issue).waiting }}
               </span>
             </span>
 
             <GraphSelect
-              :model-value="issue.priority || 'normal'"
+              :model-value="issueDisplay(issue).priority"
               :options="priorities"
               variant="row"
               class="board-priority"
-              :class="`priority-${issue.priority || 'normal'}`"
+              :class="`priority-${issueDisplay(issue).priority}`"
               :chevron="false"
               :data-card-priority="issue.id"
               :data-graph-control="`card-priority-${issue.id}`"
-              :aria-label="`${human(issue.priority || 'normal')} priority for ${issue.title || 'issue'}`"
+              :aria-label="`${issueDisplay(issue).priorityText} priority for ${issue.title || 'issue'}`"
               :menu-min-width="132"
               @click.stop
               @update:model-value="setPriority(issue, $event)"
             >
               <template #trigger>
                 <component
-                  :is="priorityIcons[issue.priority || 'normal']"
+                  :is="priorityIcons[issueDisplay(issue).priority]"
                   :size="17"
                   :stroke-width="issue.priority === 'urgent' ? 2.5 : 2.1"
                 />
@@ -249,6 +249,7 @@ const emit = defineEmits([
 ])
 const board = ref(null)
 const selectedIds = ref([])
+const selectedIdSet = computed(() => new Set(selectedIds.value))
 const selectionAnchor = ref(null)
 
 // A filter must never leave hidden cards in a bulk action or range selection.
@@ -309,6 +310,39 @@ const grouped = computed(() => Object.fromEntries(
   ]),
 ))
 const byId = computed(() => new Map(props.nodes.map(node => [node.id, node])))
+const issueMeta = computed(() => {
+  const map = new Map()
+  const nodesById = byId.value
+  const selfId = props.selfId
+  for (const issue of props.issues) {
+    map.set(issue.id, buildIssueDisplay(issue, nodesById, selfId))
+  }
+  return map
+})
+
+function buildIssueDisplay(issue, nodesById, selfId) {
+  const title = issue.title || 'Untitled issue'
+  const priority = issue.priority || 'normal'
+  const priorityText = human(priority)
+  const owner = assigneeDisplay(issue, { byId: nodesById, selfId })
+  const due = dueInfo(issue.dueDate)
+  const waiting = waitingReason(issue)
+  let project = ''
+  if (issue.projectId) {
+    const node = nodesById.get(issue.projectId)
+    if (node?.kind === 'project') {
+      project = node.title || node.slug || node.properties?.slug || 'Untitled project'
+    }
+  }
+  const dueAria = due.state === 'none'
+    ? `Due date for ${issue.title || 'issue'}. No date set`
+    : `Due date for ${issue.title || 'issue'}. ${due.label}`
+  return { title, priority, priorityText, owner, due, dueAria, waiting, project }
+}
+
+function issueDisplay(issue) {
+  return issueMeta.value.get(issue.id) || buildIssueDisplay(issue, byId.value, props.selfId)
+}
 
 function isCollapsed(columnId) {
   return props.groupBy === 'status' && props.collapsedStatuses.includes(columnId)
@@ -458,8 +492,8 @@ function applyPatch(issue, setProperties) {
 }
 
 function selectedIssues(fallback) {
-  if (!selectedIds.value.includes(fallback.id)) return [fallback]
-  const selected = props.issues.filter(issue => selectedIds.value.includes(issue.id))
+  if (!selectedIdSet.value.has(fallback.id)) return [fallback]
+  const selected = props.issues.filter(issue => selectedIdSet.value.has(issue.id))
   return selected.length ? selected : [fallback]
 }
 
@@ -471,40 +505,15 @@ function patchDue(issue, value) {
   })
 }
 
-function projectLabel(issue) {
-  if (!issue.projectId) return ''
-  const project = byId.value.get(issue.projectId)
-  return project?.kind === 'project'
-    ? project.title || project.slug || project.properties?.slug || 'Untitled project'
-    : ''
-}
-
-function assignee(issue) {
-  return assigneeDisplay(issue, { byId: byId.value, selfId: props.selfId })
-}
-
-function due(issue) {
-  return dueInfo(issue.dueDate)
-}
-
-function dueAccessibleLabel(issue) {
-  const info = due(issue)
-  const title = issue.title || 'issue'
-  return info.state === 'none'
-    ? `Due date for ${title}. No date set`
-    : `Due date for ${title}. ${info.label}`
-}
-
 function rowLabel(issue, column) {
-  const owner = assignee(issue)
-  const reason = waitingReason(issue)
+  const meta = issueDisplay(issue)
   return [
-    issue.title || 'Untitled issue',
-    `${human(issue.priority || 'normal')} priority`,
+    meta.title,
+    `${meta.priorityText} priority`,
     `in ${column.label}`,
-    due(issue).label || 'no due date',
-    reason ? `waiting for ${reason}` : '',
-    owner ? (owner.self ? 'assigned to you' : `assigned to ${owner.name}`) : '',
+    meta.due.label || 'no due date',
+    meta.waiting ? `waiting for ${meta.waiting}` : '',
+    meta.owner ? (meta.owner.self ? 'assigned to you' : `assigned to ${meta.owner.name}`) : '',
     'P cycles priority, D sets due date, arrows move',
   ].filter(Boolean).join('. ')
 }
@@ -680,6 +689,8 @@ function human(value) {
   padding: 6px 9px 6px 10px;
   color: var(--color-ink);
   text-align: left;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 84px;
 }
 
 .board-row:hover {

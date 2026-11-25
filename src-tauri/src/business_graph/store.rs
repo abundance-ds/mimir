@@ -1370,6 +1370,45 @@ fn validate_mutation(node: &GraphNode) -> Result<(), GraphMutationError> {
     Ok(())
 }
 
+fn load_markdown_file(
+    root: &GraphSourceRoot,
+    source_format: GraphSourceFormat,
+    path: &Path,
+) -> (Option<GraphNode>, Vec<GraphDiagnostic>) {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) => {
+            return (
+                None,
+                vec![GraphDiagnostic::error(
+                    "source-file-unreadable",
+                    format!(
+                        "Could not read graph source '{}': {}",
+                        path.display(),
+                        error
+                    ),
+                    Some(path.to_string_lossy().into_owned()),
+                )],
+            );
+        }
+    };
+    match parse_graph_markdown(path, &root.scope_id, root.scope_kind, source_format, &raw) {
+        Ok(parsed) => (Some(parsed.node), parsed.diagnostics),
+        Err(error) => (
+            None,
+            vec![GraphDiagnostic::error(
+                "source-file-invalid",
+                format!(
+                    "Could not load graph source '{}': {}",
+                    path.display(),
+                    error
+                ),
+                Some(path.to_string_lossy().into_owned()),
+            )],
+        ),
+    }
+}
+
 fn load_directory(
     root: &GraphSourceRoot,
     directory: &Path,
@@ -1405,41 +1444,57 @@ fn load_directory(
         .collect::<Vec<PathBuf>>();
     paths.sort();
 
-    for path in paths {
-        let raw = match fs::read_to_string(&path) {
-            Ok(raw) => raw,
-            Err(error) => {
-                diagnostics.push(GraphDiagnostic::error(
-                    "source-file-unreadable",
-                    format!(
-                        "Could not read graph source '{}': {}",
-                        path.display(),
-                        error
-                    ),
-                    Some(path.to_string_lossy().into_owned()),
-                ));
-                continue;
+    let workers = if paths.len() > 16 {
+        std::thread::available_parallelism()
+            .map(usize::from)
+            .unwrap_or(1)
+            .min(paths.len())
+    } else {
+        1
+    };
+
+    if workers <= 1 {
+        for path in &paths {
+            let (node, mut file_diagnostics) = load_markdown_file(root, source_format, path);
+            diagnostics.append(&mut file_diagnostics);
+            if let Some(node) = node {
+                nodes.push(node);
             }
-        };
-        match parse_graph_markdown(&path, &root.scope_id, root.scope_kind, source_format, &raw) {
-            Ok(mut parsed) => {
-                diagnostics.append(&mut parsed.diagnostics);
-                nodes.push(parsed.node);
+        }
+        return;
+    }
+
+    let chunk_size = paths.len().div_ceil(workers);
+    let chunk_results: Vec<Vec<(Option<GraphNode>, Vec<GraphDiagnostic>)>> =
+        std::thread::scope(|scope| {
+            let handles = paths
+                .chunks(chunk_size)
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|path| load_markdown_file(root, source_format, path))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect::<Vec<_>>();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("graph load worker panicked"))
+                .collect()
+        });
+
+    for chunk in chunk_results {
+        for (node, mut file_diagnostics) in chunk {
+            diagnostics.append(&mut file_diagnostics);
+            if let Some(node) = node {
+                nodes.push(node);
             }
-            Err(error) => diagnostics.push(GraphDiagnostic::error(
-                "source-file-invalid",
-                format!(
-                    "Could not load graph source '{}': {}",
-                    path.display(),
-                    error
-                ),
-                Some(path.to_string_lossy().into_owned()),
-            )),
         }
     }
 }
 
-fn search_terms(query: &str) -> Vec<String> {
+pub(crate) fn search_terms(query: &str) -> Vec<String> {
     query
         .split(|character: char| !character.is_alphanumeric())
         .filter(|term| !term.is_empty())
@@ -1447,7 +1502,7 @@ fn search_terms(query: &str) -> Vec<String> {
         .collect()
 }
 
-fn search_score(node: &GraphNode, terms: &[String], query: &str) -> u32 {
+pub(crate) fn search_score(node: &GraphNode, terms: &[String], query: &str) -> u32 {
     let id = node.id.to_lowercase();
     let title = node.title.to_lowercase();
     let summary = node.summary.to_lowercase();
@@ -2908,5 +2963,57 @@ mod tests {
             allocate_id(&store, Some("jon"), "person", "Jon").unwrap(),
             "jon"
         );
+    }
+
+    #[test]
+    fn parallel_load_directory_preserves_deterministic_order_of_nodes_and_diagnostics() {
+        let root_dir = TempDir::new().unwrap();
+        let graph_dir = root_dir.path().join("graph");
+        fs::create_dir_all(&graph_dir).unwrap();
+
+        for i in 0..32 {
+            let name = format!("item-{i:02}.md");
+            let content = if i % 7 == 0 {
+                // Malformed YAML frontmatter to exercise error diagnostics in parallel chunks.
+                "---\ntitle: [unterminated\n---\nbody".to_string()
+            } else {
+                format!("---\ntitle: Item {i:02}\ntype: note\n---\nBody {i:02}")
+            };
+            fs::write(graph_dir.join(name), content).unwrap();
+        }
+
+        let source_root = GraphSourceRoot::new("project:test", GraphScopeKind::Project, root_dir.path());
+        let mut nodes = Vec::new();
+        let mut diagnostics = Vec::new();
+        load_directory(
+            &source_root,
+            &graph_dir,
+            GraphSourceFormat::Graph,
+            &mut nodes,
+            &mut diagnostics,
+        );
+
+        let expected_ids = (0..32)
+            .filter(|i| i % 7 != 0)
+            .map(|i| format!("item-{i:02}"))
+            .collect::<Vec<_>>();
+        let actual_ids = nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>();
+        assert_eq!(actual_ids, expected_ids);
+
+        let expected_diag_files = (0..32)
+            .filter(|i| i % 7 == 0)
+            .map(|i| format!("item-{i:02}.md"))
+            .collect::<Vec<_>>();
+        let actual_diag_files = diagnostics
+            .iter()
+            .map(|diag| {
+                Path::new(diag.source_path.as_deref().unwrap())
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actual_diag_files, expected_diag_files);
     }
 }

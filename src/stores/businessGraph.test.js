@@ -749,4 +749,42 @@ describe('business graph store', () => {
     expect(store.selectedNode.id).toBe('issue-1')
     expect(store.nodes.find(node => node.id === 'project-alpha').status).toBe('in-progress')
   })
+
+  it('resolves start once core nodes load without blocking on auxiliary diagnostics and history', async () => {
+    let finishDiagnostics
+    vi.mocked(graphDiagnostics).mockReturnValueOnce(new Promise(resolve => { finishDiagnostics = resolve }))
+    const store = useBusinessGraphStore()
+
+    await expect(store.start('/alpha')).resolves.toBe(true)
+    expect(store.loading).toBe(false)
+    expect(store.nodes).toEqual(summaries)
+
+    finishDiagnostics([{ message: 'Warn' }])
+    await vi.waitFor(() => expect(store.diagnostics).toEqual([{ message: 'Warn' }]))
+  })
+
+  it('discards stale openNode and reloadSelected responses when the inspector closes or switches', async () => {
+    const store = useBusinessGraphStore()
+    await store.start('/alpha')
+
+    let finishFirstOpen
+    vi.mocked(getGraphNode).mockImplementationOnce(() => new Promise(resolve => { finishFirstOpen = resolve }))
+    const opening = store.openNode('issue-1')
+    store.closeInspector()
+    finishFirstOpen({ id: 'issue-1', title: 'Stale open' })
+    await expect(opening).resolves.toBeNull()
+    expect(store.selectedNode).toBeNull()
+
+    await store.openNode('issue-1')
+    expect(store.selectedNode.id).toBe('issue-1')
+
+    let finishReload
+    vi.mocked(getGraphNode).mockImplementationOnce(() => new Promise(resolve => { finishReload = resolve }))
+    const reloading = store.refresh({ quiet: true })
+    await vi.waitFor(() => expect(finishReload).toBeTypeOf('function'))
+    await store.openNode('project-alpha')
+    finishReload({ id: 'issue-1', title: 'Stale reload' })
+    await reloading
+    expect(store.selectedNode.id).toBe('project-alpha')
+  })
 })

@@ -32,8 +32,8 @@ describe('Work closed issue visibility', () => {
     expect(state.showEmptyProjects.value).toBe(false)
     expect(state.boardIssues.value.map(issue => issue.id)).toEqual(['active'])
     expect(state.boardStatuses.value.map(status => status.id)).toContain('done')
-    expect(state.boardStatuses.value.map(status => status.id)).not.toContain('cancelled')
-    expect(state.emptyCopy.value).toContain('Show closed issues in Display')
+    expect(state.boardStatuses.value.map(status => status.id)).toContain('cancelled')
+    expect(state.emptyCopy.value).toContain('Show done and cancelled issues in Display')
   })
 
   it('pins the current workspace project once and follows workspace changes without changing the filter', () => {
