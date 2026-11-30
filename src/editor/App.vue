@@ -1023,11 +1023,15 @@ const externalFileSync = useExternalFileSync({
   fileManager,
   readFile,
   ignorePath: path => Boolean(scratchpadEditor.store.entries[path] || openFiles.value.some(file => file.path === path && file.meta?.scratchpad)),
-  onReloaded: (file) => {
+  onReloaded: (file, workspaceReturn) => {
     if (fileManager.currentFile !== file) return
-    if (visibleDiffActive.value) diffStore.deactivate()
+    if (!workspaceReturn && visibleDiffActive.value) diffStore.deactivate()
     syncOpenFileSnapshot()
   },
+})
+
+watch(() => fileManager.workspaceScope, (workspace) => {
+  if (window.__TAURI_INTERNALS__) void externalFileSync.refreshWorkspace(workspace)
 })
 
 const editorSession = useEditorSessionLifecycle({

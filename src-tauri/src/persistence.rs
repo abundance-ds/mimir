@@ -100,7 +100,17 @@ where
 
 /// Atomically replace `path` with already-serialized bytes.
 pub fn write_bytes_atomic(path: impl AsRef<Path>, contents: &[u8]) -> Result<(), PersistenceError> {
-    write_bytes_atomic_inner(path.as_ref(), contents, false, false)
+    write_bytes_atomic_inner(path.as_ref(), contents, false, false, None)
+}
+
+/// Capture metadata from the completed temporary file before publishing it.
+pub fn write_bytes_atomic_with_metadata(
+    path: &Path,
+    contents: &[u8],
+) -> Result<Option<fs::Metadata>, PersistenceError> {
+    let mut metadata = None;
+    write_bytes_atomic_inner(path, contents, false, false, Some(&mut metadata))?;
+    Ok(metadata)
 }
 
 /// Atomically replace a secret file and enforce owner-only permissions on
@@ -109,7 +119,7 @@ pub fn write_secret_bytes_atomic(
     path: impl AsRef<Path>,
     contents: &[u8],
 ) -> Result<(), PersistenceError> {
-    write_bytes_atomic_inner(path.as_ref(), contents, true, false)
+    write_bytes_atomic_inner(path.as_ref(), contents, true, false, None)
 }
 
 /// Atomically replace a private file and keep both it and its immediate
@@ -122,7 +132,7 @@ pub fn write_private_bytes_atomic(
     path: impl AsRef<Path>,
     contents: &[u8],
 ) -> Result<(), PersistenceError> {
-    write_bytes_atomic_inner(path.as_ref(), contents, true, true)
+    write_bytes_atomic_inner(path.as_ref(), contents, true, true, None)
 }
 
 /// Serialize `value` as pretty JSON and atomically replace an owner-only file.
@@ -148,6 +158,7 @@ fn write_bytes_atomic_inner(
     contents: &[u8],
     owner_only: bool,
     private_parent: bool,
+    metadata: Option<&mut Option<fs::Metadata>>,
 ) -> Result<(), PersistenceError> {
     validate_file_name(path)?;
 
@@ -230,6 +241,9 @@ fn write_bytes_atomic_inner(
 
     // Closing before rename is required on platforms that do not permit a
     // rename while the source file still has an open handle.
+    if let Some(metadata) = metadata {
+        *metadata = pending.file_mut().metadata().ok();
+    }
     pending.close();
     fs::rename(pending.path(), path)
         .map_err(|source| io_error("atomically replace persistence file at", path, source))?;

@@ -59,6 +59,45 @@ async function setup({ embedded = true, attachTo } = {}) {
 }
 
 describe('document lifecycle with the real editor', () => {
+  it('checks only open saved text tabs on project return and displays an edit made while away', async () => {
+    const { files, wrapper, surface, open } = await setup()
+    const target = '/work/abstract.md'
+    const disk = new Map([[target, 'Original'], ['/work/clean.md', 'Same']])
+    io.read.mockImplementation(async (path, snapshot, knownStamp) => {
+      const text = disk.get(path) ?? 'Other'
+      // Each distinct fixture text represents a distinct native metadata stamp.
+      snapshot.diskStamp = text
+      return knownStamp === text ? null : text
+    })
+    await open(target)
+    const originalId = files.currentFile.id
+    await open('/work/clean.md')
+    await open('/work/draft.md')
+    files.updateContent('Unsaved')
+    await open('/work/closed.md')
+    files.closeFile(files.activeFileIndex)
+    await open(target)
+    await wrapper.setProps({ workspacePath: '/other', workspacePaths: ['/work', '/other'] })
+    await open('/other/note.md')
+    disk.set(target, 'Corrected')
+    io.read.mockClear()
+    const runtime = window.__TAURI_INTERNALS__
+    window.__TAURI_INTERNALS__ = {}
+    try {
+      await wrapper.setProps({ workspacePath: '/work' })
+      await flushPromises()
+      expect(io.read.mock.calls.map(([path, , stamp]) => [path, stamp])).toEqual([
+        [target, 'Original'], ['/work/clean.md', 'Same'],
+      ])
+      expect(files.currentFile).toMatchObject({ id: originalId, content: 'Corrected', dirty: false })
+      expect(surface.vm.getView().state.doc.toString()).toBe('Corrected')
+      expect(files.openFiles.find(file => file.path === '/work/draft.md').content).toBe('Unsaved')
+    } finally {
+      if (runtime === undefined) delete window.__TAURI_INTERNALS__
+      else window.__TAURI_INTERNALS__ = runtime
+    }
+  })
+
   it.each(['\n', '\r\n'])('resets AGENTS.md as one undo step with unsaved text and %j endings', async ending => {
     const original = `# Local rules${ending}`
     io.read.mockResolvedValue(original)

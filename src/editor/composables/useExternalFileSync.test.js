@@ -52,9 +52,9 @@ describe('external file sync', () => {
 
     await vi.waitFor(() => expect(files.openFiles[0].content).toBe('after'))
     expect(readFile).toHaveBeenCalledTimes(1)
-    expect(readFile).toHaveBeenCalledWith('/work/README.md')
+    expect(readFile).toHaveBeenCalledWith('/work/README.md', expect.any(Object), null)
     expect(files.openFiles[1].content).toBe('notes')
-    expect(onReloaded).toHaveBeenCalledWith(files.openFiles[0])
+    expect(onReloaded).toHaveBeenCalledWith(files.openFiles[0], false)
 
     sync.dispose()
     expect(unlisteners.get('mimir://file-updated')).toHaveBeenCalledTimes(1)
@@ -105,6 +105,25 @@ describe('external file sync', () => {
     sync.dispose()
   })
 
+  it('discards an unfinished workspace check after switching away', async () => {
+    files.setWorkspaceScope('/work', ['/work', '/other'])
+    const path = '/work/active.md'
+    await files.openFile('/work/background.md', 'Background')
+    await files.openFile(path, 'Before', { diskStamp: '6:1' })
+    let finish
+    readFile.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const sync = createSync()
+    const checking = sync.refreshWorkspace('/work')
+    expect(readFile).toHaveBeenCalledWith(path, expect.any(Object), '6:1')
+    files.setWorkspaceScope('/other', ['/work', '/other'])
+    await sync.refreshWorkspace('/other')
+    finish('Late')
+    await checking
+    expect(files.openFiles.find(file => file.path === path).content).toBe('Before')
+    expect(readFile).toHaveBeenCalledTimes(1)
+    expect(onReloaded).not.toHaveBeenCalled()
+  })
+
   it('ignores a watcher notification when disk content is unchanged', async () => {
     await files.openFile('/work/README.md', 'same content')
     readFile.mockResolvedValue('same content')
@@ -132,7 +151,7 @@ describe('external file sync', () => {
       saveState: 'idle',
     })
     expect(readFile).not.toHaveBeenCalled()
-    expect(onReloaded).toHaveBeenCalledWith(files.currentFile)
+    expect(onReloaded).toHaveBeenCalledWith(files.currentFile, false)
     sync.dispose()
   })
 

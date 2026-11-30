@@ -124,8 +124,9 @@ function confirmSelection() {
 async function openRecent(path) {
   try {
     const readVersion = files.documentReadVersion()
-    const content = await readFile(path)
-    await files.openFile(path, content, { readVersion })
+    const snapshot = {}
+    const content = await readFile(path, snapshot)
+    await files.openFile(path, content, { readVersion, diskStamp: snapshot.diskStamp })
     emit('activated')
   } catch {
     files.removeRecentFile(path)

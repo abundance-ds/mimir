@@ -62,6 +62,7 @@ export function useEditorSessionLifecycle({
     const entriesByPath = new Map(restored.entries.filter(entry => entry.path).map(entry => [entry.path, entry]))
     const graphSources = new Map()
     const scratchpadPaths = new Map()
+    const snapshots = new Map()
     const loadedEntries = await loadSessionEntries(restored.entries, async path => {
       const entry = entriesByPath.get(path)
       if (entry.graph || isGraphSourceCandidate(path)) {
@@ -76,7 +77,9 @@ export function useEditorSessionLifecycle({
         const canonical = await resolveScratchpad(path)
         if (canonical) scratchpadPaths.set(path, canonical)
       }
-      return readFile(scratchpadPaths.get(path) || path)
+      const snapshot = {}
+      snapshots.set(path, snapshot)
+      return readFile(scratchpadPaths.get(path) || path, snapshot)
     })
     for (const { entry, content, error } of loadedEntries) {
       if (entry.path) {
@@ -92,6 +95,7 @@ export function useEditorSessionLifecycle({
             path: scratchpad || entry.path,
             meta: scratchpad ? { scratchpad: true } : null,
             scratchpadBase: entry.scratchpadBase,
+            diskStamp: snapshots.get(entry.path)?.diskStamp,
             content: entry.dirty ? entry.content : content,
             savedContent: entry.graph && !source ? null : content,
             dirty: entry.dirty,

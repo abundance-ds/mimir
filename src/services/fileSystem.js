@@ -39,8 +39,9 @@ export async function openFileDialog(defaultPath) {
   try { meta = await inspectWorkspaceEntry(path) } catch { /* Outside the workspace. */ }
   meta ||= fallbackOpenEntry(path)
   const kind = meta.openBehavior
-  const content = kind === 'text' ? await readFile(path) : ''
-  return { path, content, kind, meta }
+  const snapshot = {}
+  const content = kind === 'text' ? await readFile(path, snapshot) : ''
+  return { path, content, kind, meta, diskStamp: snapshot.diskStamp }
 }
 
 export async function saveFileDialog(defaultPath) {
@@ -66,12 +67,15 @@ export async function saveFile(path, content) {
   if (scratchpad) {
     const before = await scratchpadSnapshot(scratchpad)
     await saveScratchpad(scratchpad, content, before.content)
-  } else await invoke('write_text_file', { path, content })
+  } else return invoke('write_text_file', { path, content })
 }
 
-export async function readFile(path) {
+// A supplied snapshot receives the stamp for the bytes read. A matching known
+// stamp returns null without reading or transferring the text.
+export async function readFile(path, snapshot, knownStamp) {
   if (!isTauri()) return ''
-  const result = await invoke('read_text_file', { path })
+  const result = await invoke('read_text_file', { path, ...(knownStamp ? { knownStamp } : {}) })
+  if (snapshot) snapshot.diskStamp = result.stamp ?? null
   return result.content
 }
 

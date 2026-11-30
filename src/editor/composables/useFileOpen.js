@@ -28,9 +28,10 @@ export function useFileOpen({
         meta ||= fallbackOpenEntry(path)
         const kind = meta.openBehavior
         const readVersion = fileStore.documentReadVersion()
-        const content = kind === 'text' ? await readFile(path) : ''
+        const snapshot = {}
+        const content = kind === 'text' ? await readFile(path, snapshot) : ''
         if (disposed) return
-        await fileStore.openFile(path, content, { kind, meta, readVersion })
+        await fileStore.openFile(path, content, { kind, meta, readVersion, diskStamp: snapshot.diskStamp })
         if (disposed) return
         onOpened(path)
       } catch (error) {

@@ -162,7 +162,8 @@ fn set_smart_quotes(app: tauri::AppHandle, enabled: bool) -> Result<(), String> 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ReadTextResponse {
     path: String,
-    content: String,
+    content: Option<String>,
+    stamp: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -173,15 +174,14 @@ pub struct DirEntry {
 }
 
 #[tauri::command]
-fn read_text_file(path: String) -> Result<ReadTextResponse, String> {
-    let path_buf = PathBuf::from(&path);
-    let content =
-        fs::read_to_string(&path_buf).map_err(|err| format!("Could not read {}: {}", path, err))?;
-    Ok(ReadTextResponse { path, content })
+async fn read_text_file(path: String, known_stamp: Option<String>) -> Result<ReadTextResponse, String> {
+    tauri::async_runtime::spawn_blocking(move || document_files::read_text(path, known_stamp))
+        .await
+        .map_err(|err| format!("File read task failed: {err}"))?
 }
 
 #[tauri::command]
-fn write_text_file(path: String, content: String) -> Result<(), String> {
+fn write_text_file(path: String, content: String) -> Result<Option<String>, String> {
     document_files::write_text(&PathBuf::from(&path), &content)
 }
 

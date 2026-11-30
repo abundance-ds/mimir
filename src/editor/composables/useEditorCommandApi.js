@@ -69,12 +69,14 @@ export function useEditorCommandApi({
         inspected.textReadable === false ? 'external' : 'text'
       )
       const readVersion = fileManager.documentReadVersion?.()
-      const content = kind === 'text' ? await readFile(path) : ''
+      const snapshot = {}
+      const content = kind === 'text' ? await readFile(path, snapshot) : ''
       if (!isCurrent()) return null
       const opened = await fileManager.openFile(path, content, {
         kind,
         preview,
         meta: inspected,
+        diskStamp: snapshot.diskStamp,
         isCurrent,
         readVersion,
       })

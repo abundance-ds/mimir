@@ -207,7 +207,7 @@ describe('Graph session hydration', () => {
     expect(graphSource).toHaveBeenCalledTimes(1)
     expect(files.openFiles[0]).toMatchObject({ kind: 'text', graph: { sourceRevision: 'current' } })
     expect(files.openFiles[1].graph).toBeNull()
-    expect(readFile).toHaveBeenCalledWith('/ordinary.md')
+    expect(readFile).toHaveBeenCalledWith('/ordinary.md', expect.any(Object))
   })
 
   it('reclassifies legacy session source tabs when their Graph workspace mounts later', async () => {

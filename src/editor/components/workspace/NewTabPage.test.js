@@ -110,7 +110,7 @@ describe('NewTabPage', () => {
     await input.trigger('keydown', { key: 'Enter' })
     await flushPromises()
 
-    expect(fsMocks.readFile).toHaveBeenCalledWith('/docs/beta.md')
+    expect(fsMocks.readFile).toHaveBeenCalledWith('/docs/beta.md', expect.any(Object))
     expect(files.currentFile.path).toBe('/docs/beta.md')
     expect(wrapper.emitted('activated')).toHaveLength(1)
     wrapper.unmount()

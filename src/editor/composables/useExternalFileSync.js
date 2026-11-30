@@ -6,9 +6,10 @@ export function useExternalFileSync({
   onError = error => console.error('[external-file-sync]', error),
 }) {
   const unlisteners = []
-  const refreshVersions = new Map()
+  const pendingReads = new WeakMap()
   let startPromise = null
   let disposed = false
+  let workspaceGeneration = 0
 
   function start() {
     if (startPromise) return startPromise
@@ -50,7 +51,7 @@ export function useExternalFileSync({
     }
     const file = findOpenTextFile(path)
     if (!file) return false
-    nextRefreshVersion(path)
+    pendingReads.delete(file)
     return applyCleanContent(file, path, payload.content)
   }
 
@@ -75,18 +76,43 @@ export function useExternalFileSync({
         continue
       }
       if (!isCleanTextFile(file)) continue
-      const path = file.path
-      const version = nextRefreshVersion(path)
-      refreshes.push(
-        Promise.resolve(readFile(path))
-          .then(content => applyCleanContent(file, path, content, version))
-          .catch(error => {
-            onError(error)
-            return false
-          }),
-      )
+      file.diskStamp = null
+      refreshes.push(refreshTextFile(file))
     }
     return Promise.all(refreshes)
+  }
+
+  async function refreshWorkspace(workspace) {
+    const generation = ++workspaceGeneration
+    if (!workspace || disposed) return
+    const active = fileManager.currentFile
+    const files = fileManager.openFiles.filter(file => file !== active && file.workspacePath === workspace)
+    if (active?.workspacePath === workspace) files.unshift(active)
+    const stillCurrent = () => !disposed && generation === workspaceGeneration && fileManager.workspaceScope === workspace
+    for (const file of files) {
+      if (!stillCurrent()) return
+      if (file.workspacePath !== workspace || !fileManager.openFiles.includes(file)
+        || ignorePath(file.path) || !isCleanTextFile(file)) continue
+      await refreshTextFile(file, stillCurrent)
+    }
+  }
+
+  async function refreshTextFile(file, workspaceCurrent = null) {
+    const path = file.path
+    const request = Symbol()
+    pendingReads.set(file, request)
+    const saved = file.savedContent
+    const stamp = file.diskStamp
+    const snapshot = {}
+    try {
+      const content = await readFile(path, snapshot, workspaceCurrent ? stamp : null)
+      if (content == null || (workspaceCurrent && !workspaceCurrent())
+        || file.savedContent !== saved || file.diskStamp !== stamp) return false
+      return applyCleanContent(file, path, content, request, snapshot.diskStamp, Boolean(workspaceCurrent))
+    } catch (error) {
+      onError(error)
+      return false
+    }
   }
 
   async function refreshGraphFile(file) {
@@ -96,11 +122,11 @@ export function useExternalFileSync({
     return Boolean(changed)
   }
 
-  function applyCleanContent(file, path, content, version = null) {
+  function applyCleanContent(file, path, content, request = null, stamp = null, workspaceReturn = false) {
     const key = normalizePath(path)
     if (
       disposed
-      || (version !== null && refreshVersions.get(key) !== version)
+      || (request !== null && pendingReads.get(file) !== request)
       || !fileManager.openFiles.includes(file)
       || normalizePath(file.path) !== key
       || !isCleanTextFile(file)
@@ -108,7 +134,8 @@ export function useExternalFileSync({
       return false
     }
     const changed = fileManager.replaceCleanContent(file, content)
-    if (changed) onReloaded(file)
+    file.diskStamp = stamp ?? null
+    if (changed) onReloaded(file, workspaceReturn)
     return changed
   }
 
@@ -119,16 +146,8 @@ export function useExternalFileSync({
     )) || null
   }
 
-  function nextRefreshVersion(path) {
-    const key = normalizePath(path)
-    const version = (refreshVersions.get(key) || 0) + 1
-    refreshVersions.set(key, version)
-    return version
-  }
-
   function dispose() {
     disposed = true
-    refreshVersions.clear()
     unlisteners.splice(0).forEach(stop => stop())
   }
 
@@ -136,12 +155,13 @@ export function useExternalFileSync({
     applyEventContent,
     dispose,
     refreshChangedPaths,
+    refreshWorkspace,
     start,
   }
 }
 
 function isCleanTextFile(file) {
-  return Boolean(file?.path) && file.kind === 'text' && !file.graph && !file.dirty
+  return Boolean(file?.path) && file.kind === 'text' && !file.graph && !file.dirty && file.saveState !== 'saving'
 }
 
 function normalizePath(path) {

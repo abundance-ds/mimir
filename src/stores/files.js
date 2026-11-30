@@ -147,6 +147,7 @@ export const useFileStore = defineStore('files', () => {
     content = '',
     dirty = false,
     savedContent = dirty ? (path ? null : '') : content,
+    diskStamp = null,
     newTab = false,
     draftId = null,
     kind = 'text',
@@ -166,6 +167,7 @@ export const useFileStore = defineStore('files', () => {
       draftId: path ? null : (draftId || createDraftId()),
       content,
       savedContent,
+      diskStamp,
       contentOrigin: 'reload',
       dirty,
       newTab,
@@ -257,7 +259,8 @@ export const useFileStore = defineStore('files', () => {
             await scratchpad.save(targetPath, targetContent, file.scratchpadBase)
             file.scratchpadBase = targetContent
           } else {
-            await saveFile(targetPath, targetContent)
+            const stamp = await saveFile(targetPath, targetContent)
+            if (file.path === targetPath) file.diskStamp = stamp ?? null
           }
           addRecentFile(targetPath)
           file.savedContent = targetContent
@@ -353,6 +356,7 @@ export const useFileStore = defineStore('files', () => {
     graphDocument = null,
     isCurrent = () => true,
     readVersion = documentWriteVersion,
+    diskStamp = null,
   } = {}) {
     // A supplied native Graph snapshot already classifies this path, including
     // a Graph entry named scratchpad.md. It is not a project Scratchpad.
@@ -379,7 +383,11 @@ export const useFileStore = defineStore('files', () => {
         graphDocument = await graphSource(path)
         if (!graphDocument) throw new Error(GRAPH_UNAVAILABLE)
         content = graphDocument.content
-      } else if (kind === 'text') content = await readFile(path)
+      } else if (kind === 'text') {
+        const snapshot = {}
+        content = await readFile(path, snapshot)
+        diskStamp = snapshot.diskStamp ?? null
+      }
       if (!isCurrent()) return null
     }
     // Recheck after native classification: concurrent opens share one tab.
@@ -435,7 +443,7 @@ export const useFileStore = defineStore('files', () => {
       graphSaveTimers.delete(previous.id)
       pausedGraphSaves.delete(previous.id)
       graphRefreshVersions.delete(previous.id)
-      const replacement = makeFile({ path, content, kind, preview, meta, workspacePath })
+      const replacement = makeFile({ path, content, kind, preview, meta, workspacePath, diskStamp })
       replacement.graph = graphDocument ? graphDocumentState(graphDocument) : null
       openFiles.value.splice(replacementIndex, 1, replacement)
       activeFileIndex.value = replacementIndex
@@ -443,7 +451,7 @@ export const useFileStore = defineStore('files', () => {
       return replacement
     }
 
-    const file = makeFile({ path, content, kind, preview, meta, workspacePath })
+    const file = makeFile({ path, content, kind, preview, meta, workspacePath, diskStamp })
     if (graphDocument) file.graph = graphDocumentState(graphDocument)
     openFiles.value.push(file)
     activeFileIndex.value = openFiles.value.length - 1
@@ -475,7 +483,7 @@ export const useFileStore = defineStore('files', () => {
     return file
   }
 
-  function restorePath({ path, content = '', dirty = false, savedContent = dirty ? null : content, workspacePath, graph = null, kind = 'text', meta = null, scratchpadBase = null } = {}) {
+  function restorePath({ path, content = '', dirty = false, savedContent = dirty ? null : content, workspacePath, graph = null, kind = 'text', meta = null, scratchpadBase = null, diskStamp = null } = {}) {
     if (!path) return null
     const existing = openFiles.value.find((file) => file.path === path)
     if (existing) {
@@ -487,6 +495,7 @@ export const useFileStore = defineStore('files', () => {
       content: String(content),
       dirty: Boolean(dirty),
       savedContent,
+      diskStamp,
       workspacePath,
       kind,
       meta,
@@ -614,6 +623,7 @@ export const useFileStore = defineStore('files', () => {
     if (!file || !openFiles.value.includes(file)) return false
     file.content = content
     file.savedContent = content
+    file.diskStamp = null
     file.contentOrigin = origin
     if (file.meta?.scratchpad) file.scratchpadBase = content
     file.dirty = false
@@ -750,6 +760,7 @@ export const useFileStore = defineStore('files', () => {
     if (!openFiles.value.includes(file)) return false
     if (other) closeFile(openFiles.value.indexOf(other), { ensureOne: false })
     file.path = path
+    file.diskStamp = null
     file.draftId = null
     file.workspacePath = workspaceForPath(path)
     if (document) file.graph = graphDocumentState(document)
@@ -788,7 +799,7 @@ export const useFileStore = defineStore('files', () => {
     const readVersion = documentReadVersion()
     const result = await openFileDialog(workspaceScope.value || undefined)
     if (!result) return
-    return openFile(result.path, result.content, { kind: result.kind, meta: result.meta, readVersion })
+    return openFile(result.path, result.content, { kind: result.kind, meta: result.meta, diskStamp: result.diskStamp, readVersion })
   }
 
   function moveTab(from, to) {
@@ -842,6 +853,7 @@ export const useFileStore = defineStore('files', () => {
       if (dirty) {
         existing.content = content || ''
         existing.savedContent = savedContent
+        existing.diskStamp = null
         existing.contentOrigin = 'edit'
         existing.kind = kind
         existing.graph = graph ? restoredGraphState(graph) : existing.graph
@@ -889,6 +901,7 @@ export const useFileStore = defineStore('files', () => {
       if (!file.path) continue
       const suffix = pathSuffixInside(file.path, oldPath)
       if (suffix === null) continue
+      file.diskStamp = null
       file.path = `${String(newPath).replace(/[\\/]+$/, '')}${suffix}`
       if (file.meta?.scratchpad) {
         const owner = scratchpadWorkspace(file.path)
