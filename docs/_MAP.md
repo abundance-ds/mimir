@@ -30,7 +30,7 @@ topic; other docs link to it.
 | Scribe | [meetings.md](meetings.md) | native `meetings/`, `meeting_filing.rs`; Scribe service, store, and app |
 | Tracker | [tracker.md](tracker.md) | native `tracker/`; Tracker service, store, app, and settings |
 | Editor, diffs, comments | [editor-system.md](editor-system.md), [comments.md](comments.md) | `src/editor/`, file/diff/comment stores; native `document_files.rs`, `document_reviews.rs`, `spelling.rs` |
-| Shared Scratchpad | [scratchpad.md](scratchpad.md) | native `scratchpad.rs`; Scratchpad service, store, and Editor components |
+| Project Scratchpad | [scratchpad.md](scratchpad.md) | native `scratchpad.rs`; Scratchpad service, store, and Editor components |
 | Inline and provider AI | [ai-system.md](ai-system.md), [inline-ai.md](inline-ai.md) | native `ai*`; `src/services/ai/`, Inline AI, ghost extension |
 | Tools and agent API | [agent-interface.md](agent-interface.md), [mcp.md](mcp.md) | `tool_*`, `mimir_cli.rs`, `connections.rs`, `connections/`, `shell_exec.rs`, `bin/mimir*`, `skills/` |
 | Apps | [apps-system.md](apps-system.md) | `apps.rs`, app catalog, hosts, and SDK |
@@ -59,7 +59,8 @@ module; cross-process CLI tests are in `src-tauri/tests/`.
 | `~/.mimir/downloads/` | [Connected-provider download cache](agent-interface.md) |
 | `~/.mimir/routines/`, `routines-state.json`, `launchers.json` | Routine definitions, planner cursor, launcher presets |
 | `~/.mimir/apps/`, `app-data/<app-id>/` | Local App definitions and data |
-| `~/.mimir/scratchpad.md`, `scratchpad-history.json`, `scratchpad-links.json` | Shared Scratchpad, timeline, prepared links |
+| `<workspace>/.mimir/scratchpad.md`, `scratchpad-history.json` | Project Scratchpad and saved history |
+| `~/.mimir/recovery/`, `migrations/scratchpad-projects-v1.json` | Previous shared Scratchpad recovery and migration state |
 | `~/.mimir/settings.json`, `session.json`, `proposals.json`, `document-reviews/` | Workbench and Editor state |
 | `~/.mimir/bin/` | Installed `mimir` CLI |
 | `~/.mimir/keys.env` | Debug-only key fallback |

@@ -57,8 +57,8 @@ Its separate configuration preserves unrelated entries and refuses a conflicting
 or disabled `mimir_workbench` entry. Mimir initializes an absent or blank
 configuration file (empty, or only spaces, tabs, and line endings). Invalid
 non-blank configuration blocks launch and stays unchanged.
-The shared Scratchpad directory is added with `--add-dir`. Existing launcher
-files are not expanded when the catalog changes; the detected catalog remains
+[Scratchpad](scratchpad.md) owns project path binding and file completion.
+Existing launcher files are not expanded when the catalog changes; the detected catalog remains
 available for adding presets.
 
 Antigravity has no automatic resume adapter. Its CLI supports
@@ -180,7 +180,10 @@ or empty text if none is available. The default places it under
 **Organisational context**, so Pi applies the existing automatic-reference
 rules, including sensitive-content exclusions. Existing project files and
 custom templates stay unchanged. Exact previous defaults gain the organisation
-token and the short skill/Graph usage guide. A user edit prevents this update.
+token, the skill/Graph guide, and the rule to use file tools for Scratchpad
+drafts. A user edit prevents this automatic update. The Editor offers known
+old Scratchpad and Propose clauses as a reviewed update; it preserves custom
+rules and line endings.
 
 The Editor's AGENTS.md header action uses the current Settings template and
 the document's workspace. Empty documents offer **Insert default**; others

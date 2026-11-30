@@ -6,7 +6,7 @@ and cleanup. `src/stores/files.js` owns open files and save state.
 
 ## Files and tabs
 
-[Scratchpad](scratchpad.md) is a global Editor tab with its own saved-text history.
+[Scratchpad](scratchpad.md) is a project-owned Editor document with saved-text history.
 
 - Tab kinds: `text`, `graph`, `pdf`, `external`. Graph rules are in
   [business-graph.md](business-graph.md#product-surface). Only text enters
@@ -16,6 +16,8 @@ and cleanup. `src/stores/files.js` owns open files and save state.
   newer open, tab change, workspace change, or unmount cancels older requests.
 - Project tabs are hidden, not closed, when the workspace changes. Dirty state
   and reviews remain attached to their stable file id.
+- On project return, check open, clean text tabs in that project, active tab first.
+  Read one file at a time. Matching byte size and modification time skip the text read.
 - Files outside retained projects and untitled drafts are global. The
   standalone Editor shows all tabs.
 - External changes replace only clean buffers. Missing dirty files recover as
@@ -106,6 +108,11 @@ width state and table rendering.
 - `spell_check` asks macOS `NSSpellChecker` for ranges only (preferred
   languages, UTF-16 offsets, asynchronous through AppKit). `spell_suggest`
   serves explicit menu suggestions. Cursor movement never requests suggestions.
+  Both commands run on the main thread. Native strings must preserve all UTF-16
+  code units, including leading BOMs; ranges come from the native string.
+  Objective-C exceptions become command errors, including callback failures.
+  Each check owns its native document tag until completion, failure, timeout,
+  or cancellation; cleanup also catches native exceptions.
 - `src/editor/codemirror/spelling.js` owns the shared extension for the main
   Editor, Scratchpad, Graph Markdown, Today, and Scribe Markdown.
   **Settings → Editor → Spell check** controls it. It checks visible prose in
@@ -191,6 +198,12 @@ Workbench or native keyboard routing.
 
 - Rust owns proposal lifecycle; the renderer owns presentation and dirty
   buffers. Accept or reject is complete only after `proposal_respond` succeeds.
+- `useDocumentTools` captures proposal targets through the same lookup as state
+  and comments. It checks the captured buffer or disk content before registration.
+  Register the proposal before showing its review. Hidden documents retain their
+  reviews; closed documents use the native pending set. Neither requires a tab
+  or project switch. A display failure after registration does not fail the tool
+  call. Source-open guards compare stable document IDs.
 - `reviewSession.js` owns each review's immutable original and proposal, working
   comparison baseline, result, and decision history. Accept advances the working
   baseline; reject changes the result. Both are retained outside CodeMirror.

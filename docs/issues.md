@@ -5,6 +5,12 @@ task scope.
 
 ## Open
 
+- Project Scratchpad: verify native focus, clean and dirty restart recovery,
+  resume/moves, and ignored-file completion in all supported agent CLIs.
+  Automated storage, session recovery, migration, and PTY file-write checks do
+  not establish these installed-app behaviors. Follow
+  [Scratchpad verification](scratchpad.md#verification).
+
 - Chat navigation: verify unread-list focus, first-unread positioning, restart
   recovery, and offline/reconnect behavior in the rebuilt macOS app. Verify
   a shared Project chat link on two machines and confirm that both reach the

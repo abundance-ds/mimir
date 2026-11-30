@@ -68,7 +68,7 @@ must never replace or disturb the mounted Editor document and review state.
   ended sessions stay quiet. Markers have accessible labels.
   Reduced-motion mode shows a static grid. One-minute clock updates times
   without reordering rows.
-- [Scratchpad](scratchpad.md) opens its unique Editor tab from Tools. Other
+- [Scratchpad](scratchpad.md) opens the current project's Editor tab from Tools. Other
   Tools are stable main-tab destinations. Opening an existing tool selects its
   unique tab. Closing its tab retains the mounted surface during the app
   session, including unsaved local state, selection, and scroll position.

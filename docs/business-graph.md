@@ -244,11 +244,12 @@ Work and Graph filters never restrict this catalog. Search matches Project title
 summary, tags, status, and linked client names. Client links use `for_company`.
 Client names also come from a complete catalog, not the first entry page.
 
-`projectStatus` records the engagement commitment, independently of issue
-status. Missing means **Not set**. The supported values are:
+`projectStatus` records the project category or engagement stage, independently
+of issue status. Missing means **None**. The supported values are:
 
 | Value | Meaning |
 |---|---|
+| `initiative` | Internal initiative or continuing effort outside the client engagement stages. |
 | `candidate` | Possible project; no active effort to secure it yet. |
 | `pursuing` | Active outreach, discussions, or proposal work. |
 | `contracting` | Intention to proceed; agreement is not final. |
@@ -257,7 +258,7 @@ status. Missing means **Not set**. The supported values are:
 | `done` | Engagement ended; no judgement of success or client satisfaction. |
 | `cancelled` | Proposed project or engagement will not go ahead. |
 
-Board columns follow this order, with Not set first. Rows sort by title. Pointer
+Board columns follow this order, with None first. Rows sort by title. Pointer
 drag changes status only; it does not rank Projects. The status control provides
 keyboard access in both views. Done and Cancelled stay hidden until **Show
 closed** is enabled. Choosing either status filter enables it; disabling it
@@ -265,13 +266,13 @@ clears a closed status filter. View and filters persist independently of Work.
 
 Status edits bind the displayed revision and source path. Clearing status removes
 both `projectStatus` and the legacy `status` field. No task edit changes a Project
-status, and no Project status edit changes its tasks. Creation defaults to Not
-set; creation from a Board column uses that column's status.
+status, and no Project status edit changes its tasks. Creation defaults to None;
+creation from a Board column uses that column's status.
 
 Older values display as `warm-lead` → Candidate, `planned` → Active, `waiting` →
 On hold, and `completed` → Done. This is a read mapping, not a file migration.
 Other previous values, including `archived`, remain visible with their stored
-label in the Not set group. An unrelated Details save preserves the old value;
+label in the None group. An unrelated Details save preserves the old value;
 only a status change writes the new field. `projectStatus` takes precedence over
 legacy `status` in native summaries and renderer views. Fixture:
 `harness/projects.html`.
@@ -302,7 +303,10 @@ mentions, backlinks, and other relation types do not assign a project.
 the selected scopes. Multiple memberships use the first project by name for
 sorting and match any selected project.
 
-Work hides Done and Cancelled issues by default. Missing status uses Backlog.
+Work hides Done and Cancelled issues by default. **Display → Show done and
+cancelled issues** shows them in Board and List. Both status columns stay
+available as drop targets and in **Display → Columns**, even when their issues
+are hidden. Missing status uses Backlog.
 Work treats missing project assignments, old labels, and references without a
 matching loaded Project as No project. A named Project filter also matches
 explicit secondary assignments. Board drag into No project clears project

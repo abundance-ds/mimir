@@ -39,6 +39,13 @@ retrying: the append may have applied.
 
 `mimir_state {include_content: true}` reads the visible Editor and Today.
 Its `active` document includes `documentId`, `revision`, and `saved`.
+`scratchpad` contains the caller Activity's bound `{path, workspace}`, or `null`
+when it has no project Scratchpad. It never falls back to the visible workspace.
+An implicit Editor target cannot read or change another project's Scratchpad.
+Untargeted state omits that Editor view and returns `editorTargetError`, but
+still returns Today and the caller's Scratchpad path. Other implicit operations
+fail. Use an explicit file target for intentional cross-project work. These
+checks are routing safeguards, not filesystem access restrictions.
 `mimir_state {target, include_content: true}` returns `{document}` for that
 target without selecting a tab, changing the workspace, or reading Today.
 
@@ -48,6 +55,15 @@ directory. Without either, the visible workspace is used. Use an absolute path
 for another workspace. `@editor` binds to
 the active document at call start; use the returned path or `documentId` for
 later calls.
+
+`mimir_propose {path?, old_text, new_text, rationale?}` creates a reviewed
+replacement. An explicit path uses the same document lookup, including hidden
+buffers and closed files. Without a path, the call captures the active document
+before any asynchronous work. It does not select a tab or change the project.
+The target text must match once. Missing or ambiguous text, a changed target,
+or a failed read returns a tool error. No proposal is registered on these failures.
+Closed-file proposals remain pending until the file opens for review. Use normal
+file tools for Scratchpad drafts; Propose is for edits that need user review.
 
 `comments_list {target}` reads threads. `comments_add` and `comments_reply`
 require `target`; `comments_resolve` accepts an optional `target`. List and
@@ -86,7 +102,7 @@ mutations. An explicit working file path still targets the working document.
 
 Graph Details requires Source before a comment change. Closed Graph sources
 require their scope to be mounted and use the Graph writer. Scratchpad writes
-retain the shared document's history and revision checks.
+retain the target project's history and revision checks.
 
 Graph:
 

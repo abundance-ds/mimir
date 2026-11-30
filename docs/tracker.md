@@ -13,9 +13,15 @@ supported on macOS and is disabled by default.
   History and corrections remain available with recording off.
 - `break` persists until its end. AFK starts at the observed idle boundary.
   Pause, shutdown, and relaunch gaps become explicit `OFF` intervals.
-- A foreground change must survive the confirmation window before it splits
-  the timeline. Browsers include the normalized title in their activity key;
-  different pages on one domain must not merge into one interval.
+  The macOS login screen starts Away immediately, without the idle threshold.
+- Browser changes split at the next sample, without the foreground confirmation
+  delay. Their activity key includes the normalized title. Other foreground
+  changes use the confirmation window. Sampling still cannot capture visits
+  that start and end between polls.
+- A sample gap longer than three poll periods (at least 60 seconds) becomes
+  `OFF` with reason `sampling-gap`, unless the idle clock establishes Away.
+  Missing foreground or idle-clock data stops attribution to the last app.
+  Sampling gaps are unobserved time, not proof of work, leisure, or absence.
 
 ## Evidence and privacy
 
@@ -24,7 +30,10 @@ supported on macOS and is disabled by default.
 - Browser-domain collection is separately opt-in; only the normalized host
   is retained. No screenshots, pixels, or full browser URLs are stored.
 - App names and recorded domains enter classification requests. Titles enter
-  AI only with `include_window_titles_in_ai`. Original observations survive
+  AI only with `include_window_titles_in_ai`. Enabling this setting requeues
+  earlier browser AI results with saved titles that were not used in the request.
+  Manual corrections remain unchanged. Title sharing stays off by default.
+  Original observations survive
   category changes and remain available for retrospective corrections.
 - Tracker has no public agent tools and contributes no automatic Graph or
   Mimir context. Normal local filesystem authority still applies.
@@ -36,18 +45,23 @@ cost reservations. `runtime.rs` owns scheduling and provider calls.
 
 - Unresolved intervals enter durable `interval_jobs` through SQLite triggers.
   Automatic work includes closed intervals before the current local day.
-  **Classify now** persists a later cutoff, excluding the live interval.
-- Process oldest eligible work, at most 50 targets from one local day per
+  **Classify now** persists a later cutoff, excluding the live interval, and
+  clears retry delays for eligible records. It does not reset the cost limit.
+  Zero-duration records enter the queue only when they gain duration.
+- Process unattempted work before retries, with recent dates first; at most
+  50 targets from one local day per
   request. Include up to 150 nearby context intervals. Prompt fields are
   bounded and flattened to one line: record number first, then local time,
-  duration, app, domain, and permitted title. Output is only a JSON map of
+  duration in seconds, app, domain, and permitted title. A header lists target
+  IDs and each target has a `classify` marker to distinguish it from context. Output is only a JSON map of
   record numbers to `work`, `leisure`, or `other`.
 - The `extract` policy selects the normal cheap model. Existing fixed rules
   run locally. New AI app-wide rules are limited to the single-purpose app
   families in `fixed_app`; browsers and unfamiliar apps remain contextual.
   One AI page decision never becomes a website-wide rule.
-- One classification request runs at a time, with at least 30 seconds between
-  starts and a 90-second timeout. No database lock spans a provider request.
+- One classification request runs at a time, with at least 5 seconds between
+  starts and a 90-second timeout. The queue wakes every five seconds independently
+  of the recording poll interval. No database lock spans a provider request.
   Missing or invalid answers remain pending with exponential retry delays,
   capped at one day; retry counts never permanently abandon work.
 - Every batch commits independently. Restart needs no in-memory cursor or
@@ -82,8 +96,12 @@ cost reservations. `runtime.rs` owns scheduling and provider calls.
   of the observed title/domain evidence. `tracker_rules` is the correction
   authority. Legacy `classifications` holds existing app/domain rules.
 - Active time is Work + Leisure + Other + Pending (`UNKNOWN` in storage).
-  Away, Break, and Off are separate. The legacy `totalTrackedSeconds` IPC field
+  Other and Pending have separate totals. Away, Break, and Off are separate. The legacy `totalTrackedSeconds` IPC field
   includes Away and Break, excludes Off, and is not the active-time metric.
+- A saved title does not prove continuous page use. The log shows this limit
+  for titled intervals of 30 minutes or more. This is a review cue, not a claim
+  that those intervals are wrong. Old page changes cannot be reconstructed;
+  corrections change labels, not the recorded duration or evidence.
 - Reports clip intervals to the exact query range and local-day/DST boundaries.
   History revisions refresh long-range reports after classification/correction;
   ordinary sampling does not repeatedly rebuild lifetime reports.
@@ -96,6 +114,10 @@ Migration removes inferred browser rules and requeues their history while
 preserving manual rules and system intervals. It does not reconstruct missing
 page evidence. If recording was disabled in schema 1, migration disables AI
 processing too, preserving the prior no-background-AI behavior until enabled.
+
+Schema 3 repairs login-screen history to Away, removes zero-duration queue
+entries, and records whether each AI result used title sharing. On migration,
+browser results without title evidence are requeued if title sharing is enabled.
 
 Only recognized SQLite corruption enters quarantine. Operational or migration
 errors leave the database in place; newer schemas fail closed. Disabling never
