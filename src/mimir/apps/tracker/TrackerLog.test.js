@@ -5,6 +5,14 @@ import TrackerCategorySelect from './TrackerCategorySelect.vue'
 import { loadIpcFixture } from '../../../test/ipcFixtures.js'
 
 describe('Tracker correction controls', () => {
+  it('does not present one saved title as verified page history for a long interval', () => {
+    const fixture = loadIpcFixture('tracker_query')
+    const block = { ...fixture.blocks[0], windowTitle: 'Google Password Manager', durationSeconds: 6630 }
+    const wrapper = mount(TrackerLog, { props: { page: { ...fixture, blocks: [block] } } })
+    expect(wrapper.text()).toContain('page changes within this interval are not verified')
+    expect(wrapper.text()).toContain('1h 51m')
+    wrapper.unmount()
+  })
   it('edits a category directly and leaves system intervals read-only', async () => {
     const fixture = loadIpcFixture('tracker_query')
     const block = { ...fixture.blocks[0], activity: 'UNKNOWN' }

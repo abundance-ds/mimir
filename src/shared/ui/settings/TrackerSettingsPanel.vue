@@ -60,7 +60,7 @@
         <template v-if="config.classificationEnabled">
           <SettingToggle
             nested
-            label="Use window titles for AI"
+            label="Share window titles with AI"
             :model-value="config.includeWindowTitlesInAi"
             @update:model-value="save({ includeWindowTitlesInAi: $event })"
           />
@@ -77,7 +77,7 @@
           />
         </template>
 
-        <p class="py-2 text-[10px] text-ink-3">AI processes completed days in the background. App names and saved domains are sent to the selected model. Titles are sent only when allowed above.</p>
+        <p class="py-2 text-[10px] text-ink-3">Browser page decisions need titles. Enabling title sharing also reprocesses earlier browser guesses. AI processes completed days in the background. App names and saved domains are sent to the selected model. Titles are sent only when allowed above.</p>
     </div>
 
     <p v-if="visibleError" class="mt-3 text-[11px] text-rem" role="alert">

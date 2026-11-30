@@ -52,7 +52,8 @@
               {{ block.appName || systemLabel(block) }}
             </td>
             <td class="truncate px-2 py-2 text-ink-3" :title="evidence(block)">
-              {{ evidence(block) || '—' }}
+              <div class="truncate">{{ evidence(block) || '—' }}</div>
+              <div v-if="block.windowTitle && block.durationSeconds >= 1800" class="mt-1 whitespace-normal text-[9px] text-ink-4">One saved title · page changes within this interval are not verified</div>
             </td>
           </tr>
           <tr v-if="!page.blocks.length">
@@ -126,7 +127,10 @@ function evidence(block) {
 
 function systemLabel(block) {
   if (block.activity === 'AFK') return 'Away'
-  if (block.activity === 'OFF') return block.offReason || 'Mimir not collecting'
+  if (block.activity === 'OFF') return ({
+    'sampling-gap': 'No samples · duration unverified',
+    'foreground-unavailable': 'Foreground unavailable',
+  })[block.offReason] || block.offReason || 'Mimir not collecting'
   if (block.activity === 'Break') return block.subcategory || 'Break'
   return 'Unknown application'
 }

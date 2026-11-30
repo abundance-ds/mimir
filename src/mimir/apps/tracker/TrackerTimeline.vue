@@ -2,7 +2,7 @@
   <section data-tracker-timeline class="border-b border-rule bg-surface">
     <header class="flex h-7 items-center border-b border-rule-light px-3">
       <h2 class="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-2">
-        Exact timeline
+        Recorded timeline
       </h2>
       <span class="ml-2 font-mono text-[9px] tabular-nums text-ink-4">
         {{ blocks.length }} block{{ blocks.length === 1 ? '' : 's' }}

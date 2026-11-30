@@ -8,6 +8,7 @@ struct CurrentActivity {
     block_id: i64,
     key: String,
     start_ms: i64,
+    end_ms: i64,
     activity: ActivityCategory,
 }
 
@@ -22,6 +23,7 @@ struct Candidate {
 pub struct TrackerEngine {
     current: Option<CurrentActivity>,
     candidate: Option<Candidate>,
+    gap_limit_ms: i64,
 }
 
 impl TrackerEngine {
@@ -37,6 +39,41 @@ impl TrackerEngine {
     ) -> Result<bool, String> {
         if observation.observed_at_ms <= 0 {
             return Err("Tracker observation timestamp is invalid.".into());
+        }
+
+        // A suspended worker has no evidence for the gap. Do not extend the
+        // last foreground title across sleep, stalls, or failed samples.
+        let gap_limit =
+            (config.poll_interval_seconds.saturating_mul(3).max(60) as i64).saturating_mul(1000);
+        self.gap_limit_ms = gap_limit;
+        if let Some(last) = self.current.as_ref().map(|c| c.end_ms) {
+            if observation.observed_at_ms.saturating_sub(last) > gap_limit {
+                let gap_end = if observation.idle_seconds >= config.afk_threshold_seconds {
+                    observation
+                        .observed_at_ms
+                        .saturating_sub((observation.idle_seconds as i64).saturating_mul(1000))
+                        .max(last)
+                } else {
+                    observation.observed_at_ms
+                };
+                self.recover_off_gap(store, last, gap_end, "sampling-gap")?;
+            }
+        }
+
+        if observation.app_name.eq_ignore_ascii_case("loginwindow")
+            || observation.bundle_id.as_deref() == Some("com.apple.loginwindow")
+        {
+            self.candidate = None;
+            return self.transition_system(
+                store,
+                "__locked__",
+                ActivityCategory::Afk,
+                None,
+                observation.observed_at_ms,
+                observation.observed_at_ms,
+                "native",
+                Some("screen-locked"),
+            );
         }
 
         if observation.idle_seconds >= config.afk_threshold_seconds {
@@ -56,7 +93,7 @@ impl TrackerEngine {
         }
 
         if observation.app_name.trim().is_empty() {
-            return self.extend_current(store, observation.observed_at_ms);
+            return self.pause(store, observation.observed_at_ms, "foreground-unavailable");
         }
 
         let key = observation.activity_key();
@@ -69,7 +106,18 @@ impl TrackerEngine {
             return self.extend_current(store, observation.observed_at_ms);
         }
 
-        if self.current.is_none() {
+        if self.current.is_none()
+            || self.current.as_ref().is_some_and(|c| {
+                matches!(
+                    c.activity,
+                    ActivityCategory::Off | ActivityCategory::Afk | ActivityCategory::Break
+                )
+            })
+            || super::classification::is_browser(
+                observation.bundle_id.as_deref(),
+                &observation.app_name,
+            )
+        {
             self.candidate = None;
             return self.start_observation(store, observation.observed_at_ms, observation);
         }
@@ -112,12 +160,18 @@ impl TrackerEngine {
         reason: &str,
     ) -> Result<bool, String> {
         self.candidate = None;
+        let start = self
+            .current
+            .as_ref()
+            .map(|c| c.end_ms)
+            .filter(|last| at_ms.saturating_sub(*last) > self.gap_limit_ms.max(60_000))
+            .unwrap_or(at_ms);
         self.transition_system(
             store,
             &format!("__off__:{reason}"),
             ActivityCategory::Off,
             None,
-            at_ms,
+            start,
             at_ms,
             "native",
             Some(reason),
@@ -156,6 +210,11 @@ impl TrackerEngine {
 
     pub fn close(&mut self, store: &TrackerStore, at_ms: i64) -> Result<bool, String> {
         self.candidate = None;
+        if let Some(last) = self.current.as_ref().map(|c| c.end_ms) {
+            if at_ms.saturating_sub(last) > self.gap_limit_ms.max(60_000) {
+                self.recover_off_gap(store, last, at_ms, "sampling-gap")?;
+            }
+        }
         let Some(current) = self.current.take() else {
             return Ok(false);
         };
@@ -239,6 +298,7 @@ impl TrackerEngine {
             block_id,
             key: observation.activity_key(),
             start_ms: transition_ms,
+            end_ms: observation.observed_at_ms.max(transition_ms),
             activity,
         });
         Ok(true)
@@ -288,16 +348,19 @@ impl TrackerEngine {
             block_id,
             key: key.to_string(),
             start_ms: transition_ms,
+            end_ms: observed_ms.max(transition_ms),
             activity,
         });
         Ok(true)
     }
 
     fn extend_current(&mut self, store: &TrackerStore, at_ms: i64) -> Result<bool, String> {
-        let Some(current) = self.current.as_ref() else {
+        let Some(current) = self.current.as_mut() else {
             return Ok(false);
         };
-        store.update_block_end(current.block_id, at_ms.max(current.start_ms))?;
+        let end = at_ms.max(current.end_ms);
+        store.update_block_end(current.block_id, end)?;
+        current.end_ms = end;
         Ok(false)
     }
 }
@@ -368,6 +431,67 @@ mod tests {
     }
 
     #[test]
+    fn missing_samples_do_not_extend_the_last_page() {
+        let (_directory, store, mut engine, config) = harness();
+        engine
+            .observe(&store, &config, observation(1_000, 0, "Chrome"))
+            .unwrap();
+        engine
+            .observe(&store, &config, observation(16_000, 0, "Chrome"))
+            .unwrap();
+        engine
+            .observe(&store, &config, observation(7_216_000, 0, "Chrome"))
+            .unwrap();
+        let blocks = store.blocks_in_range(0, 8_000_000).unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0].end_ms, 16_000);
+        assert_eq!(blocks[1].activity, ActivityCategory::Off);
+        assert_eq!(blocks[1].off_reason.as_deref(), Some("sampling-gap"));
+        assert_eq!((blocks[1].start_ms, blocks[1].end_ms), (16_000, 7_216_000));
+        assert_eq!(blocks[2].start_ms, 7_216_000);
+    }
+
+    #[test]
+    fn rapid_tab_changes_do_not_accumulate_on_the_first_title() {
+        let (_directory, store, mut engine, config) = harness();
+        for i in 0..5 {
+            let mut obs = observation(1_000 + i * 15_000, 0, "Google Chrome");
+            obs.window_title = Some(format!("Page {i}"));
+            engine.observe(&store, &config, obs).unwrap();
+        }
+        let blocks = store.blocks_in_range(0, 100_000).unwrap();
+        assert_eq!(blocks.len(), 5);
+        for (i, block) in blocks.iter().enumerate().take(4) {
+            assert_eq!(block.end_ms - block.start_ms, 15_000);
+            assert_eq!(block.window_title, Some(format!("Page {i}")));
+        }
+    }
+
+    #[test]
+    fn missing_title_and_foreground_do_not_reuse_old_evidence() {
+        let (_directory, store, mut engine, config) = harness();
+        let mut obs = observation(1000, 0, "Google Chrome");
+        obs.window_title = Some("Password Manager".into());
+        engine.observe(&store, &config, obs.clone()).unwrap();
+        obs.observed_at_ms = 16000;
+        obs.window_title = None;
+        engine.observe(&store, &config, obs).unwrap();
+        assert!(store
+            .current_block()
+            .unwrap()
+            .unwrap()
+            .window_title
+            .is_none());
+        engine
+            .observe(&store, &config, observation(31000, 0, ""))
+            .unwrap();
+        assert_eq!(
+            store.current_block().unwrap().unwrap().activity,
+            ActivityCategory::Off
+        );
+    }
+
+    #[test]
     fn confirmed_changes_use_first_observation_time() {
         let (_directory, store, mut engine, mut config) = harness();
         config.change_confirmation_seconds = 20;
@@ -404,20 +528,50 @@ mod tests {
     }
 
     #[test]
+    fn login_screen_is_away_without_waiting_for_idle_threshold() {
+        let (_directory, store, mut engine, config) = harness();
+        engine
+            .observe(&store, &config, observation(1_000, 0, "Editor"))
+            .unwrap();
+        engine
+            .observe(&store, &config, observation(2_000, 0, "loginwindow"))
+            .unwrap();
+        engine
+            .observe(&store, &config, observation(62_000, 0, "loginwindow"))
+            .unwrap();
+        let blocks = store.blocks_in_range(0, 100_000).unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].end_ms, 2_000);
+        assert_eq!(blocks[1].activity, ActivityCategory::Afk);
+        assert_eq!(blocks[1].end_ms - blocks[1].start_ms, 60_000);
+        assert!(blocks[1].app_name.is_none());
+        engine
+            .observe(&store, &config, observation(63_000, 0, "Editor"))
+            .unwrap();
+        engine
+            .observe(&store, &config, observation(93_000, 0, "Editor"))
+            .unwrap();
+        assert_ne!(
+            store.current_block().unwrap().unwrap().activity,
+            ActivityCategory::Afk
+        );
+    }
+
+    #[test]
     fn afk_begins_when_input_stopped_not_when_threshold_was_polled() {
         let (_directory, store, mut engine, config) = harness();
         engine
             .observe(&store, &config, observation(1_000, 0, "Editor"))
             .unwrap();
         engine
-            .observe(&store, &config, observation(601_000, 300, "Editor"))
+            .observe(&store, &config, observation(301_000, 300, "Editor"))
             .unwrap();
         let blocks = store.blocks_in_range(0, 700_000).unwrap();
         assert_eq!(blocks.len(), 2);
-        assert_eq!(blocks[0].end_ms, 301_000);
+        assert_eq!(blocks[0].end_ms, 1_000);
         assert_eq!(blocks[1].activity, ActivityCategory::Afk);
-        assert_eq!(blocks[1].start_ms, 301_000);
-        assert_eq!(blocks[1].end_ms, 601_000);
+        assert_eq!(blocks[1].start_ms, 1_000);
+        assert_eq!(blocks[1].end_ms, 301_000);
     }
 
     #[test]
@@ -458,6 +612,10 @@ mod tests {
             .observe(&store, &config, observation(1_000, 0, "Ghostty"))
             .unwrap();
 
+        assert_eq!(store.pending_progress().unwrap().pending, 0);
+        engine
+            .observe(&store, &config, observation(2_000, 0, "Ghostty"))
+            .unwrap();
         assert_eq!(store.pending_progress().unwrap().pending, 1);
         let classifications = store.classifications().unwrap();
         assert_eq!(classifications.len(), 1);

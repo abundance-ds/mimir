@@ -221,6 +221,10 @@ impl TrackerStore {
             self.migrate_classification()?;
         }
 
+        if version < 3 {
+            self.repair_activity_history()?;
+        }
+
         if self
             .connection
             .query_row("PRAGMA quick_check", [], |row| row.get::<_, String>(0))

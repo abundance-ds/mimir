@@ -344,7 +344,21 @@ impl TrackerRuntime {
         if !should_sample {
             self.inner.sampling_allowed.store(false, Ordering::Release);
         }
-        let config = match lock(&self.inner.store).save_config(&config) {
+        let config = match (|| {
+            let store = lock(&self.inner.store);
+            let tx = store
+                .connection
+                .unchecked_transaction()
+                .map_err(|e| e.to_string())?;
+            self.cancel_classification();
+            let saved = store.save_config(&config)?;
+            if saved.include_window_titles_in_ai && !previous.include_window_titles_in_ai {
+                store.requeue_browser_titles()?;
+                self.inner.history_revision.fetch_add(1, Ordering::AcqRel);
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            Ok::<_, String>(saved)
+        })() {
             Ok(saved) => saved,
             Err(error) => {
                 self.inner
@@ -525,17 +539,22 @@ impl TrackerRuntime {
     }
 
     fn worker_loop(&self, stop: mpsc::Receiver<()>) {
+        let mut last_sample = 0_i64;
         loop {
             let config = lock(&self.inner.config).clone();
             self.maybe_classify(&config, now_ms());
-            if let Err(error) = if config.enabled {
+            let now = now_ms();
+            if let Err(error) = if config.enabled
+                && now.saturating_sub(last_sample) >= (config.poll_interval_seconds as i64) * 1000
+            {
+                last_sample = now;
                 self.tick(&config)
             } else {
                 Ok(())
             } {
                 self.set_diagnostic(format!("Tracker collection is waiting to retry: {error}"));
             }
-            match stop.recv_timeout(Duration::from_secs(config.poll_interval_seconds)) {
+            match stop.recv_timeout(Duration::from_secs(config.poll_interval_seconds.min(5))) {
                 Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -709,8 +728,7 @@ impl TrackerRuntime {
         if !config.classification_enabled
             || self.inner.nudge_running.load(Ordering::Acquire)
             || self.inner.classification_running.load(Ordering::Acquire)
-            || now.saturating_sub(self.inner.last_classification_ms.load(Ordering::Relaxed))
-                < 30_000
+            || now.saturating_sub(self.inner.last_classification_ms.load(Ordering::Relaxed)) < 5_000
         {
             return;
         }
@@ -773,6 +791,7 @@ impl TrackerRuntime {
                     &blocks,
                     &BTreeMap::new(),
                     now_ms(),
+                    false,
                 );
                 *lock(&runtime.inner.classification_message) =
                     Some(format!("Waiting to retry: {error}"));
@@ -871,12 +890,20 @@ impl TrackerRuntime {
             return Ok(());
         }
         let answers = decode_classification_batch(&response)?;
-        let saved = store.finish_interval_batch(blocks, &answers, now_ms())?;
+        let saved = store.finish_interval_batch(
+            blocks,
+            &answers,
+            now_ms(),
+            config.include_window_titles_in_ai,
+        )?;
         if saved > 0 {
             self.inner.history_revision.fetch_add(1, Ordering::AcqRel);
         }
         *lock(&self.inner.classification_message) = if saved == 0 {
-            Some("No usable answers. Waiting to retry.".into())
+            Some(format!(
+                "AI returned no matching labels for {} activities. Retrying later.",
+                blocks.len()
+            ))
         } else {
             None
         };

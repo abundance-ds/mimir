@@ -157,9 +157,14 @@ const metrics = computed(() => [
       : `${props.report.workLeisureRatio.toFixed(1)}× work : leisure`,
   },
   {
-    label: 'Other / Pending',
-    value: `${duration(props.report.totals?.Other || 0)} / ${duration(props.report.totals?.UNKNOWN || 0)}`,
-    detail: 'Included in active time',
+    label: 'Other',
+    value: duration(props.report.totals?.Other || 0),
+    detail: 'Classified as neither Work nor Leisure',
+  },
+  {
+    label: 'Pending',
+    value: duration(props.report.totals?.UNKNOWN || 0),
+    detail: 'Recorded time awaiting a category',
   },
 ])
 const categoryRows = computed(() => (
@@ -255,7 +260,7 @@ function slug(value) {
 }
 
 @container tracker (min-width: 720px) {
-  .tracker-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tracker-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .tracker-metric { border-right-width: 1px; border-bottom-width: 0; }
   .tracker-metric:last-child { border-right-width: 0; }
   .tracker-shape { grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.65fr); }

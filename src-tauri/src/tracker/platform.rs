@@ -169,7 +169,7 @@ fn sample_impl(config: &TrackerConfig, mimir_context: Option<&str>) -> Result<Ob
 
     Ok(Observation {
         observed_at_ms: chrono::Utc::now().timestamp_millis(),
-        idle_seconds: idle_seconds(),
+        idle_seconds: idle_seconds()?,
         app_name,
         bundle_id,
         domain,
@@ -343,8 +343,10 @@ fn browser_domain(app_name: &str) -> Result<Option<String>, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn idle_seconds() -> u64 {
-    idle_seconds_iokit().unwrap_or_else(idle_seconds_command)
+fn idle_seconds() -> Result<u64, String> {
+    idle_seconds_iokit()
+        .or_else(idle_seconds_command)
+        .ok_or_else(|| "System idle time is unavailable.".into())
 }
 
 #[cfg(target_os = "macos")]
@@ -435,13 +437,13 @@ fn idle_seconds_iokit() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
-fn idle_seconds_command() -> u64 {
+fn idle_seconds_command() -> Option<u64> {
     let output = run_with_timeout(
         "/usr/sbin/ioreg",
         &["-c", "IOHIDSystem"],
         std::time::Duration::from_secs(5),
     )
-    .unwrap_or_default();
+    .ok()?;
     output
         .lines()
         .find_map(|line| {
@@ -449,7 +451,6 @@ fn idle_seconds_command() -> u64 {
             value.split_whitespace().next()?.parse::<u64>().ok()
         })
         .map(|nanoseconds| nanoseconds / 1_000_000_000)
-        .unwrap_or(0)
 }
 
 #[cfg(target_os = "macos")]

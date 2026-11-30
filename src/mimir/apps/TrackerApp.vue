@@ -129,6 +129,7 @@
     </div>
     <div class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px] text-ink-3" role="status" data-tracker-classification-progress>
       <span>{{ classificationStatus }}</span>
+      <span v-if="tracker.status.config.classificationEnabled && tracker.classificationProgress.pending" class="text-ink-4">Today runs tomorrow. Classify now includes today.</span>
       <button type="button" class="ml-auto text-accent hover:underline disabled:opacity-40" :disabled="!tracker.status.config.classificationEnabled || tracker.classificationProgress.running" @click="classifyNow">Classify now</button>
     </div>
     <div v-if="correction" class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px]" role="status" data-tracker-correction-result>

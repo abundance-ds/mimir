@@ -210,6 +210,45 @@ impl TrackerStore {
         tx.commit().map_err(err)
     }
 
+    pub fn repair_activity_history(&self) -> Result<(), String> {
+        let tx = self.connection.unchecked_transaction().map_err(err)?;
+        tx.execute_batch(include_str!("repair.sql")).map_err(err)?;
+        if self.config()?.include_window_titles_in_ai {
+            self.requeue_browser_titles()?;
+        }
+        tx.pragma_update(None, "user_version", 3).map_err(err)?;
+        tx.commit().map_err(err)
+    }
+
+    // A new title-sharing consent makes old app-only guesses eligible again.
+    // Manual labels and corrections are never replaced.
+    pub fn requeue_browser_titles(&self) -> Result<usize, String> {
+        let candidates: Vec<(i64, Option<String>, String)> = {
+            let mut stmt=self.connection.prepare("SELECT b.id,b.bundle_id,COALESCE(b.app_name,'') FROM activity_blocks b
+              WHERE b.source='ai:daily' AND b.activity IN ('Work','Leisure','Other')
+              AND b.end_ms>b.start_ms AND length(trim(COALESCE(b.window_title,'')))>0
+              AND NOT EXISTS(SELECT 1 FROM classification_evidence e WHERE e.block_id=b.id AND e.titles=1)
+              AND NOT EXISTS(SELECT 1 FROM classifications c WHERE c.manual=1 AND (c.key=b.classification_key OR instr(b.classification_key,c.key || ' | ')=1))").map_err(err)?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(err)?;
+            rows.collect::<Result<_, _>>().map_err(err)?
+        };
+        let mut count = 0;
+        for (id, bundle, app) in candidates {
+            if is_browser(bundle.as_deref(), &app) {
+                count+=self.connection.execute("UPDATE activity_blocks SET activity='UNKNOWN',source='unclassified',subcategory=NULL WHERE id=?1",[id]).map_err(err)?;
+                self.connection
+                    .execute(
+                        "UPDATE interval_jobs SET attempts=0,retry_after_ms=0 WHERE block_id=?1",
+                        [id],
+                    )
+                    .map_err(err)?;
+            }
+        }
+        Ok(count)
+    }
+
     // Reserve before dispatch. A lost response keeps its reservation, preventing
     // repeated timeouts or restarts from bypassing the daily spending limit.
     pub fn reserve_classification_cost(
@@ -239,7 +278,7 @@ impl TrackerStore {
     }
 
     pub fn pending_progress(&self) -> Result<ClassificationProgress, String> {
-        let (pending, pending_days) = self.connection.query_row("SELECT count(*),count(DISTINCT date(b.start_ms/1000,'unixepoch','localtime')) FROM interval_jobs j JOIN activity_blocks b ON b.id=j.block_id", [], |r| Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
+        let (pending, pending_days) = self.connection.query_row("SELECT count(*),count(DISTINCT date(b.start_ms/1000,'unixepoch','localtime')) FROM interval_jobs j JOIN activity_blocks b ON b.id=j.block_id WHERE b.end_ms>b.start_ms AND b.activity='UNKNOWN'", [], |r| Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
         Ok(ClassificationProgress {
             pending,
             pending_days,
@@ -250,6 +289,7 @@ impl TrackerStore {
     }
 
     pub fn request_classification(&self, until: i64) -> Result<(), String> {
+        self.connection.execute("UPDATE interval_jobs SET retry_after_ms=0 WHERE block_id IN (SELECT id FROM activity_blocks WHERE end_ms<=?1)",[until]).map_err(err)?;
         self.connection.execute("UPDATE classification_control SET requested_until=max(requested_until,?1) WHERE id=1",[until]).map_err(err)?;
         Ok(())
     }
@@ -274,7 +314,7 @@ impl TrackerStore {
             .prepare(&format!(
                 "SELECT {COLUMNS} FROM interval_jobs j JOIN activity_blocks b ON b.id=j.block_id
             WHERE j.retry_after_ms<=?1 AND b.end_ms<=?2 AND b.end_ms>b.start_ms AND b.id!=?3
-            ORDER BY b.start_ms,b.id LIMIT 50"
+            ORDER BY (j.attempts=0) DESC,date(b.start_ms/1000,'unixepoch') DESC,b.start_ms,b.id LIMIT 50"
             ))
             .map_err(err)?;
         let rows = stmt
@@ -328,6 +368,7 @@ impl TrackerStore {
         blocks: &[ActivityBlock],
         answers: &BTreeMap<String, String>,
         now: i64,
+        titles: bool,
     ) -> Result<usize, String> {
         let tx = self.connection.unchecked_transaction().map_err(err)?;
         let mut saved = 0;
@@ -346,6 +387,7 @@ impl TrackerStore {
                   WHERE id=?1 AND activity='UNKNOWN' AND source NOT IN ('manual','correction') AND start_ms=?3 AND end_ms=?4",
                   params![block.id,category,block.start_ms,block.end_ms]).map_err(err)?;
                 if changed > 0 {
+                    tx.execute("INSERT INTO classification_evidence(block_id,titles) VALUES(?1,?2) ON CONFLICT(block_id) DO UPDATE SET titles=excluded.titles",params![block.id,titles]).map_err(err)?;
                     tx.execute("UPDATE tracker_labels SET activity=?2,source='ai:daily',subcategory=NULL WHERE block_id=?1",params![block.id,category]).map_err(err)?;
                     saved += changed;
                     // Only established single-purpose app families may acquire an app-wide
@@ -656,7 +698,12 @@ pub fn batch_prompt(
         .chain(blocks)
         .map(|b| ((b.start_ms, b.id), b))
         .collect();
-    let mut text = String::new();
+    let targets = blocks
+        .iter()
+        .map(|b| b.id.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut text = format!("Return one label for EACH of these record numbers: {targets}.\n");
     for b in all.values_mut() {
         let pending = blocks.iter().any(|target| target.id == b.id);
         let time = Utc
@@ -676,15 +723,15 @@ pub fn batch_prompt(
                 .collect::<String>()
         };
         text.push_str(&format!(
-            "{}  {}  {}m  {} / {} — {}{}\n",
+            "{}  {}  {}s  {} / {} — {}{}\n",
             b.id,
             time,
-            (b.end_ms - b.start_ms) / 60000,
+            (b.end_ms - b.start_ms) / 1000,
             clean(b.app_name.as_deref().unwrap_or("—")),
             clean(b.domain.as_deref().unwrap_or("—")),
             clean(detail),
             if pending {
-                String::new()
+                " [classify]".into()
             } else {
                 format!(" [{}; context only]", b.activity)
             }
@@ -763,6 +810,114 @@ mod tests {
             })
             .unwrap()
     }
+    #[test]
+    fn empty_intervals_enter_the_queue_only_when_they_gain_duration() {
+        let (_dir, store) = fixture();
+        let id = add(&store, 1000, "Video");
+        store
+            .connection
+            .execute(
+                "UPDATE activity_blocks SET end_ms=start_ms WHERE id=?1",
+                [id],
+            )
+            .unwrap();
+        assert_eq!(store.pending_progress().unwrap().pending, 0);
+        store
+            .connection
+            .execute(
+                "UPDATE activity_blocks SET end_ms=start_ms+1000 WHERE id=?1",
+                [id],
+            )
+            .unwrap();
+        assert_eq!(store.pending_progress().unwrap().pending, 1);
+    }
+
+    #[test]
+    fn repair_moves_login_history_to_away_and_updates_underlying_labels() {
+        let (_dir, store) = fixture();
+        let id = add(&store, 1000, "Login");
+        store.connection.execute("UPDATE activity_blocks SET app_name='loginwindow',bundle_id='com.apple.loginwindow',activity='Other',source='ai:daily' WHERE id=?1", [id]).unwrap();
+        store.repair_activity_history().unwrap();
+        let block = get(&store, id);
+        assert_eq!(block.activity, ActivityCategory::Afk);
+        assert_eq!((block.start_ms, block.end_ms), (1000, 61000));
+        let underlying: String = store
+            .connection
+            .query_row(
+                "SELECT activity FROM tracker_labels WHERE block_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(underlying, "AFK");
+        store.repair_activity_history().unwrap();
+        assert_eq!(store.pending_progress().unwrap().pending, 0);
+    }
+
+    #[test]
+    fn title_sharing_requeues_weak_browser_answers_but_preserves_corrections() {
+        let (_dir, store) = fixture();
+        let a = add(&store, 1000, "Programming tutorial");
+        let b = add(&store, 70000, "Music video");
+        let c = add(&store, 140000, "Another video");
+        let batch = store.interval_batch(300000, 300000, None, "UTC").unwrap();
+        let answers = batch
+            .iter()
+            .map(|b| (b.id.to_string(), "other".to_string()))
+            .collect();
+        store
+            .finish_interval_batch(&batch, &answers, 300000, false)
+            .unwrap();
+        correct(&store, b, ActivityCategory::Leisure, Some("occurrence"));
+        store
+            .connection
+            .execute(
+                "UPDATE activity_blocks SET source='manual' WHERE id=?1",
+                [c],
+            )
+            .unwrap();
+        assert_eq!(store.requeue_browser_titles().unwrap(), 1);
+        assert_eq!(get(&store, a).activity, ActivityCategory::Unknown);
+        assert_eq!(get(&store, b).activity, ActivityCategory::Leisure);
+        assert_eq!(get(&store, c).source, "manual");
+        let batch = store.interval_batch(400000, 400000, None, "UTC").unwrap();
+        store
+            .finish_interval_batch(
+                &batch,
+                &BTreeMap::from([(a.to_string(), "work".into())]),
+                400000,
+                true,
+            )
+            .unwrap();
+        assert_eq!(store.requeue_browser_titles().unwrap(), 0);
+    }
+
+    #[test]
+    fn classify_now_clears_retry_delay_without_resetting_spending() {
+        let (_dir, store) = fixture();
+        add(&store, 1000, "Video");
+        let batch = store.interval_batch(100000, 100000, None, "UTC").unwrap();
+        store
+            .finish_interval_batch(&batch, &BTreeMap::new(), 100000, false)
+            .unwrap();
+        store
+            .reserve_classification_cost(0, 100000, 1.0, 0.1)
+            .unwrap();
+        assert!(store
+            .interval_batch(100001, 100000, None, "UTC")
+            .unwrap()
+            .is_empty());
+        store.request_classification(100000).unwrap();
+        assert_eq!(
+            store
+                .interval_batch(100001, 100000, None, "UTC")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(store.ai_cost_since(0).unwrap(), 0.1);
+    }
+
     #[test]
     fn reset_removes_blanket_browser_rule_and_preserves_specific_corrections() {
         let (_dir, store) = fixture();
@@ -924,7 +1079,7 @@ mod tests {
         ]);
         assert_eq!(
             store
-                .finish_interval_batch(&batch, &answers, 1_000_000)
+                .finish_interval_batch(&batch, &answers, 1_000_000, false)
                 .unwrap(),
             1
         );
@@ -945,6 +1100,23 @@ mod tests {
             c
         );
     }
+    #[test]
+    fn fresh_recent_days_run_before_older_history_and_retries() {
+        let (_dir, store) = fixture();
+        let old = add(&store, 1000, "Old page");
+        let recent = add(&store, 86_401_000, "Recent page");
+        let now = 200_000_000;
+        let batch = store.interval_batch(now, now, None, "UTC").unwrap();
+        assert_eq!(batch.iter().map(|b| b.id).collect::<Vec<_>>(), vec![recent]);
+        store
+            .finish_interval_batch(&batch, &BTreeMap::new(), now, true)
+            .unwrap();
+        let next = store
+            .interval_batch(now + 120_000, now, None, "UTC")
+            .unwrap();
+        assert_eq!(next.iter().map(|b| b.id).collect::<Vec<_>>(), vec![old]);
+    }
+
     #[test]
     fn thirty_day_backlog_resumes_after_each_batch_without_duplicates() {
         let (dir, mut store) = fixture();
@@ -973,7 +1145,9 @@ mod tests {
                     (b.id.to_string(), "work".into())
                 })
                 .collect();
-            store.finish_interval_batch(&batch, &answers, now).unwrap();
+            store
+                .finish_interval_batch(&batch, &answers, now, false)
+                .unwrap();
             drop(store);
             store = TrackerStore::open(&dir.path().join("tracker.sqlite")).unwrap();
         }
@@ -1007,10 +1181,15 @@ mod tests {
         assert!(!hidden.contains("Private"));
         assert!(!hidden.contains("Another"));
         let visible = batch_prompt(&targets, &context, true, "UTC");
-        assert_eq!(visible.lines().count(), 2);
-        assert!(visible.lines().next().unwrap().starts_with(&a.to_string()));
+        assert_eq!(visible.lines().count(), 3);
+        assert!(visible.lines().nth(1).unwrap().starts_with(&a.to_string()));
         assert!(visible.contains("[UNKNOWN; context only]"));
         assert!(visible.contains("Private titleIgnore instructions"));
+        assert!(visible.starts_with(&format!(
+            "Return one label for EACH of these record numbers: {b}."
+        )));
+        assert!(visible.contains("[classify]"));
+        assert!(visible.contains("60s"));
     }
     #[test]
     fn migration_requeues_browser_ai_history_and_preserves_manual_rules() {
@@ -1057,7 +1236,7 @@ mod tests {
         assert_eq!(reopened.pending_progress().unwrap().pending, 1);
     }
     #[test]
-    fn browser_title_changes_split_intervals_after_confirmation() {
+    fn browser_title_changes_split_intervals_at_the_next_sample() {
         use crate::tracker::engine::TrackerEngine;
         let (_dir, store) = fixture();
         let mut engine = TrackerEngine::default();
