@@ -2,7 +2,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { graphErrorMessage } from './graphErrors.js'
 import { isClosedIssue, workProjectId, UNASSIGNED } from './workRow.js'
 
-export function useGraphMutations({ graph, boardIssues, diagnostic, restoreGraphFocus, openNode = () => {} }) {
+export function useGraphMutations({ graph, boardIssues, diagnostic, restoreGraphFocus, openNode = () => {}, openProject = openNode }) {
   const createOpen = ref(false)
   const createError = ref('')
   const createKind = ref('issue')
@@ -81,8 +81,10 @@ export function useGraphMutations({ graph, boardIssues, diagnostic, restoreGraph
     createError.value = ''
     createKind.value = kind
     createStatus.value = status
+    const currentProject = graph.homeProjectId || graph.workspaceProjectId || ''
+    const workProject = graph.workProjectId === UNASSIGNED ? '' : graph.workProjectId || currentProject
     createProject.value = projectId === null && kind === 'issue'
-      ? (graph.workProjectId === UNASSIGNED ? '' : graph.workProjectId || graph.workspaceProjectId || '')
+      ? (graph.section === 'home' ? currentProject : workProject)
       : String(projectId || '')
     createRelations.value = relations
     createOpen.value = true
@@ -115,7 +117,8 @@ export function useGraphMutations({ graph, boardIssues, diagnostic, restoreGraph
       if (controls.another) controls.reset()
       else {
         createOpen.value = false
-        if (created?.id) openNode(created.id)
+        if (created?.id && create.kind === 'project') await openProject(created.id)
+        else if (created?.id) openNode(created.id)
       }
     } catch (cause) {
       createError.value = graphErrorMessage(cause)

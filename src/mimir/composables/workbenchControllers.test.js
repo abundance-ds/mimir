@@ -992,18 +992,13 @@ describe('Workbench controllers', () => {
       }))
       expect(invoke).toHaveBeenNthCalledWith(1, 'path_exists', { path: '/work/new-project' })
       expect(invoke).toHaveBeenNthCalledWith(2, 'team_repository_status')
-      expect(invoke).toHaveBeenNthCalledWith(3, 'create_dir', { path: '/work/new-project' })
+      expect(invoke).toHaveBeenNthCalledWith(3, 'create_dir', { path: '/work/new-project', exclusive: true })
       expect(invoke).toHaveBeenNthCalledWith(4, 'managed_project_set_enabled', {
         workspace: '/work/new-project',
-        enabled: true,
+        enabled: false,
         initialize: true,
       })
-      expect(invoke).toHaveBeenNthCalledWith(5, 'managed_project_set_enabled', {
-        workspace: '/work/new-project',
-        enabled: false,
-        initialize: false,
-      })
-      expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/work/new-project')
+      expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/work/new-project', expect.any(Function))
       expect(invoke).toHaveBeenCalledWith('workspace_agents_ensure', {
         workspace: '/work/new-project', template: settings.agentsTemplate,
       })
@@ -1128,7 +1123,7 @@ describe('Workbench controllers', () => {
         .mockResolvedValueOnce(null)
         .mockRejectedValueOnce(new Error('Disk is full'))
       await expect(controller.createWorkspace()).resolves.toBe(false)
-      expect(invoke).toHaveBeenLastCalledWith('create_dir', { path: '/work/broken' })
+      expect(invoke).toHaveBeenLastCalledWith('create_dir', { path: '/work/broken', exclusive: true })
       expect(workspaceFiles.openWorkspace).not.toHaveBeenCalled()
       expect(diagnostic.value).toBe('Workspace could not be created: Disk is full')
     } finally {

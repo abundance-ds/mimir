@@ -62,7 +62,8 @@ export function useGraphNavigation({ graph, root, workspaceSurface, appHeader, d
   }
 
   function refresh() {
-    void graph.refresh({ reconcile: true }).catch(cause => diagnostic(graphErrorMessage(cause)))
+    const reload = graph.status ? graph.refresh({ reconcile: true }) : graph.start(graph.projectRoot)
+    void reload.catch(cause => diagnostic(graphErrorMessage(cause)))
   }
 
   return { focusEntry, openNode, refresh, restoreGraphFocus, setSection, setView, toggleScope }

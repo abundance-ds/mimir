@@ -67,16 +67,31 @@ fn should_emit_for_generation(open_generation: &AtomicU64, generation: u64) -> b
 }
 
 #[tauri::command]
+pub fn file_index_close(state: tauri::State<'_, FileIndexState>) -> Result<(), String> {
+    let mut active = state.active.lock().map_err(|error| error.to_string())?;
+    state.begin_open();
+    *active = ActiveWorkspace::default();
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn file_index_open(
     app: AppHandle,
     state: tauri::State<'_, FileIndexState>,
     workspace: String,
+    defer_scan: Option<bool>,
 ) -> Result<FileIndexSnapshot, String> {
     let generation = state.begin_open();
-    let index = tauri::async_runtime::spawn_blocking(move || WorkspaceFileIndex::open(workspace))
-        .await
-        .map_err(|error| format!("File index task failed: {error}"))?
-        .map_err(|error| error.to_string())?;
+    let index = tauri::async_runtime::spawn_blocking(move || {
+        if defer_scan.unwrap_or(false) {
+            WorkspaceFileIndex::prepare(workspace)
+        } else {
+            WorkspaceFileIndex::open(workspace)
+        }
+    })
+    .await
+    .map_err(|error| format!("File index task failed: {error}"))?
+    .map_err(|error| error.to_string())?;
     let files = index.files();
     if !state.is_current_generation(generation) {
         return Ok(files);

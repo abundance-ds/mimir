@@ -44,7 +44,7 @@ const VALID_TAURI_COMMANDS = new Set([
   'git_file_history_available', 'git_file_history', 'git_file_version', 'git_restore_file_version',
   // managed Git and GitHub
   'team_repository_status', 'team_repository_setup', 'team_repository_move', 'team_repository_sync',
-  'team_resource_import', 'team_resource_list', 'managed_project_status', 'managed_project_set_enabled',
+  'team_resource_import', 'team_resource_list', 'project_repository_origin', 'project_repository_clone', 'project_repository_publish', 'managed_project_status', 'managed_project_set_enabled',
   'managed_project_set_remote', 'managed_project_sync', 'managed_repositories_sync', 'github_connection_status',
   'github_connect', 'github_disconnect',
   // IPC / window coordination (top-level)
@@ -111,7 +111,7 @@ const VALID_TAURI_COMMANDS = new Set([
   'tool_app_provider_reconcile', 'tool_app_provider_unregister', 'tool_relay_response',
   'tool_relay_cancel',
   // file indexing and content search
-  'file_index_open', 'file_index_files', 'file_index_filter', 'file_index_refresh',
+  'file_index_close', 'file_index_open', 'file_index_files', 'file_index_filter', 'file_index_refresh',
   'file_index_begin_search', 'file_index_cancel_search', 'file_index_search',
   'open_html_in_browser', 'open_preview_in_default_app',
   'workspace_file_list_directory', 'workspace_file_inspect', 'workspace_file_create', 'workspace_file_rename',

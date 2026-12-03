@@ -297,9 +297,9 @@ function hydrateViewState({
       ? 'changes'
       : (VIEWS_BY_SECTION.all.some(option => option.id === legacyView) ? legacyView : 'list')
   }
-  const savedSection = BUSINESS_SECTIONS.some(item => item.id === saved.section)
+  const savedSection = graph.homeProjectId ? 'home' : (!graph.projectRoot && graph.teamRoot ? 'projects' : BUSINESS_SECTIONS.some(item => item.id === saved.section)
     ? saved.section
-    : (legacySection ? 'all' : 'work')
+    : (legacySection ? 'all' : 'work'))
   graph.section = savedSection
   graph.view = graph.sectionViews[savedSection]
 

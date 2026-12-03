@@ -288,8 +288,19 @@ impl WorkspaceFileIndex {
     pub fn open(root: impl AsRef<Path>) -> Result<Self, FileIndexError> {
         let root = resolve_workspace(root.as_ref())?;
         let files = scan_workspace(&root);
+        Ok(Self::from_root(root, files))
+    }
+
+    pub(crate) fn prepare(root: impl AsRef<Path>) -> Result<Self, FileIndexError> {
+        Ok(Self::from_root(
+            resolve_workspace(root.as_ref())?,
+            Vec::new(),
+        ))
+    }
+
+    fn from_root(root: PathBuf, files: Vec<IndexedFile>) -> Self {
         let snapshot = FileIndexSnapshot::of(&files);
-        Ok(Self {
+        Self {
             state: RwLock::new(IndexState {
                 root,
                 files,
@@ -298,7 +309,7 @@ impl WorkspaceFileIndex {
             refresh_lock: Mutex::new(()),
             workspace_generation: AtomicU64::new(1),
             search_generation: AtomicU64::new(0),
-        })
+        }
     }
 
     pub fn workspace(&self) -> PathBuf {

@@ -28,9 +28,12 @@
       :workspace-path="workspacePath"
       :workspace-missing="workspaceMissing"
       :recent-workspaces="recentWorkspaces"
+      :can-create-project="canCreateProject"
+      @create-project="$emit('createProject')"
       @choose-workspace="$emit('chooseWorkspace')"
       @create-workspace="$emit('createWorkspace')"
       @dismiss-missing-workspaces="$emit('dismissMissingWorkspaces', $event)"
+      @open-project="$emit('openProject', $event)"
       @open-workspace="$emit('openWorkspace', $event)"
       @reconcile-workspaces="$emit('reconcileWorkspaces')"
     />
@@ -228,6 +231,7 @@ const props = defineProps({
   workspaceName: { type: String, default: '' },
   workspacePath: { type: String, default: '' },
   workspaceMissing: Boolean,
+  canCreateProject: Boolean,
   recentWorkspaces: { type: Array, default: () => [] },
   tools: { type: Array, default: () => [] },
   activeToolId: { type: String, default: '' },
@@ -254,6 +258,8 @@ const emit = defineEmits([
   'createWorkspace',
   'dismissMissingWorkspaces',
   'openWorkspace',
+  'openProject',
+  'createProject',
   'reconcileWorkspaces',
   'launch',
   'reorderTools',

@@ -7,9 +7,26 @@ function desktopOnly() {
   }
 }
 
-export async function openWorkspaceIndex(workspace) {
+let opening = null
+
+export async function openWorkspaceIndex(workspace, onRootReady) {
   desktopOnly()
-  return invoke('file_index_open', { workspace })
+  // The native root must be installed before the new project's file actions run.
+  // Search waits for the full index. Directory listing uses the root immediately.
+  const scan = invoke('file_index_open', { workspace, deferScan: true }).then(async () => {
+    if (opening !== scan) return []
+    onRootReady?.()
+    await refreshWorkspaceIndex()
+    return opening === scan ? listIndexedFiles() : []
+  })
+  opening = scan
+  try { return await scan } finally { if (opening === scan) opening = null }
+}
+
+export async function closeWorkspaceIndex() {
+  desktopOnly()
+  opening = null
+  return invoke('file_index_close')
 }
 
 export async function listIndexedFiles() {
@@ -19,6 +36,7 @@ export async function listIndexedFiles() {
 
 export async function filterIndexedFiles(query, maxResults = 250) {
   desktopOnly()
+  if (opening) await opening
   return invoke('file_index_filter', { query, maxResults })
 }
 
@@ -29,6 +47,7 @@ export async function refreshWorkspaceIndex() {
 
 export async function beginContentSearch() {
   desktopOnly()
+  if (opening) await opening
   return invoke('file_index_begin_search')
 }
 

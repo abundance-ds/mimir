@@ -7,7 +7,7 @@
       class="no-drag group flex h-11 w-full min-w-0 items-center text-left hover:bg-chrome-mid focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
       :aria-label="workspaceMissing
         ? `Workspace unavailable: ${workspaceName}`
-        : workspacePath ? `Switch workspace: ${workspaceName}` : 'Open workspace folder'"
+        : workspaceName ? `Switch project: ${workspaceName}` : 'Switch project'"
       :aria-expanded="popoverOpen"
       aria-haspopup="dialog"
       aria-controls="project-switcher-popover"
@@ -22,13 +22,13 @@
         <span class="block truncate text-[12px] font-semibold text-ink">
           {{ workspaceMissing
             ? `${workspaceName || 'Workspace'} - not found`
-            : workspaceName || 'Open workspace' }}
+            : workspaceName || 'Projects' }}
         </span>
         <span
           class="block truncate font-mono text-[9px]"
           :class="workspaceMissing ? 'text-rem' : 'text-ink-3'"
         >
-          {{ workspacePath || 'Choose a folder' }}
+          {{ workspacePath || (workspaceName ? 'No local folder' : 'Choose a project or folder') }}
         </span>
       </span>
       <IconChevronDown
@@ -46,7 +46,7 @@
         ref="popoverRef"
         data-project-switcher-menu
         role="dialog"
-        aria-label="Switch workspace"
+        aria-label="Switch project"
         class="fixed z-[220] flex max-h-[min(420px,calc(100vh-16px))] w-[360px] max-w-[calc(100vw-16px)] flex-col overflow-hidden border border-rule bg-surface shadow-lg"
         :style="popoverStyle"
         @keydown="onPopoverKeydown"
@@ -58,7 +58,7 @@
             v-model="query"
             data-project-search
             type="search"
-            placeholder="Switch workspace…"
+            placeholder="Find a project or folder…"
             autocomplete="off"
             autocorrect="off"
             autocapitalize="off"
@@ -92,7 +92,7 @@
             class="px-2.5 py-3 text-[10px] text-ink-3"
             role="status"
           >
-            No matching workspaces.
+            No matching projects or folders.
           </div>
 
           <button
@@ -166,6 +166,7 @@ const props = defineProps({
   workspaceName: { type: String, default: '' },
   workspacePath: { type: String, default: '' },
   workspaceMissing: { type: Boolean, default: false },
+  canCreateProject: Boolean,
   recentWorkspaces: { type: Array, default: () => [] },
 })
 
@@ -174,6 +175,8 @@ const emit = defineEmits([
   'createWorkspace',
   'dismissMissingWorkspaces',
   'openWorkspace',
+  'openProject',
+  'createProject',
   'reconcileWorkspaces',
 ])
 const triggerRef = ref(null)
@@ -196,8 +199,8 @@ const monogram = computed(() => {
 
 const otherWorkspaces = computed(() => props.recentWorkspaces.filter(
   workspace => (
-    workspace?.path
-    && !samePath(workspace.path, props.workspacePath)
+    (workspace.project || workspace?.path) && !workspace.current
+    && (!workspace.path || !samePath(workspace.path, props.workspacePath))
     && !(workspace.missing && hiddenMissingPaths.value.has(normalizePath(workspace.path)))
   ),
 ))
@@ -205,7 +208,7 @@ const otherWorkspaces = computed(() => props.recentWorkspaces.filter(
 const filteredWorkspaces = computed(() => {
   const term = query.value.trim().toLocaleLowerCase()
   const rows = otherWorkspaces.value
-  if (!term) return rows.slice(0, DEFAULT_PROJECT_LIMIT)
+  if (!term) return rows.some(row => row.project) ? rows : rows.slice(0, DEFAULT_PROJECT_LIMIT)
   return rows
     .map((workspace, index) => ({ workspace, index }))
     .filter(({ workspace }) => projectSearchText(workspace).includes(term))
@@ -219,27 +222,32 @@ const filteredWorkspaces = computed(() => {
 const options = computed(() => [
   ...filteredWorkspaces.value.map((workspace, index) => ({
     id: `project-switcher-option-${index}`,
-    key: `project:${workspace.path}`,
+    key: `project:${workspace.project?.id || workspace.path}`,
     type: 'project',
     title: workspace.missing
       ? `${workspace.name || basename(workspace.path)} - not found`
       : workspace.name || basename(workspace.path),
-    meta: parentPath(workspace.path),
+    meta: workspace.meta || parentPath(workspace.path),
+    project: workspace.project,
     path: workspace.path,
     disabled: Boolean(workspace.missing),
   })),
+  ...(props.canCreateProject ? [{
+    id: 'project-switcher-new-record', key: 'new-project-record', type: 'new-project',
+    title: 'New project…', divider: true,
+  }] : []),
   {
     id: `project-switcher-option-${filteredWorkspaces.value.length}`,
     key: 'project:open',
     type: 'open',
-    title: 'Open workspace…',
-    divider: true,
+    title: 'Open folder…',
+    divider: !props.canCreateProject,
   },
   {
     id: `project-switcher-option-${filteredWorkspaces.value.length + 1}`,
     key: 'project:create',
     type: 'create',
-    title: 'Create workspace…',
+    title: 'Create local folder…',
   },
 ])
 
@@ -401,7 +409,9 @@ function activateSelected() {
 function activateOption(option) {
   if (option.disabled) return
   closePopover()
-  if (option.type === 'project') emit('openWorkspace', option.path)
+  if (option.type === 'new-project') emit('createProject')
+  else if (option.project) emit('openProject', option.project)
+  else if (option.type === 'project') emit('openWorkspace', option.path)
   else if (option.type === 'open') emit('chooseWorkspace')
   else if (option.type === 'create') emit('createWorkspace')
 }

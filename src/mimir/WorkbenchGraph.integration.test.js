@@ -3,9 +3,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invoke } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
 import { EditorView } from '@codemirror/view'
 import WorkbenchApp from './WorkbenchApp.vue'
 import { useFileStore } from '../stores/files.js'
+import { useWorkspaceFilesStore } from '../stores/workspaceFiles.js'
 import { useWorkbenchStore } from '../stores/workbench.js'
 import { useProjectHomeStore } from '../stores/projectHome.js'
 import { useBusinessGraphStore } from '../stores/businessGraph.js'
@@ -95,6 +97,64 @@ describe('Graph Details through Workbench', () => {
     await flushPromises()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('starts on Team Projects, opens Home without a folder, and downloads only on request', async () => {
+    window.__TAURI_INTERNALS__ = {}
+    localStorage.setItem('mimir:editor:settings:v1', JSON.stringify({ identitySetupComplete: true }))
+    const id = 'engagement', url = 'https://github.com/company/work'
+    const node = { id, kind: 'project', title: 'Client review', body: 'Review brief', tags: [], relations: [],
+      properties: { repositories: [url] }, provenance: { sourcePath: '/team/graph/engagement.md', scopeId: 'team:main', sourceRevision: 'v1' } }
+    const row = { ...node, scopeId: 'team:main', sourcePath: node.provenance.sourcePath, repositories: [url] }
+    const second = { ...node, id: 'planning', title: 'Planning', properties: {}, provenance: { ...node.provenance, sourcePath: '/team/graph/planning.md' } }
+    const secondRow = { ...second, scopeId: 'team:main', sourcePath: second.provenance.sourcePath }
+    let descriptor = null
+    const base = vi.mocked(invoke).getMockImplementation()
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'graph_open') return { scopes: [{ id: 'team:main', kind: 'team', root: '/team' }], graphRevision: 1 }
+      if (command === 'graph_query') return { items: args.query.projectIds?.length ? [] : [row, secondRow], total: args.query.projectIds?.length ? 0 : 2 }
+      if (command === 'graph_get') return args.id === id ? node : second
+      if (command === 'workspace_project_paths') return descriptor && args.projectId === id ? [{ path: '/downloaded' }] : []
+      if (command === 'workspace_config_load') return descriptor
+      if (command === 'workspace_config_save') return descriptor = { ...args.config, id: 'workspace' }
+      if (command === 'team_repository_status') return { managed: true, root: '/team' }
+      if (command === 'project_repository_origin') return url
+      return base(command, args)
+    })
+    wrapper = mount(WorkbenchApp, { attachTo: document.body, global: { plugins: [pinia],
+      stubs: { EmbeddedAppHost: true, SettingsDialog: true, NewTabPage: true, InlineAI: true, GitDiffView: true } } })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    await vi.waitFor(() => expect(wrapper.find('[data-project-entry="engagement"]').exists()).toBe(true))
+    await wrapper.get('[data-project-entry="engagement"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-home-project]').text()).toContain('Client review')
+    expect(wrapper.get('[aria-label="Project files"]').text()).toContain('No local folder')
+    expect(useWorkspaceFilesStore().workspacePath).toBe('')
+    expect(invoke.mock.calls.some(([cmd]) => cmd === 'project_repository_clone')).toBe(false)
+    const getFiles = wrapper.get('[aria-label="Project files"]').findAll('button').find(button => button.text() === 'Get files…')
+    vi.mocked(save).mockResolvedValueOnce('/downloaded')
+    await getFiles.trigger('click')
+    await flushPromises()
+    expect(invoke).toHaveBeenCalledWith('project_repository_clone', { remoteUrl: url, destination: '/downloaded' })
+    expect(descriptor.project).toBe(id)
+    expect(useWorkspaceFilesStore().workspacePath).toBe('/downloaded')
+    expect(wrapper.get('[aria-label="Project files"]').text()).toContain('Open here')
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    const switcherRow = label => [...document.querySelectorAll('[data-project-menu-item]')].find(el => el.textContent.includes(label))
+    switcherRow('Planning').click()
+    await flushPromises()
+    expect(useWorkspaceFilesStore().workspacePath).toBe('')
+    expect(invoke).toHaveBeenCalledWith('file_index_close')
+    expect(wrapper.get('[data-home-project]').text()).toContain('Planning')
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    switcherRow('Client review').click()
+    await flushPromises()
+    expect(useWorkspaceFilesStore().workspacePath).toBe('/downloaded')
+    expect(wrapper.get('[data-home-project]').text()).toContain('Client review')
+    expect(invoke.mock.calls.filter(([cmd]) => cmd === 'project_repository_clone')).toHaveLength(1)
+    expect(invoke.mock.calls.some(([cmd]) => cmd === 'project_repository_publish')).toBe(false)
+    delete window.__TAURI_INTERNALS__
   })
 
   it('routes issue Escape and Cmd+Return through the real Workbench and Markdown editor', async () => {

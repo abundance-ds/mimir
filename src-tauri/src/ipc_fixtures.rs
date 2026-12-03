@@ -428,6 +428,7 @@ fn graph_query() -> GraphQueryResult {
                 needs_detail: false,
                 team_member: false,
                 deliverables: vec![],
+                repositories: vec![],
                 relations: vec![
                     GraphRelation {
                         relation: "part_of".into(),
@@ -465,6 +466,7 @@ fn graph_query() -> GraphQueryResult {
                 needs_detail: true,
                 team_member: true,
                 deliverables: vec![],
+                repositories: vec![],
                 relations: vec![],
                 created_at: "2026-07-01T08:00:00Z".into(),
                 updated_at: "2026-07-20T08:00:00Z".into(),

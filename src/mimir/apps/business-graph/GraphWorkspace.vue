@@ -41,7 +41,7 @@
         <h2>Loading graph entries</h2>
       </div>
       <ProjectsView v-else-if="!composing && graph.section === 'projects'" ref="projectsView"
-        @open="$emit('openNode', $event)" @create="$emit('openCreate', 'project', $event)" />
+        @open="$emit('openHome', $event)" @create="$emit('openCreate', 'project', $event)" />
       <GraphEntries
         v-else-if="graph.section === 'all' && (graph.view !== 'changes' || graph.searchQuery.trim())"
         ref="entityList"

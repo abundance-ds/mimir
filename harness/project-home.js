@@ -1,9 +1,10 @@
-import { createApp, h, ref } from 'vue'
+import { createApp, h, provide, ref } from 'vue'
 import { createPinia } from 'pinia'
 import '../src/shared/styles/fonts.css'
 import '../src/shared/styles/themes.css'
 import '../src/shared/styles/app.css'
 import BusinessGraphApp from '../src/mimir/apps/BusinessGraphApp.vue'
+import { projectNavigationKey } from '../src/mimir/projectNavigation.js'
 import { useBusinessGraphStore } from '../src/stores/businessGraph.js'
 import { useSettingsStore } from '../src/stores/settings.js'
 
@@ -66,12 +67,20 @@ const app = createApp({ setup() {
   graph.graphProjects = [project, beta]
   graph.status = { scopes: [{ id: 'team:main', kind: 'team' }], graphRevision: 1 }
   graph.activeScopeIds = ['team:main']
-  graph.projectRoot = '/preview'
-  graph.setWorkspaceConfiguration({ project: params.has('unlinked') ? '' : project.id })
+  graph.projectRoot = params.has('folderless') ? '' : '/preview'
+  if (params.has('folderless')) {
+    project.properties.repositories = ['https://github.com/company/evidence-review']
+    provide(projectNavigationKey, {
+      select: row => { graph.homeProjectId = row.id },
+      attach: () => { opened.value = 'Choose a local folder' },
+    })
+  }
+  graph.setWorkspaceConfiguration({ project: params.has('unlinked') || params.has('folderless') ? '' : project.id })
   graph.workspaceProject = params.has('unlinked') ? null : project
+  if (params.has('folderless')) graph.homeProjectId = project.id
   window.projectPreview = { graph, project, issues }
   return () => h('div', { class: 'preview-pane', style: { width: `${Number(params.get('width')) || 1000}px` } }, [
-    h(BusinessGraphApp, { workspacePath: '/preview', active: true,
+    h(BusinessGraphApp, { workspacePath: graph.projectRoot, active: true,
       onOpenGraphNode: request => { opened.value = `Entry: ${request.id}` },
       onOpenFile: request => { opened.value = `File: ${request.path}` },
       onConfigureWorkspace: () => { opened.value = 'Workspace settings' },

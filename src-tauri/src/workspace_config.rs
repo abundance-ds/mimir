@@ -115,7 +115,7 @@ fn registry_path() -> Result<PathBuf, String> {
 }
 
 pub(crate) fn load_descriptor_at(workspace: &Path) -> Result<Option<WorkspaceConfig>, String> {
-    let path = descriptor_path(workspace);
+    let path = checked_descriptor_path(workspace)?;
     let raw = match fs::read_to_string(&path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -151,8 +151,27 @@ fn validate_config(config: &WorkspaceConfig) -> Result<(), String> {
     Ok(())
 }
 
-fn write_descriptor_at(workspace: &Path, config: &WorkspaceConfig) -> Result<(), String> {
+fn checked_descriptor_path(workspace: &Path) -> Result<PathBuf, String> {
     let path = descriptor_path(workspace);
+    for candidate in [workspace.join(".mimir"), path.clone()] {
+        match fs::symlink_metadata(&candidate) {
+            Ok(meta) if meta.is_symlink() => {
+                let target = fs::canonicalize(&candidate).map_err(|e| e.to_string())?;
+                if !target.starts_with(fs::canonicalize(workspace).map_err(|e| e.to_string())?) {
+                    return Err(
+                        "Workspace configuration points outside the selected folder.".into(),
+                    );
+                }
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
+    }
+    Ok(path)
+}
+
+fn write_descriptor_at(workspace: &Path, config: &WorkspaceConfig) -> Result<(), String> {
+    let path = checked_descriptor_path(workspace)?;
     let raw = toml::to_string_pretty(config)
         .map_err(|error| format!("Could not serialize workspace configuration: {error}"))?;
     write_bytes_atomic(&path, raw.as_bytes())
@@ -195,15 +214,10 @@ fn register_at(
         graph_scope: config.graph_scope,
         last_seen: Utc::now().to_rfc3339(),
     };
-    if let Some(existing) = registry
-        .workspaces
-        .iter_mut()
-        .find(|candidate| candidate.path == path || candidate.id == config.id)
-    {
-        *existing = entry;
-    } else {
-        registry.workspaces.push(entry);
-    }
+    registry.workspaces.retain(|candidate| {
+        candidate.path != path && (candidate.id != config.id || Path::new(&candidate.path).is_dir())
+    });
+    registry.workspaces.push(entry);
     registry
         .workspaces
         .sort_by(|left, right| right.last_seen.cmp(&left.last_seen));
@@ -474,6 +488,25 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    #[cfg(unix)]
+    #[test]
+    fn descriptor_cannot_be_saved_through_a_link_to_another_folder() {
+        let workspace = tempdir().unwrap();
+        let other = tempdir().unwrap();
+        std::os::unix::fs::symlink(other.path(), workspace.path().join(".mimir")).unwrap();
+        let result = save_at(
+            workspace.path(),
+            &other.path().join("registry.json"),
+            WorkspaceConfigDraft {
+                id: None,
+                project_id: Some("example".into()),
+                graph_scope: WorkspaceGraphScope::Team,
+            },
+        );
+        assert!(result.unwrap_err().contains("outside the selected folder"));
+        assert_eq!(fs::read_dir(other.path()).unwrap().count(), 0);
+    }
+
     #[test]
     fn descriptor_round_trips_and_registry_resolves_the_project() {
         let root = tempdir().unwrap();
@@ -560,6 +593,32 @@ mod tests {
         assert!(local_workspace_refs_at(&registry, "project-alpha")
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn a_second_checkout_with_the_same_descriptor_keeps_both_local_paths() {
+        let root = tempdir().unwrap();
+        let registry = root.path().join("workspaces.json");
+        for name in ["first", "second"] {
+            let folder = root.path().join(name);
+            fs::create_dir(&folder).unwrap();
+            save_at(
+                &folder,
+                &registry,
+                WorkspaceConfigDraft {
+                    id: Some("ws-shared".into()),
+                    project_id: Some("engagement".into()),
+                    graph_scope: WorkspaceGraphScope::Team,
+                },
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            local_workspace_refs_at(&registry, "engagement")
+                .unwrap()
+                .len(),
+            2
+        );
     }
 
     #[test]

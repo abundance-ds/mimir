@@ -8,7 +8,6 @@ export const BUSINESS_GRAPH_UI_INVENTORY = Object.freeze({
     'refresh',
     'create',
     'retry',
-    'choose-workspace',
     'board-project',
     'board-assignee',
     'board-group',

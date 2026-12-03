@@ -369,7 +369,7 @@ fn ensure_open(app: &tauri::AppHandle, context: &ToolCallContext) -> Result<(), 
         )
     })?;
     runtime
-        .open(app, PathBuf::from(cwd))
+        .open(app, Some(PathBuf::from(cwd)))
         .map_err(|error| ToolError::new(ToolErrorCode::Unavailable, error))?;
     Ok(())
 }

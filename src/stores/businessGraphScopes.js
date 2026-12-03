@@ -1,6 +1,7 @@
 export function defaultGraphWriteScope(scopes, kind, preferredScope = 'team') {
   const normalizedKind = String(kind || '').trim().toLowerCase()
-  const preferred = preferredScope === 'workspace' ? 'project' : 'team'
+  if (preferredScope === 'private') return scopes.find(scope => scope.kind === 'private')?.id || scopes[0]?.id || ''
+  const preferred = ['workspace', 'project'].includes(preferredScope) ? 'project' : 'team'
   const order = normalizedKind === 'journal'
     ? ['private', preferred, preferred === 'team' ? 'project' : 'team']
     : [preferred, preferred === 'team' ? 'project' : 'team', 'private']

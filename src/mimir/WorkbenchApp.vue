@@ -16,7 +16,10 @@
         :workspace-name="workspaceName"
         :workspace-path="workspaceFiles.workspacePath"
         :workspace-missing="currentWorkspaceMissing"
-        :recent-workspaces="recentWorkspaces"
+        :recent-workspaces="switcherProjects"
+        :can-create-project="Boolean(navigationGraph.scopes.length)"
+        @create-project="createGraphProject"
+        @open-project="openTeamProject"
         :tools="toolRows.filter(tool => tool.id !== 'core:chats')"
         :active-tool-id="activeToolId"
         :activities="sessionTabs"
@@ -198,7 +201,8 @@
     :preferred-target-id="quickOpenPreferredTargetId"
     :tools="toolRows"
     :chats="chat.config.enabled ? chat.targets : []"
-    :projects="availableWorkspaces"
+    :projects="switcherProjects.filter(row => !row.missing)"
+    :can-create-project="Boolean(navigationGraph.scopes.length)"
     :current-project-path="workspaceFiles.workspacePath"
     :new-activity="newActivityRows"
     :activities="[...mainTabs, ...unavailableActivities]"
@@ -238,6 +242,7 @@ import {
   computed,
   defineAsyncComponent,
   nextTick,
+  provide,
   onMounted,
   onUnmounted,
   ref,
@@ -249,6 +254,9 @@ import EditorApp from '../editor/App.vue'
 import { useActivitiesStore } from '../stores/activities.js'
 import { useActivityRuntimeStore } from '../stores/activityRuntime.js'
 import { useAppsCatalogStore } from '../stores/appsCatalog.js'
+import { projectNavigationKey } from './projectNavigation.js'
+import { cachedWorkspaceConfig } from '../services/workspaceConfig.js'
+import { useBusinessGraphStore } from '../stores/businessGraph.js'
 import { useChatStore } from '../stores/chat.js'
 import { useFileStore } from '../stores/files.js'
 import { scratchpadMigration } from '../services/scratchpad.js'
@@ -351,7 +359,7 @@ const meetings = useMeetingsStore()
 const routines = useRoutinesStore()
 const workspaceFiles = useWorkspaceFilesStore()
 const settings = useSettingsStore()
-useGraphIdentity()
+const graphIdentity = useGraphIdentity()
 const identitySetupOpen = ref(false)
 function openIdentityTeamSetup() {
   identitySetupOpen.value = false
@@ -621,7 +629,54 @@ const activityMeta = computed(() => {
     activityWorkspaceIsUnavailable(activity) ? 'workspace not found' : '',
   ].filter(Boolean).join(' · ')
 })
-const workspaceName = computed(() => basename(workspaceFiles.workspacePath))
+const navigationGraph = useBusinessGraphStore()
+const activeProjectId = computed(() => navigationGraph.homeProjectId || navigationGraph.workspaceProjectId)
+const workspaceName = computed(() => navigationGraph.navigationProjects.find(row => row.id === activeProjectId.value)?.title || basename(workspaceFiles.workspacePath))
+const switcherProjects = computed(() => {
+  const available = new Map(navigationGraph.navigationProjects.map(project => [project.id, project]))
+  const scopeNames = { team: 'Team Project', private: 'Private Project', project: 'Workspace Project' }
+  const rowFor = (project, folder) => ({
+    ...folder,
+    project,
+    name: project.title,
+    current: project.id === activeProjectId.value,
+    meta: scopeNames[project.scopeId?.split(':')[0]],
+  })
+  const localRows = recentWorkspaces.value.map(folder => {
+    const id = cachedWorkspaceConfig(folder.path)?.project
+    const project = available.get(id)
+    if (!project || folder.missing) return folder
+    available.delete(id)
+    return rowFor(project, folder)
+  })
+  const remaining = [...available.values()].sort((a, b) => a.title.localeCompare(b.title))
+  return [...localRows, ...remaining.map(project => rowFor(project))]
+})
+
+async function createGraphProject() {
+  navigationGraph.requestedProjectCreation = true
+  await onLaunch('app:business-graph')
+}
+
+async function openTeamProject(project) {
+  if (await workspaceBootstrap.selectProject(project)) await onLaunch('app:business-graph')
+}
+
+provide(projectNavigationKey, {
+  select: openTeamProject,
+  async attach(project, action, path) {
+    let opened
+    if (path) opened = await openWorkspace(path, { project, activate: false })
+    else if (action === 'create') opened = await createWorkspace(project)
+    else opened = await chooseWorkspace(project)
+    if (opened) {
+      navigationGraph.homeProjectId = project.id
+      navigationGraph.setSection('home')
+      await onLaunch('app:business-graph')
+    }
+    return opened
+  },
+})
 const currentWorkspaceMissing = computed(() => unavailableWorkspacePaths.value.has(
   normalizedWorkspacePath(workspaceFiles.workspacePath),
 ))
@@ -848,6 +903,17 @@ watch(
   },
 )
 
+watch(() => navigationGraph.teamRoot, (team, previous) => {
+  if (workbenchReady && team && !previous && !workspaceFiles.workspacePath) {
+    navigationGraph.setSection('projects')
+    void onLaunch('app:business-graph')
+  }
+})
+watch(() => graphIdentity.snapshot?.teamScopeId, async (team, previous) => {
+  if (workbenchReady && team && !previous && !navigationGraph.teamRoot && !navigationGraph.loading) {
+    await workspaceBootstrap.mountBusinessGraph(workspaceFiles.workspacePath)
+  }
+})
 watch(
   () => [
     lastWorkbenchFocus.value.owner,
@@ -988,6 +1054,10 @@ onMounted(async () => {
     workbench.closeTab(workbench.activeActivityId, mainNavigationTabs.value.map(tab => tab.id))
   }
   workbench.restoreTabs(workbench.openTabIds.filter(id => activities.byId(id) && !activities.byId(id).archivedAt && !activities.byId(id).closeRequestedAt))
+  if (!workspaceFiles.workspacePath && navigationGraph.teamRoot && !workbench.activeActivityId) {
+    navigationGraph.setSection(navigationGraph.homeProjectId ? 'home' : 'projects')
+    await onLaunch('app:business-graph')
+  }
   workbenchReady = true
   void processMeetingRecordRequests()
 })
@@ -1416,9 +1486,11 @@ watch(currentTabKey, key => {
 async function activateQuickOpenResult(result) {
   if (!result?.type) return
   if (result.type === 'project') {
-    await openWorkspace(result.path)
+    if (result.projectRecord) await openTeamProject(result.projectRecord)
+    else await openWorkspace(result.path)
     return
   }
+  if (result.type === 'graph-project-create') return createGraphProject()
   if (result.type === 'project-open') {
     await chooseWorkspace()
     return

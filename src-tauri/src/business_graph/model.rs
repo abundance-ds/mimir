@@ -209,6 +209,8 @@ impl GraphNode {
                 .get("teamMember")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            repositories: self.properties.get("repositories").and_then(Value::as_array)
+                .into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
             deliverables: self
                 .properties
                 .get("deliverables")
@@ -270,6 +272,8 @@ pub struct GraphNodeSummary {
     pub team_member: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deliverables: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<String>,
     #[serde(default)]
     pub relations: Vec<GraphRelation>,
     #[serde(default)]

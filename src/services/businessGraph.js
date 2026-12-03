@@ -1,10 +1,14 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
+let pendingMount = Promise.resolve()
+
 export function openBusinessGraph(projectRoot) {
-  return invoke('graph_open', {
-    projectRoot: requiredPath(projectRoot, 'project graph root'),
-  })
+  const root = projectRoot ? requiredPath(projectRoot, 'project graph root') : null
+  // A slow native scan must finish before the next selection changes its roots.
+  const mount = pendingMount.then(() => invoke('graph_open', { projectRoot: root }))
+  pendingMount = mount.catch(() => {})
+  return mount
 }
 
 export function businessGraphStatus() {

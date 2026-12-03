@@ -2,7 +2,7 @@
   <BusinessGraphApp
     v-if="surface === 'business-graph'"
     ref="surfaceRef"
-    :workspace-path="activity.workspacePath || ''"
+    :workspace-path="workspaceFiles.workspacePath"
     :active="active"
     @open-file="$emit('openFile', $event)"
     @choose-workspace="$emit('chooseWorkspace')"
@@ -75,6 +75,7 @@
 
 <script setup>
 import { computed, defineAsyncComponent, ref, watch } from 'vue'
+import { useWorkspaceFilesStore } from '../../stores/workspaceFiles.js'
 import { IconAlertTriangle } from '@tabler/icons-vue'
 
 const BusinessGraphApp = defineAsyncComponent(
@@ -96,6 +97,7 @@ const LaunchPlanHost = defineAsyncComponent(
   () => import('../apps/LaunchPlanHost.vue').then(module => module.default),
 )
 
+const workspaceFiles = useWorkspaceFilesStore()
 const props = defineProps({
   activity: { type: Object, required: true },
   active: { type: Boolean, default: false },

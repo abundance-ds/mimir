@@ -38,6 +38,22 @@ Team-folder settings are ignored.
 Project id, and the default `team` or `workspace` graph scope. One Project can
 resolve to several local workspaces; absolute local paths never enter Team.
 
+- Projects in the Team graph form the shared catalog. A Project can have zero
+  or more GitHub repository URLs in the optional `repositories` list in its
+  Markdown header. Private Projects use the same format in Private storage.
+  A link shares the repository name with readers of the record. GitHub owns
+  access to the files. Creating a Project creates only its Graph record.
+- Opening a Project from Projects, Home, or either switcher activates Home and
+  the most recently used available linked folder. Without one, Private and
+  Team stay mounted, the native file index closes, and workspace-scoped
+  launches require a folder. The selected folderless Project survives restart.
+- A folder can be attached or created from Home. On ordinary folder open,
+  a resolvable descriptor identifies the Project. A unique GitHub origin match
+  can establish a missing link. Conflicts require a choice. Explicit attachment
+  rejects a folder that belongs to a different Project.
+- **Get files** clones one selected repository into a new local directory.
+  **Share folder** creates a private GitHub repository only after confirmation.
+  [Project Git](files.md#managed-project-git) owns upload and sync behavior.
 - Project deliverables resolve relative to a linked workspace and reject `..`.
 - Team `files` entries resolve only inside the Team checkout. They never fall
   back to a same-named Project file.
@@ -209,7 +225,7 @@ the general creation form. Fixtures: `harness/issue-create.html`,
 
 ### Project home
 
-Home opens in Main using the current workspace’s linked Project. It uses the
+Home opens in Main for the selected Project, with the current workspace’s linked Project as its default. It uses the
 optional `home.canvas` property in the Project’s Markdown file -- a Markdown
 string separate from the stable Project body. No separate entry kind or file.
 The body is never copied into the canvas. Home never opens or selects an Editor

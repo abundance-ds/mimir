@@ -39,6 +39,7 @@ export function buildQuickOpenResults({
   tools = [],
   chats = [],
   projects = [],
+  canCreateProject = false,
   currentProjectPath = '',
   newActivity = [],
   activities = [],
@@ -111,14 +112,18 @@ export function buildQuickOpenResults({
   if (scope === 'all' || scope === 'projects') {
     const rows = projects
       .filter(project => (
-        project?.path
-        && !samePath(project.path, currentProjectPath)
+        (project?.project || project?.path)
+        && (!project.path || !samePath(project.path, currentProjectPath))
         && project.current !== true
       ))
       .map(projectResult)
     const matches = matchingRows(rows, normalized)
     results.push(...(scope === 'all' ? matches.slice(0, DEFAULT_GROUP_LIMIT) : matches))
     if (scope === 'projects' && !searching) {
+      if (canCreateProject) results.push(result({
+        key: 'new-project-record', type: 'graph-project-create', group: 'Project actions',
+        title: 'New project…', meta: 'Create a Project record', verb: 'Create', icon: 'project-create',
+      }))
       results.push(openProjectResult(), createProjectResult())
     }
   }
@@ -208,11 +213,12 @@ function chatResult(chat) {
 
 function projectResult(project) {
   return result({
-    key: `project:${project.path}`,
+    key: `project:${project.project?.id || project.path}`,
     type: 'project',
     group: 'Projects',
     title: project.name || basename(project.path),
-    meta: parentPath(project.path),
+    meta: project.meta || parentPath(project.path),
+    projectRecord: project.project,
     verb: 'Switch',
     icon: 'project',
     path: project.path,
@@ -225,7 +231,7 @@ function openProjectResult() {
     key: 'project:open',
     type: 'project-open',
     group: 'Project actions',
-    title: 'Open project…',
+    title: 'Open folder…',
     meta: 'Choose an existing folder',
     verb: 'Open',
     icon: 'project-open',
@@ -238,7 +244,7 @@ function createProjectResult() {
     key: 'project:create',
     type: 'project-create',
     group: 'Project actions',
-    title: 'Create project…',
+    title: 'Create local folder…',
     meta: 'Create an empty folder',
     verb: 'Create',
     icon: 'project-create',

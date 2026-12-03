@@ -1,7 +1,8 @@
+import { shallowReactive } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 
 export const WORKSPACE_GRAPH_SCOPES = Object.freeze(['team', 'workspace'])
-const workspaceConfigCache = new Map()
+const workspaceConfigCache = shallowReactive(new Map())
 
 export async function loadWorkspaceConfig(workspace) {
   const path = requiredWorkspace(workspace)

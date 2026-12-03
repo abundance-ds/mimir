@@ -425,17 +425,21 @@
     <div v-else class="grid min-h-0 flex-1 place-items-center px-8 text-center">
       <div>
         <IconFolderOpen :size="22" :stroke-width="1.5" class="mx-auto text-ink-3" />
-        <p class="mt-3 text-[12px] font-semibold">Open a workspace</p>
+        <p class="mt-3 text-[12px] font-semibold">{{ folderlessProject ? 'No local folder' : 'Open a workspace' }}</p>
         <p class="mt-1 text-[10px] leading-relaxed text-ink-3">
-          Browse, favorite, and preview its files without leaving Mimir.
+          {{ folderlessProject ? folderlessProject.title : 'Browse, favorite, and preview its files without leaving Mimir.' }}
         </p>
         <button
           type="button"
           data-files-choose-workspace
           class="mt-4 h-8 border border-rule px-3 text-[10px] font-semibold hover:bg-chrome focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
-          @click="$emit('chooseWorkspace')"
+          @click="folderlessProject ? navigation.attach(folderlessProject, 'existing') : $emit('chooseWorkspace')"
         >
-          Choose folder
+          {{ folderlessProject ? 'Use existing folder…' : 'Choose folder' }}
+        </button>
+        <button v-if="folderlessProject" class="block mx-auto mt-2 py-1 text-[11px] text-accent focus-visible:outline"
+          @click="folderlessProject.repositories?.length ? navigation.select(folderlessProject) : navigation.attach(folderlessProject, 'create')">
+          {{ folderlessProject.repositories?.length ? 'View repositories' : 'Create local folder…' }}
         </button>
       </div>
     </div>
@@ -652,7 +656,7 @@ import PaneBand from '../../shared/ui/chrome/PaneBand.vue'
 
 import WorkbenchMenu from '../components/WorkbenchMenu.vue'
 import { IconDots, IconPlus, IconChevronDown } from '@tabler/icons-vue'
-import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineComponent, inject, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   IconAlertTriangle,
   IconClock,
@@ -675,6 +679,8 @@ import GitChangesList from '../components/GitChangesList.vue'
 import { pathIsInsideWorkspace, useFileStore } from '../../stores/files.js'
 import { useGitReviewStore } from '../../stores/gitReview.js'
 import { useSettingsStore } from '../../stores/settings.js'
+import { useBusinessGraphStore } from '../../stores/businessGraph.js'
+import { projectNavigationKey } from '../projectNavigation.js'
 import { useWorkspaceFilesStore } from '../../stores/workspaceFiles.js'
 import {
   describeFileError as describeError,
@@ -751,6 +757,10 @@ const DEFAULT_FILE_SORT_STATES = Object.freeze({
   favorites: Object.freeze({ key: 'name', direction: 'asc' }),
 })
 const files = useWorkspaceFilesStore()
+const graph = useBusinessGraphStore()
+const navigation = inject(projectNavigationKey, null)
+const folderlessProject = computed(() => !files.workspacePath && navigation && graph.navigationProjects.find(row => row.id === graph.homeProjectId))
+
 const editorFiles = useFileStore()
 const gitReview = useGitReviewStore()
 const settings = useSettingsStore()

@@ -86,18 +86,22 @@ impl GraphRuntime {
     pub fn open(
         &self,
         app: &AppHandle,
-        project_root: impl Into<PathBuf>,
+        project_root: Option<PathBuf>,
     ) -> Result<GraphOpenResult, String> {
         let _mutation = self
             .mutation_gate
             .lock()
             .map_err(|error| error.to_string())?;
-        let project_root = canonical_directory(project_root.into(), "project graph root")?;
         let mut roots = global_roots()?;
-        roots.push(GraphSourceRoot::new(project_scope_id(&project_root), GraphScopeKind::Project, project_root.clone()));
-        deduplicate_roots(&mut roots);
-
-        let event_path = graph_event_path(&project_root)?;
+        let event_root = if let Some(path) = project_root {
+            let path = canonical_directory(path, "project graph root")?;
+            roots.push(GraphSourceRoot::new(project_scope_id(&path), GraphScopeKind::Project, path.clone()));
+            deduplicate_roots(&mut roots);
+            path
+        } else {
+            roots[0].root.clone()
+        };
+        let event_path = graph_event_path(&event_root)?;
         let events = load_graph_events(&event_path)?;
         let result = self.mount_roots_locked(app, roots)?;
         *self.events.lock().map_err(|error| error.to_string())? = events;
@@ -1209,11 +1213,11 @@ pub async fn graph_source_save(
 }
 
 #[tauri::command]
-pub async fn graph_open(app: AppHandle, project_root: String) -> Result<GraphOpenResult, String> {
+pub async fn graph_open(app: AppHandle, project_root: Option<String>) -> Result<GraphOpenResult, String> {
     let worker_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = worker_app.state::<GraphRuntime>();
-        runtime.open(&worker_app, project_root)
+        runtime.open(&worker_app, project_root.map(PathBuf::from))
     })
     .await
     .map_err(|error| format!("Business graph open task failed: {error}"))?

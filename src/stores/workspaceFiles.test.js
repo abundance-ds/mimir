@@ -40,6 +40,25 @@ describe('workspace files store', () => {
     listWorkspaceDirectory.mockResolvedValue(loadIpcFixture('workspace_file_list_directory'))
   })
 
+  it('switches the file actions and shows the directory before the index scan ends', async () => {
+    const store = useWorkspaceFilesStore()
+    let finish
+    api.openWorkspaceIndex.mockImplementationOnce((path, selectRoot) => {
+      selectRoot()
+      return new Promise(resolve => { finish = resolve })
+    })
+    const onReady = vi.fn()
+    const pending = store.openWorkspace('/new', onReady)
+    expect(onReady).toHaveBeenCalledOnce()
+    expect(store.workspacePath).toBe('/new')
+    expect(store.loading).toBe(true)
+    await vi.waitFor(() => expect(store.directoryEntries.length).toBeGreaterThan(0))
+    finish(files)
+    await pending
+    expect(store.files).toEqual(files)
+    expect(store.loading).toBe(false)
+  })
+
   it('restores expanded folders when returning to a workspace', async () => {
     const store = useWorkspaceFilesStore()
     await store.openWorkspace('/alpha')

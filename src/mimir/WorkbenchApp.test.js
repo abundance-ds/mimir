@@ -1325,7 +1325,7 @@ describe('WorkbenchApp', () => {
     await recent.trigger('click')
     await flushPromises()
 
-    expect(fileApi.openWorkspaceIndex).toHaveBeenCalledWith('/other/project')
+    expect(fileApi.openWorkspaceIndex).toHaveBeenCalledWith('/other/project', expect.any(Function))
     expect(useSettingsStore().mimirWorkspaceFolder).toBe('/other/project')
     expect(useSettingsStore().recentWorkspaceFolders[0]).toBe('/other/project')
     expect(wrapper.findComponent({ name: 'EditorApp' }).props('workspacePath')).toBe('/other/project')
@@ -1350,7 +1350,7 @@ describe('WorkbenchApp', () => {
       await flushPromises()
       expect(useSettingsStore().mimirWorkspaceFolder).toBe(path)
       expect(useSettingsStore().recentWorkspaceFolders[0]).toBe(path)
-      expect(fileApi.openWorkspaceIndex).toHaveBeenLastCalledWith(path)
+      expect(fileApi.openWorkspaceIndex).toHaveBeenLastCalledWith(path, expect.any(Function))
       expect(wrapper.find('[data-quick-open]').exists()).toBe(false)
     }
     expect(activityApi.stopActivity).not.toHaveBeenCalled()
@@ -1522,7 +1522,7 @@ describe('WorkbenchApp', () => {
     const wrapper = await render({ workspace: '/w' })
     await chooseActivitySource(wrapper, 'Review')
 
-    expect(fileApi.openWorkspaceIndex).toHaveBeenCalledWith('/w')
+    expect(fileApi.openWorkspaceIndex).toHaveBeenCalledWith('/w', expect.any(Function))
     expect(activityApi.resolveLauncher).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'review', args: ['review'] }),
       '/w',
@@ -2518,7 +2518,7 @@ describe('WorkbenchApp', () => {
     await input.trigger('keydown', { key: 'Enter' })
     await flushPromises()
 
-    expect(fileApi.openWorkspaceIndex).toHaveBeenLastCalledWith('/other/project')
+    expect(fileApi.openWorkspaceIndex).toHaveBeenLastCalledWith('/other/project', expect.any(Function))
     expect(useSettingsStore().mimirWorkspaceFolder).toBe('/other/project')
     expect(store.byId('agent:other-history').archivedAt).toBeNull()
     expect(useWorkbenchStore().activeActivityId).toBe('agent:other-history')

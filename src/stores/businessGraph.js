@@ -20,6 +20,7 @@ import { defaultGraphWriteScope } from './businessGraphScopes.js'
 import { cachedWorkspaceConfig } from '../services/workspaceConfig.js'
 import { filterWork, workSearchIndex } from './businessGraphWorkSearch.js'
 import { filterProjects } from './businessGraphProjects.js'
+import { workspaceProjectCatalog } from '../services/projectRepositories.js'
 import { projectIssues } from '../services/businessGraphProject.js'
 import { useIdentityStore } from './identity.js'
 
@@ -62,6 +63,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   const searching = ref(false)
   const selectedNode = ref(null)
   const requestedNodeId = ref('')
+  const requestedProjectCreation = ref(false)
   const requestedProjectWork = ref(null)
   const homeProjectId = ref('')
   const workProjectId = ref('')
@@ -83,6 +85,8 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   const graphSearchOrder = ref({ sortBy: 'relevance', direction: 'desc' })
   const graphProjectIds = ref([])
   const graphProjects = shallowRef([])
+  const navigationCatalog = shallowRef([])
+  let catalogRevision = null
   const graphCompanies = shallowRef([])
   const projectCompanies = computed(() => [...new Map([...graphCompanies.value, ...nodes.value.filter(node => node.kind === 'company')].map(node => [node.id, node])).values()])
   const projectFilters = ref({ status: '*', client: '', showClosed: false })
@@ -141,6 +145,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   const issues = computed(() => nodes.value.filter(node => node.kind === 'issue'))
   const workIssues = computed(() => workProjectId.value && workProjectId.value === workProjectLoadedId.value ? workProjectItems.value : issues.value)
   const projects = computed(() => [...new Map([...graphProjects.value, ...nodes.value.filter(node => node.kind === 'project')].map(node => [node.id, node])).values()])
+  const navigationProjects = computed(() => [...new Map([...navigationCatalog.value, ...projects.value].map(item => [item.id, item])).values()])
   const relationNodes = computed(() => [...new Map([...identity.people, ...identity.companies, ...nodes.value].map(node => [node.id, node])).values()])
   const people = computed(() => relationNodes.value.filter(node => node.kind === 'person'))
   const companies = computed(() => relationNodes.value.filter(node => node.kind === 'company'))
@@ -171,10 +176,6 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   // screen instead of holding the loading state open.
   async function start(workspace, { mountedStatus = null } = {}) {
     const nextProject = String(workspace || '').trim()
-    if (!nextProject) {
-      reset()
-      return
-    }
     stop()
     const generation = lifecycleGeneration
     loading.value = true
@@ -254,6 +255,15 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       loadGraphCatalog('company', graphCompanies, result, generation, request),
       loadWorkProject(generation),
     ])
+    if (generation !== lifecycleGeneration || request !== nodeLoadGeneration) return
+    // Scope filters affect the board. The switcher keeps the complete catalog
+    // and reuses it across filters while the native revision is unchanged.
+    if (result?.graphRevision != null && result.graphRevision === catalogRevision) return
+    const hidden = scopes.value.map(scope => scope.id).filter(id => !activeScopeIds.value.includes(id))
+    const other = hidden.length ? await workspaceProjectCatalog(hidden) : []
+    if (generation !== lifecycleGeneration || request !== nodeLoadGeneration) return
+    navigationCatalog.value = [...other, ...projects.value]
+    catalogRevision = result?.graphRevision ?? null
   }
 
   // Complete catalogs keep Projects and client labels independent of entry paging.
@@ -737,6 +747,8 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     searchResults.value = []
     workspaceProject.value = null
     graphProjects.value = []
+    navigationCatalog.value = []
+    catalogRevision = null
     graphCompanies.value = []
     graphAvailableKinds.value = []
     lifecycleGeneration += 1
@@ -760,6 +772,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     stop()
     status.value = null
     requestedNodeId.value = ''
+    requestedProjectCreation.value = false
     requestedProjectWork.value = null
     homeProjectId.value = ''
     workProjectId.value = ''
@@ -842,6 +855,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       slug: node.properties?.slug,
       needsDetail: Boolean(node.properties?.needsDetail),
       teamMember: Boolean(node.properties?.teamMember),
+      repositories: node.properties?.repositories || [],
       deliverables: (Array.isArray(node.properties?.deliverables) ? node.properties.deliverables : [])
         .map(item => (typeof item === 'string' ? item : item?.path || ''))
         .filter(Boolean),
@@ -864,6 +878,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
 
   return {
     relationNodes,
+    navigationProjects,
     status,
     changedSources,
     loadedNodeIds,
@@ -887,6 +902,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     searching,
     selectedNode,
     requestedNodeId,
+    requestedProjectCreation,
     requestedProjectWork,
     homeProjectId,
     workProjectId,

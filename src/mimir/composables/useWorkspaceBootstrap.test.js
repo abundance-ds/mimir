@@ -15,6 +15,7 @@ const config = vi.hoisted(() => ({
   loadWorkspaceConfig: vi.fn(),
   saveWorkspaceConfig: vi.fn(),
   cachedWorkspaceConfig: vi.fn(),
+  projectWorkspacePaths: vi.fn(),
 }))
 vi.mock('../../services/businessGraph.js', () => graphApi)
 vi.mock('../../services/workspaceConfig.js', () => config)
@@ -22,6 +23,7 @@ vi.mock('../../services/agentInstructions.js', () => ({ ensureWorkspaceAgentInst
 
 import { invoke } from '@tauri-apps/api/core'
 import { useBusinessGraphStore } from '../../stores/businessGraph.js'
+import { useWorkbenchStore } from '../../stores/workbench.js'
 import { useWorkspaceBootstrap } from './useWorkspaceBootstrap.js'
 import { ensureWorkspaceAgentInstructions } from '../../services/agentInstructions.js'
 
@@ -106,12 +108,55 @@ describe('workspace Graph hydration', () => {
     expect(config.saveWorkspaceConfig).not.toHaveBeenCalled()
   })
 
+  it('shows the saved terminal at startup and keeps a later user selection', async () => {
+    delete window.__TAURI_INTERNALS__
+    const workbench = useWorkbenchStore()
+    const { bootstrap, workspaceFiles } = setup({
+      settings: { settingsReady: true, mimirWorkspaceFolder: '/new', recentWorkspaceFolders: [],
+        workbenchLayout: { activeActivityId: 'terminal:saved', openTabIds: ['terminal:saved'] }, set: vi.fn() },
+      workbench,
+      activities: { byId: id => id ? { id, kind: 'terminal', workspacePath: '/new' } : null, visibleActivities: [] },
+      launchers: { load: vi.fn() }, activityRuntime: { initialize: vi.fn() },
+      appsCatalog: { load: vi.fn(), apps: [] }, toolRuntime: { start: vi.fn() },
+    })
+    let finishScan
+    workspaceFiles.openWorkspace.mockImplementationOnce((path, rootReady) => {
+      workspaceFiles.workspacePath = path
+      rootReady()
+      return new Promise(resolve => { finishScan = resolve })
+    })
+    const pending = bootstrap.start()
+    await vi.waitFor(() => expect(workbench.activeActivityId).toBe('terminal:saved'))
+    workbench.openActivity('terminal:other')
+    finishScan()
+    await pending
+    expect(workbench.activeActivityId).toBe('terminal:other')
+  })
+
+  it('selects the workspace before the file scan and Graph document refresh finish', async () => {
+    const { bootstrap, workspaceFiles, editorFiles } = setup()
+    let finishScan, finishGraph
+    workspaceFiles.openWorkspace.mockImplementationOnce((path, rootReady) => {
+      workspaceFiles.workspacePath = path
+      rootReady()
+      return new Promise(resolve => { finishScan = resolve })
+    })
+    editorFiles.refreshGraphDocuments.mockImplementationOnce(() => new Promise(resolve => { finishGraph = resolve }))
+    const pending = bootstrap.openWorkspace('/new', { activate: false })
+    await vi.waitFor(() => expect(editorFiles.refreshGraphDocuments).toHaveBeenCalled())
+    expect(editorFiles.setWorkspaceScope).toHaveBeenCalledWith('/new', ['/new'])
+    finishScan()
+    finishGraph()
+    expect(await pending).toBe(true)
+    expect(editorFiles.setWorkspaceScope).toHaveBeenCalledOnce()
+  })
+
   it('adopts the setup mount and hydrates scopes before refreshing Editor documents', async () => {
     const { bootstrap, workspaceFiles, requestWorkspaceSetup, editorFiles, graph } = setup()
     await expect(bootstrap.openWorkspace('/new', { activate: false })).resolves.toBe(true)
     expect(requestWorkspaceSetup).toHaveBeenCalledWith(expect.objectContaining({ path: '/new', projects: [project] }))
     expect(config.saveWorkspaceConfig).toHaveBeenCalledWith('/new', { id: undefined, project: project.id, graphScope: 'team' })
-    expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/new')
+    expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/new', expect.any(Function))
     expect(graphApi.openBusinessGraph.mock.calls).toEqual([['/new']])
     expect(graphApi.listenForGraphChanges).toHaveBeenCalledOnce()
     expect(graph.projectRoot).toBe('/new')
@@ -119,6 +164,62 @@ describe('workspace Graph hydration', () => {
     expect(graph.nodes).toEqual([project])
     expect(editorFiles.refreshGraphDocuments).toHaveBeenCalledOnce()
     expect(graphApi.queryGraph.mock.invocationCallOrder.at(-1)).toBeLessThan(editorFiles.refreshGraphDocuments.mock.invocationCallOrder[0])
+  })
+
+  it('opens a Team Project without a local folder and releases the previous workspace', async () => {
+    const { bootstrap, graph, workspaceFiles, editorFiles } = setup()
+    config.cachedWorkspaceConfig.mockReturnValue(null)
+    await graph.start('/old')
+    config.projectWorkspacePaths.mockResolvedValue([])
+    expect(await bootstrap.selectProject(project)).toBe(true)
+    expect(workspaceFiles.workspacePath).toBe('')
+    expect(editorFiles.setWorkspaceScope).toHaveBeenCalledWith('', [])
+    expect(graphApi.openBusinessGraph).toHaveBeenLastCalledWith('')
+    expect(graph.homeProjectId).toBe(project.id)
+    expect(graph.section).toBe('home')
+  })
+
+  it('keeps the active folder when the user switches back before it closes', async () => {
+    let resume
+    const prepareEditorWorkspaceSwitch = vi.fn().mockImplementationOnce(() => new Promise(resolve => { resume = resolve }))
+    const { bootstrap, graph, workspaceFiles } = setup({ prepareEditorWorkspaceSwitch })
+    config.loadWorkspaceConfig.mockResolvedValue(savedConfig)
+    await graph.start('/old')
+    config.projectWorkspacePaths.mockResolvedValue([])
+    const pending = bootstrap.selectProject({ ...project, id: 'another-project' })
+    await vi.waitFor(() => expect(prepareEditorWorkspaceSwitch).toHaveBeenCalled())
+    expect(await bootstrap.selectProject(project)).toBe(true)
+    resume()
+    expect(await pending).toBe(false)
+    expect(workspaceFiles.workspacePath).toBe('/old')
+    expect(graph.projectRoot).toBe('/old')
+    expect(graph.homeProjectId).toBe(project.id)
+  })
+
+  it('recognizes a terminal clone from its origin without another setup dialog', async () => {
+    const { bootstrap, requestWorkspaceSetup } = setup()
+    config.loadWorkspaceConfig.mockResolvedValue(null)
+    graphApi.queryGraph.mockResolvedValue({ items: [{ ...project, repositories: ['https://github.com/company/work'] }], total: 1 })
+    vi.mocked(invoke).mockImplementation(async cmd => cmd === 'project_repository_origin' ? 'git@github.com:Company/Work.git'
+      : cmd === 'team_repository_status' ? { managed: true, root: teamRoot } : null)
+    expect(await bootstrap.openWorkspace('/clone', { activate: false })).toBe(true)
+    expect(requestWorkspaceSetup).not.toHaveBeenCalled()
+    expect(config.saveWorkspaceConfig).toHaveBeenCalledWith('/clone', expect.objectContaining({ project: project.id }))
+    expect(invoke).toHaveBeenCalledWith('managed_project_status', { workspace: '/clone', firstOpen: true })
+  })
+
+  it('asks when two records list the same repository and preserves cancellation', async () => {
+    const { bootstrap, requestWorkspaceSetup, workspaceFiles } = setup()
+    config.loadWorkspaceConfig.mockResolvedValue(null)
+    const repositories = ['https://github.com/company/work']
+    graphApi.queryGraph.mockResolvedValue({ items: [{ ...project, repositories }, { ...project, id: 'another', repositories }], total: 2 })
+    vi.mocked(invoke).mockImplementation(async cmd => cmd === 'project_repository_origin' ? repositories[0]
+      : cmd === 'team_repository_status' ? { managed: true, root: teamRoot } : null)
+    requestWorkspaceSetup.mockResolvedValue(null)
+    expect(await bootstrap.openWorkspace('/clone')).toBe(false)
+    expect(requestWorkspaceSetup.mock.calls[0][0].error).toMatch(/Several Projects/)
+    expect(workspaceFiles.workspacePath).toBe('/old')
+    expect(config.saveWorkspaceConfig).not.toHaveBeenCalled()
   })
 
   it('hydrates an existing workspace without opening the Graph app or repeating setup', async () => {
@@ -134,7 +235,7 @@ describe('workspace Graph hydration', () => {
   it('mounts the new folder after temporary Team setup during creation', async () => {
     const { bootstrap, graph } = setup()
     await bootstrap.openWorkspace('/new', { create: true, activate: false })
-    expect(graphApi.openBusinessGraph.mock.calls).toEqual([[teamRoot], ['/new']])
+    expect(graphApi.openBusinessGraph.mock.calls).toEqual([[null], ['/new']])
     expect(graph.projectRoot).toBe('/new')
     expect(graphApi.listenForGraphChanges).toHaveBeenCalledOnce()
   })
@@ -170,6 +271,16 @@ describe('workspace Graph hydration', () => {
     expect(graphApi.openBusinessGraph.mock.calls).toEqual([['/old'], ['/new'], ['/old']])
     expect(editorFiles.refreshGraphDocuments).toHaveBeenCalledOnce()
     expect(diagnostic.value).toContain('Configuration is read-only')
+  })
+
+  it('resumes the previous Graph after the new native mount fails', async () => {
+    const { bootstrap, graph, diagnostic } = setup()
+    await graph.start('/old')
+    graphApi.openBusinessGraph.mockRejectedValueOnce(new Error('Cannot read the new folder'))
+    expect(await bootstrap.openWorkspace('/new')).toBe(false)
+    expect(graphApi.openBusinessGraph.mock.calls).toEqual([['/old'], ['/new'], ['/old']])
+    expect(graph.status).toMatchObject(mounted)
+    expect(diagnostic.value).toContain('Cannot read the new folder')
   })
 
   it('forwards ready source changes and stops the listener on disposal', async () => {
@@ -313,7 +424,7 @@ describe('workspace instruction creation', () => {
     await expect(first).resolves.toBe(false)
     expect(workspaceFiles.workspacePath).toBe('/second')
     expect(workspaceFiles.openWorkspace).toHaveBeenCalledTimes(1)
-    expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/second')
+    expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/second', expect.any(Function))
   })
 
   it('starts opening the saved workspace without waiting for launchers.load, then awaits launchers before auto-resume', async () => {
@@ -375,7 +486,7 @@ describe('workspace instruction creation', () => {
     })
 
     const starting = bootstrap.start()
-    await vi.waitFor(() => expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/saved'))
+    await vi.waitFor(() => expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/saved', expect.any(Function)))
     expect(activityRuntime.resumePreset).not.toHaveBeenCalled()
 
     loadedPreset = preset

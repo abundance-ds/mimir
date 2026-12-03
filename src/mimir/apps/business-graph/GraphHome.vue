@@ -4,11 +4,13 @@
       <header class="graph-home-heading">
         <h1><GraphSelect :model-value="selectedId" :options="projectOptions" variant="quiet" searchable
           data-home-project data-graph-control="home-project" aria-label="Home project" :title="project?.title" placeholder="Choose a project"
-          search-placeholder="Find a project" :menu-min-width="240" @update:model-value="graph.homeProjectId = $event" /></h1>
+          search-placeholder="Find a project" :menu-min-width="240" @update:model-value="selectProject" /></h1>
         <span v-if="project" class="graph-home-status">{{ statusLabel }}</span>
       </header>
       <p v-if="error" class="graph-home-message" role="status">{{ error }} <button data-graph-control="home-retry" type="button" @click="load">Retry</button></p>
       <p v-else-if="loading && !project" class="graph-home-message" role="status">Loading Project home…</p>
+      <ProjectFolders v-if="project && navigation" :key="project.provenance.sourcePath"
+        :project="project" :workspace="graph.projectRoot" :linked="Boolean(graph.projectRoot) && (graph.workspaceProjectId === project.id || project.provenance.scopeKind === 'project')" @changed="load" />
       <ProjectHome v-if="project" :key="project.provenance.sourcePath" :project="project" :model-value="draft?.canvas || ''" :draft="draft"
         :scope-ids="graph.activeScopeIds" :graph-revision="graph.status?.graphRevision || 0"
         @update:model-value="home.edit(draft, $event)" @save="home.save(draft)"
@@ -16,7 +18,7 @@
         @open-file="openFile" @open-url="openUrl" />
       <div v-else-if="!loading && !error" class="graph-home-empty">
         <p>Choose a Project above to see its team canvas, resources, and work.</p>
-        <button type="button" data-graph-control="home-link-workspace" @click="$emit('configureWorkspace')">Link a Project to this workspace</button>
+        <button v-if="graph.projectRoot" type="button" data-graph-control="home-link-workspace" @click="$emit('configureWorkspace')">Link a Project to this workspace</button>
       </div>
     </div>
   </main>
@@ -24,17 +26,20 @@
 
 <script setup>
 import { projectStatusLabel } from '../../../shared/graphProjectStatus.js'
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { useProjectHomeStore } from '../../../stores/projectHome.js'
 import { useBusinessGraphStore } from '../../../stores/businessGraph.js'
 import { getGraphNode } from '../../../services/businessGraph.js'
 import { resolveProjectFile } from '../../../services/workspaceConfig.js'
 import { openExternalUrl } from '../../../services/externalLinks.js'
 import GraphSelect from './GraphSelect.vue'
+import { projectNavigationKey } from '../../projectNavigation.js'
+import ProjectFolders from './ProjectFolders.vue'
 import ProjectHome from './ProjectHome.vue'
 
 const props = defineProps({ active: { type: Boolean, default: true } })
 const emit = defineEmits(['openNode', 'openFile', 'configureWorkspace'])
+const navigation = inject(projectNavigationKey, null)
 const graph = useBusinessGraphStore()
 const home = useProjectHomeStore()
 const draft = computed(() => home.entries[project.value?.provenance?.sourcePath])
@@ -42,12 +47,16 @@ const root = ref(null), project = ref(null), loading = ref(false), error = ref('
 let generation = 0, loadedWorkspace = ''
 const selectedId = computed(() => graph.homeProjectId || graph.workspaceProjectId)
 const projectOptions = computed(() => {
-  const entries = new Map(graph.projects.map(item => [item.id, item]))
+  const entries = new Map(graph.navigationProjects.map(item => [item.id, item]))
   if (graph.workspaceProject) entries.set(graph.workspaceProject.id, graph.workspaceProject)
   return [...entries.values()].sort((a, b) => Number(b.id === graph.workspaceProjectId) - Number(a.id === graph.workspaceProjectId)
     || a.title.localeCompare(b.title)).map(item => ({ value: item.id, label: item.title,
     hint: item.id === graph.workspaceProjectId ? 'Current workspace' : '' }))
 })
+function selectProject(id) {
+  if (navigation) return navigation.select(graph.navigationProjects.find(row => row.id === id) || { id })
+  graph.homeProjectId = id
+}
 const statusLabel = computed(() => projectStatusLabel(project.value))
 async function load() {
   const request = ++generation, id = selectedId.value
@@ -83,7 +92,7 @@ async function openFile(path) {
   error.value = ''
   try {
     const resolved = path.startsWith('/') || path.startsWith('~') || /^[A-Za-z]:[\\/]/.test(path) ? path
-      : await resolveProjectFile({ projectId: node.id, scopeId: node.provenance?.scopeId, relativePath: path, fallbackWorkspace: graph.projectRoot })
+      : await resolveProjectFile({ projectId: node.id, scopeId: node.provenance?.scopeId, relativePath: path, fallbackWorkspace: graph.workspaceProjectId === node.id ? graph.projectRoot : '' })
     if (!current()) return
     if (!resolved) throw new Error(`${path} is not in a local folder for this Project.`)
     emit('openFile', { path: resolved })

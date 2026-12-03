@@ -26,6 +26,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 
 const TEAM_DIRECTORY: &str = "team-graph";
+const PROJECT_AUTOMATIC_SYNC: &str = "mimir.automaticSync";
 const TEAM_MANIFEST: &str = "mimir-team.toml";
 const SYNC_MESSAGE: &str = "Mimir sync";
 const UNPUBLISHED_CONFIG: &str = "mimir.unpublished";
@@ -732,25 +733,144 @@ pub async fn team_repository_sync(
 }
 
 #[tauri::command]
+pub fn project_repository_origin(workspace: String) -> Option<String> {
+    let repo = Repository::open(workspace).ok()?;
+    remote_url(&repo)
+}
+
+#[tauri::command]
+pub async fn project_repository_publish(
+    runtime: tauri::State<'_, ManagedGitRuntime>,
+    workspace: String,
+    repository: String,
+) -> Result<String, String> {
+    let root = canonical_or_original(PathBuf::from(workspace));
+    let lock = runtime.repository_lock(&root);
+    let worker_root = root.clone();
+    let url = tauri::async_runtime::spawn_blocking(move || {
+        let _guard = lock.lock().unwrap_or_else(|v| v.into_inner());
+        publish_private_project(&worker_root, &repository)
+    })
+    .await
+    .map_err(|e| format!("Could not publish the folder: {e}"))??;
+    runtime.register(root, RepositoryKind::Project);
+    Ok(url)
+}
+
+fn publish_private_project(root: &Path, repository: &str) -> Result<String, String> {
+    let parts: Vec<_> = repository.split('/').collect();
+    if parts.len() != 2
+        || parts.iter().any(|part| {
+            part.is_empty()
+                || !part.as_bytes()[0].is_ascii_alphanumeric()
+                || !part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+        })
+    {
+        return Err("Enter the GitHub owner and repository name.".into());
+    }
+    let url = format!("https://github.com/{repository}");
+    if !root.is_absolute() || !root.is_dir() {
+        return Err("The local folder is unavailable.".into());
+    }
+    if Repository::open(root)
+        .ok()
+        .is_some_and(|repo| repo.find_remote("origin").is_ok())
+    {
+        return Err("This folder already has an origin. Link its existing repository.".into());
+    }
+    // Complete local preparation before creating anything on GitHub.
+    let repo = if root.join(".git").exists() {
+        Repository::open(root)
+    } else {
+        Repository::init(root)
+    }
+    .map_err(|e| e.to_string())?;
+    ensure_project_ignore(root)?;
+    let gh = crate::launchers::detect_binary("gh")
+        .map_err(|_| "Install the GitHub CLI and sign in first.".to_string())?;
+    let output = Command::new(gh)
+        .args(["repo", "create", repository, "--private"])
+        .env("GH_PROMPT_DISABLED", "1")
+        .env("GH_HOST", "github.com")
+        .current_dir(root)
+        .output()
+        .map_err(|e| e.to_string())?;
+    require_command_success("GitHub could not create the private repository", &output)?;
+    repo.remote("origin", &url)
+        .and_then(|_| repo.config()?.set_bool(PROJECT_AUTOMATIC_SYNC, true))
+        .map_err(|e| {
+            format!("Created {url}. Connect this repository in Settings to finish: {e}")
+        })?;
+    Ok(url)
+}
+
+#[tauri::command]
+pub async fn project_repository_clone(
+    remote_url: String,
+    destination: PathBuf,
+) -> Result<(), String> {
+    validate_github_remote_url(&remote_url)?;
+    if !destination.is_absolute() {
+        return Err("Choose an absolute path for the new folder.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || clone_new_project(&remote_url, &destination))
+        .await
+        .map_err(|error| format!("Project download failed: {error}"))?
+}
+
+fn clone_new_project(remote_url: &str, destination: &Path) -> Result<(), String> {
+    // Reserve the name before Git starts. Never clone into an existing folder.
+    fs::create_dir(destination)
+        .map_err(|e| format!("Choose a new folder for the download: {e}"))?;
+    if let Err(error) = clone_with_system_git(remote_url, destination) {
+        let _ = fs::remove_dir(destination);
+        return Err(error);
+    }
+    Repository::open(destination)
+        .and_then(|repo| repo.config()?.set_bool(PROJECT_AUTOMATIC_SYNC, false))
+        .map_err(|e| format!("Downloaded the repository but could not configure local Git: {e}"))
+}
+
+#[tauri::command]
 pub fn managed_project_status(
     runtime: tauri::State<'_, ManagedGitRuntime>,
     workspace: String,
+    first_open: Option<bool>,
 ) -> Result<ManagedRepositoryStatus, String> {
-    let root = canonical_or_original(PathBuf::from(&workspace));
-    let Ok(repo) = Repository::open(&root) else {
-        return Ok(unmanaged_status(root, "notRepository"));
-    };
-    let remote = remote_url(&repo);
-    if automatic_project_remote(&repo).is_none() {
-        return Ok(ManagedRepositoryStatus {
-            remote_url: remote,
-            ..unmanaged_status(root, "manual")
-        });
-    }
-    runtime.status(&root, RepositoryKind::Project)
+    let root = canonical_or_original(PathBuf::from(workspace));
+    runtime.with_repository_lock(&root, || {
+        let Ok(repo) = Repository::open(&root) else {
+            return Ok(unmanaged_status(root.clone(), "notRepository"));
+        };
+        let remote = remote_url(&repo);
+        if first_open.unwrap_or(false) {
+            let mut config = repo.config().map_err(|e| e.to_string())?;
+            if config
+                .get_entry(PROJECT_AUTOMATIC_SYNC)
+                .is_err_and(|e| e.code() == git2::ErrorCode::NotFound)
+            {
+                config
+                    .set_bool(PROJECT_AUTOMATIC_SYNC, false)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        if automatic_project_remote(&repo).is_none() {
+            runtime.unregister(&root);
+            return Ok(ManagedRepositoryStatus {
+                remote_url: remote,
+                ..unmanaged_status(root.clone(), "manual")
+            });
+        }
+        runtime.status(&root, RepositoryKind::Project)
+    })
 }
 
 fn automatic_project_remote(repo: &Repository) -> Option<String> {
+    if repo.config().ok()?.get_bool(PROJECT_AUTOMATIC_SYNC).ok() == Some(false) {
+        return None;
+    }
     remote_url(repo).filter(|remote| validate_github_remote_url(remote).is_ok())
 }
 
@@ -763,7 +883,7 @@ pub fn managed_project_set_enabled(
 ) -> Result<ManagedRepositoryStatus, String> {
     let root = canonical_or_original(PathBuf::from(&workspace));
     runtime.with_repository_lock(&root, || {
-        if enabled && Repository::open(&root).is_err() {
+        if (enabled || initialize.unwrap_or(false)) && Repository::open(&root).is_err() {
             if initialize.unwrap_or(false) {
                 Repository::init(&root)
                     .map_err(|error| format!("Could not initialize Project history: {error}"))?;
@@ -781,6 +901,11 @@ pub fn managed_project_set_enabled(
                 .and_then(|remote| remote.url().ok().map(str::to_string))
                 .ok_or_else(|| "Connect this Project to a GitHub repository first.".to_string())?;
             validate_github_remote_url(&remote)?;
+        }
+        if let Ok(repo) = Repository::open(&root) {
+            repo.config()
+                .and_then(|mut config| config.set_bool(PROJECT_AUTOMATIC_SYNC, enabled))
+                .map_err(|e| format!("Could not save the Git sync setting: {e}"))?;
         }
         if enabled {
             runtime.status(&root, RepositoryKind::Project)
@@ -831,7 +956,7 @@ pub async fn managed_project_set_remote(
     })
     .await
     .map_err(|error| format!("Project repository task failed: {error}"))??;
-    managed_project_status(runtime, root.to_string_lossy().into_owned())
+    managed_project_status(runtime, root.to_string_lossy().into_owned(), None)
 }
 
 fn set_project_remote(root: &Path, remote_url: &str, require_github: bool) -> Result<(), String> {
@@ -906,11 +1031,14 @@ pub async fn managed_project_sync(
     workspace: String,
 ) -> Result<ManagedRepositoryStatus, String> {
     let root = canonical_or_original(PathBuf::from(workspace));
-    runtime.register(root.clone(), RepositoryKind::Project);
     let lock = runtime.repository_lock(&root);
     let worker_root = root.clone();
     let sync_result = tauri::async_runtime::spawn_blocking(move || {
         let _guard = lock.lock().unwrap_or_else(|value| value.into_inner());
+        let repo = Repository::open(&worker_root).map_err(|e| e.to_string())?;
+        if automatic_project_remote(&repo).is_none() {
+            return Err("Turn on automatic GitHub sync for this folder first.".into());
+        }
         sync_repository(&worker_root, RepositoryKind::Project)
     })
     .await
@@ -924,7 +1052,7 @@ pub async fn managed_project_sync(
         sync_result.is_ok(),
     );
     sync_result?;
-    runtime.status(&root, RepositoryKind::Project)
+    managed_project_status(runtime, root.to_string_lossy().into_owned(), None)
 }
 
 #[tauri::command]
@@ -1919,7 +2047,7 @@ fn clone_with_system_git(remote_url: &str, destination: &Path) -> Result<(), Str
         .env("GIT_TERMINAL_PROMPT", "0")
         .output()
         .map_err(|error| format!("Could not start Git: {error}"))?;
-    require_command_success("Could not download the Team repository", &output)
+    require_command_success("Could not download the repository", &output)
 }
 
 fn run_system_git<I, S>(root: &Path, arguments: I) -> Result<Output, String>
@@ -2268,6 +2396,37 @@ mod tests {
         assert_eq!(scan.excluded[0].path, "large.csv");
         assert_eq!(scan.excluded[0].reason, "large");
         assert_eq!(scan.excluded[1].reason, "binary");
+    }
+
+    #[test]
+    fn clone_gets_files_without_auto_sync_and_preserves_occupied_destinations() {
+        let temp = tempfile::tempdir().unwrap();
+        let remote = remote_fixture(temp.path());
+        let target = temp.path().join("checkout");
+        clone_new_project(remote.to_str().unwrap(), &target).unwrap();
+        assert_eq!(fs::read(target.join("graph/shared.md")).unwrap(), b"base");
+        let repo = Repository::open(&target).unwrap();
+        repo.remote_set_url("origin", "https://github.com/company/project")
+            .unwrap();
+        assert!(automatic_project_remote(&repo).is_none());
+        assert!(clone_new_project(remote.to_str().unwrap(), &target).is_err());
+        assert_eq!(fs::read(target.join("graph/shared.md")).unwrap(), b"base");
+    }
+
+    #[test]
+    fn publish_requires_an_explicit_owner_and_a_folder_without_an_origin() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(publish_private_project(temp.path(), "--private").is_err());
+        let repo = Repository::init(temp.path()).unwrap();
+        repo.remote("origin", "https://github.com/company/existing")
+            .unwrap();
+        assert!(publish_private_project(temp.path(), "company/new")
+            .unwrap_err()
+            .contains("already has an origin"));
+        assert_eq!(
+            remote_url(&repo).as_deref(),
+            Some("https://github.com/company/existing")
+        );
     }
 
     #[test]

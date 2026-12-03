@@ -76,9 +76,10 @@
 </template>
 
 <script setup>
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { IconChevronRight } from '@tabler/icons-vue'
 import { useBusinessGraphStore } from '../../../stores/businessGraph.js'
+import { projectNavigationKey } from '../../projectNavigation.js'
 import { graphReferences } from '../../../services/businessGraph.js'
 
 const props = defineProps({
@@ -88,6 +89,7 @@ const props = defineProps({
   dirty: { type: Boolean, default: false },
 })
 const emit = defineEmits(['open'])
+const navigation = inject(projectNavigationKey, null)
 const graph = useBusinessGraphStore()
 const empty = () => ({ outgoing: [], backlinks: [], sourceRevision: '' })
 const references = ref(empty())
@@ -128,6 +130,7 @@ watch(() => [props.node?.id, props.node?.provenance?.sourceRevision, props.graph
 function openBacklink(backlink) {
   const occurrence = backlink.occurrences[0]
   if (occurrence?.sourceField === 'home.canvas') {
+    if (navigation) return navigation.select(backlink.source)
     graph.homeProjectId = backlink.source.id
     graph.setSection('home')
     return

@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import {
   beginContentSearch,
   cancelContentSearch,
+  closeWorkspaceIndex,
   filterIndexedFiles,
   listIndexedFiles,
   openWorkspaceIndex,
@@ -59,9 +60,8 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
     return crumbs
   })
 
-  async function openWorkspace(path) {
+  async function openWorkspace(path, onRootReady) {
     const next = String(path || '').trim()
-    if (!next) throw new Error('Workspace path must not be empty.')
     if (workspacePath.value) expandedByWorkspace.set(workspacePath.value, [...expandedDirectories.value])
     const wsGeneration = ++workspaceGeneration
     const generation = ++expansionGeneration
@@ -69,10 +69,12 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
     queryGeneration += 1
     loading.value = true
     error.value = ''
-    try {
-      const nextFiles = await openWorkspaceIndex(next)
-      if (wsGeneration !== workspaceGeneration) return
-      files.value = nextFiles
+    let rootReady = false
+    let rootDirectory
+    function selectRoot() {
+      if (rootReady || wsGeneration !== workspaceGeneration) return
+      rootReady = true
+      files.value = []
       workspacePath.value = next
       filteredFiles.value = null
       query.value = ''
@@ -83,7 +85,27 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
       treeLoadingPaths.value = new Set()
       treeErrors.value = {}
       expandedDirectories.value = new Set()
-      await loadDirectory('')
+      contentMatches.value = []
+      contentSearching.value = false
+      contentTruncated.value = false
+      directoryLoading.value = false
+      directoryError.value = ''
+      if (next) rootDirectory = loadDirectory('').then(() => null, cause => cause)
+      onRootReady?.()
+    }
+    try {
+      let nextFiles = []
+      if (next) nextFiles = await openWorkspaceIndex(next, selectRoot)
+      else {
+        await closeWorkspaceIndex()
+        if (wsGeneration === workspaceGeneration) contentRequests.clear()
+      }
+      if (wsGeneration !== workspaceGeneration) return
+      selectRoot()
+      files.value = nextFiles
+      if (!next) return
+      const directoryFailure = await rootDirectory
+      if (directoryFailure) throw directoryFailure
       if (wsGeneration !== workspaceGeneration) return
       const savedExpanded = expandedByWorkspace.get(next) || []
       if (savedExpanded.length) {
@@ -251,10 +273,14 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
 
   async function refresh() {
     if (!workspacePath.value) return null
+    const generation = workspaceGeneration
     try {
       const report = await refreshWorkspaceIndex()
+      if (generation !== workspaceGeneration) return null
       if (report.added || report.removed || report.changed) {
-        files.value = await listIndexedFiles()
+        const nextFiles = await listIndexedFiles()
+        if (generation !== workspaceGeneration) return null
+        files.value = nextFiles
         if (query.value) await setQuery(query.value)
         selectionIndex.value = Math.min(selectionIndex.value, Math.max(visibleFiles.value.length - 1, 0))
       }
@@ -397,6 +423,7 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
 
   async function applyWorkspaceChange(payload = {}) {
     if (!workspacePath.value) return
+    const generation = workspaceGeneration
     try {
       applyExternalMoves(payload?.moves)
       const hasDelta = Array.isArray(payload?.files)
@@ -404,9 +431,11 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
         && payload.report?.added === 0 && payload.report?.removed === 0 && payload.report?.changed === 0
       // Output-folder events update the browser without restarting searches.
       if (!treeOnly) {
-        files.value = hasDelta
+        const updated = hasDelta
           ? mergeIndexChange(files.value, payload)
           : await listIndexedFiles()
+        if (generation !== workspaceGeneration) return
+        files.value = updated
         if (query.value) await setQuery(query.value)
       }
       const loadedDirectories = Object.keys(treeChildren.value)

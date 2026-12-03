@@ -36,8 +36,8 @@ export function disconnectGithub() {
   return invoke('github_disconnect')
 }
 
-export function managedProjectStatus(workspace) {
-  return invoke('managed_project_status', { workspace: requiredPath(workspace) })
+export function managedProjectStatus(workspace, { firstOpen = false } = {}) {
+  return invoke('managed_project_status', { workspace: requiredPath(workspace), ...(firstOpen ? { firstOpen } : {}) })
 }
 
 export function setManagedProjectEnabled(workspace, enabled, { initialize = false } = {}) {

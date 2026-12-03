@@ -151,7 +151,8 @@ Cmd/Ctrl+P opens one grouped launcher near the window top.
 - `g:` searches Graph titles and content across mounted scopes, up to 100
   matches. Default search does not query Graph.
 - Cmd/Ctrl+Shift+P opens Go to with `p: ` inserted. Previous project is
-  selected first. Project order follows navigation recency.
+  selected first. Both switchers include available folders and the
+  [Project catalog](business-graph.md#workspaces-projects-and-files).
 - Open Editor tabs include unsaved documents and review tabs. Selection uses
   stable tab identity; it does not read the file again or create a duplicate.
   Open documents replace duplicate file results.

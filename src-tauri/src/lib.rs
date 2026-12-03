@@ -271,8 +271,13 @@ mod workspace_path_status_tests {
 }
 
 #[tauri::command]
-fn create_dir(path: String) -> Result<(), String> {
-    fs::create_dir_all(&path).map_err(|e| format!("Could not create {}: {}", path, e))
+fn create_dir(path: String, exclusive: Option<bool>) -> Result<(), String> {
+    let result = if exclusive.unwrap_or(false) {
+        fs::create_dir(&path)
+    } else {
+        fs::create_dir_all(&path)
+    };
+    result.map_err(|e| format!("Could not create {path}: {e}"))
 }
 
 #[tauri::command]
@@ -1329,6 +1334,9 @@ pub fn run() {
             managed_git::team_resource_import,
             managed_git::team_resource_list,
             managed_git::managed_project_status,
+            managed_git::project_repository_clone,
+            managed_git::project_repository_publish,
+            managed_git::project_repository_origin,
             managed_git::managed_project_set_enabled,
             managed_git::managed_project_set_remote,
             managed_git::managed_project_sync,
@@ -1445,6 +1453,7 @@ pub fn run() {
             html_preview::html_preview_close,
             file_open::open_preview_in_default_app,
             file_index_commands::file_index_open,
+            file_index_commands::file_index_close,
             file_index_commands::file_index_files,
             file_index_commands::file_index_filter,
             file_index_commands::file_index_refresh,

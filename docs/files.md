@@ -8,6 +8,9 @@ Layout and sizing belong to
 [workbench-design.md](workbench-design.md) and
 [design-system.md](design-system.md).
 
+- Opening a workspace first sets the native root for file actions. The selected
+  activity and root directory can open while the index scan runs. Filename and
+  content searches wait for that scan.
 - Each view keeps selection and scroll across view switches. Folder expansion
   and the chosen view persist across project switches in the app session.
 - `useFileSearch.js` owns query, results, and status per presentation. After a
@@ -89,8 +92,15 @@ Layout and sizing belong to
 
 ## Managed Project Git
 
-- A GitHub `origin` enables quiet managed sync. A new Mimir workspace starts
-  as local Git and accepts only an existing empty GitHub repository URL.
+- First open of a GitHub checkout uses manual Git. A local Git setting,
+  `mimir.automaticSync`, records the user's choice. Previously used GitHub
+  workspaces keep their existing automatic behavior. Settings can turn
+  automatic sync on or off for a GitHub workspace.
+- Creating a workspace initializes local Git. Sharing a folder from Project
+  Home creates a private repository under the chosen GitHub owner, connects
+  its origin and starts managed sync. Settings can also connect an existing
+  empty GitHub repository. Linking a repository URL to a Project only updates
+  the Graph record.
 - One local batch closes after five quiet minutes, thirty continuous minutes,
   or application close. Routine sync state stays out of the UI unless it fails.
 - Automatic commits exclude ignored files, binaries, and files larger than

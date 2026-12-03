@@ -6,12 +6,13 @@ import {
   createGraphNode,
   getGraphNode,
   openBusinessGraph,
-  queryGraph,
 } from '../../services/businessGraph.js'
 import {
   loadWorkspaceConfig,
+  projectWorkspacePaths,
   saveWorkspaceConfig,
 } from '../../services/workspaceConfig.js'
+import { githubRepository, projectsForOrigin, projectOrigin, workspaceProjectCatalog } from '../../services/projectRepositories.js'
 import { workspacePathStatuses } from '../../services/workspaceAvailability.js'
 import { ensureWorkspaceAgentInstructions } from '../../services/agentInstructions.js'
 import { readFile } from '../../services/fileSystem.js'
@@ -103,8 +104,18 @@ export function useWorkspaceBootstrap({
     }
 
     const savedWorkspace = String(settings.mimirWorkspaceFolder || '').trim()
+    const savedActivity = settings.workbenchLayout?.activeActivityId
     if (savedWorkspace) {
+      if (savedActivity && savedActivity !== 'files') {
+        workspaceViewByPath.set(normalizedWorkspacePath(savedWorkspace), { activityId: savedActivity })
+      }
       await openWorkspace(savedWorkspace, { persist: false, activate: false })
+    }
+    if (!workspaceFiles.workspacePath && window.__TAURI_INTERNALS__) {
+      const warning = await mountBusinessGraph('')
+      if (warning) diagnostic.value = warning
+      const saved = settings.folderlessProjectId
+      if (saved && graph.navigationProjects.some(project => project.id === saved)) graph.homeProjectId = saved
     }
     void reconcileWorkspaces()
 
@@ -119,9 +130,8 @@ export function useWorkspaceBootstrap({
       activities.upsert(payload.activity)
     }))
 
-    const savedActivity = settings.workbenchLayout?.activeActivityId
     const savedRecord = savedActivity ? activities.byId(savedActivity) : null
-    if (savedRecord && savedActivity !== 'files' && isActivityVisible(savedRecord)) {
+    if (!workbench.activeActivityId && savedRecord && savedActivity !== 'files' && restorableActivityId({ activityId: savedActivity })) {
       workbench.openActivity(savedActivity)
     } else if (!activities.byId(workbench.activeActivityId)) {
       workbench.openActivity('')
@@ -276,7 +286,7 @@ export function useWorkspaceBootstrap({
     workbench.setPaneState(pane, 'expanded')
   }
 
-  async function chooseWorkspace() {
+  async function chooseWorkspace(project = null) {
     if (!window.__TAURI_INTERNALS__) {
       diagnostic.value = 'Folder selection is available in the Mimir desktop app.'
       return
@@ -289,13 +299,13 @@ export function useWorkspaceBootstrap({
         title: 'Open workspace',
       })
       const path = Array.isArray(selection) ? selection[0] : selection
-      if (path) await openWorkspace(typeof path === 'string' ? path : path.path)
+      if (path) return openWorkspace(typeof path === 'string' ? path : path.path, { project })
     } catch (cause) {
       diagnostic.value = `Workspace could not be opened: ${errorMessage(cause)}`
     }
   }
 
-  async function createWorkspace() {
+  async function createWorkspace(project = null) {
     if (!window.__TAURI_INTERNALS__) {
       diagnostic.value = 'Workspace creation is available in the Mimir desktop app.'
       return false
@@ -307,7 +317,7 @@ export function useWorkspaceBootstrap({
       ])
       const selection = await save({
         title: 'Create workspace',
-        defaultPath: newProjectDefaultPath(workspaceFiles.workspacePath),
+        defaultPath: project?.title?.replace(/[/\\:]/g, '-') || newProjectDefaultPath(workspaceFiles.workspacePath),
       })
       const path = typeof selection === 'string' ? selection : selection?.path
       if (!path) return false
@@ -315,23 +325,22 @@ export function useWorkspaceBootstrap({
         diagnostic.value = 'The workspace folder already exists. Use Open workspace instead.'
         return false
       }
-      return openWorkspace(path, { create: true })
+      return openWorkspace(path, { create: true, project })
     } catch (cause) {
       diagnostic.value = `Workspace could not be created: ${errorMessage(cause)}`
       return false
     }
   }
 
-  async function openWorkspace(path, { persist = true, activate = true, create = false } = {}) {
+  async function openWorkspace(path, { persist = true, activate = true, create = false, project = null, generation = ++openGeneration } = {}) {
     if (disposed) return false
-    const generation = ++openGeneration
     const isCurrent = () => !disposed && generation === openGeneration
     const previousPath = workspaceFiles.workspacePath
-    const mountIntent = { root: '', status: null }
+    const mountIntent = { attempted: false, root: null, status: null }
     let workspaceOpened = false
     graphTransitionDepth += 1
     try {
-      const configuration = await ensureWorkspaceConfiguration(path, { create, mountIntent, isCurrent })
+      const configuration = await ensureWorkspaceConfiguration(path, { create, project, mountIntent, isCurrent })
       if (!isCurrent()) return false
       if (configuration === false) {
         await restoreGraphMount(mountIntent, previousPath)
@@ -339,44 +348,49 @@ export function useWorkspaceBootstrap({
       }
       if (create && configuration === null && window.__TAURI_INTERNALS__) {
         const { invoke } = await import('@tauri-apps/api/core')
-        await invoke('create_dir', { path })
+        await invoke('create_dir', { path, exclusive: true })
         if (!isCurrent()) return false
-        await setManagedProjectEnabled(path, true, { initialize: true })
-        if (!isCurrent()) return false
-        await setManagedProjectEnabled(path, false)
+        await setManagedProjectEnabled(path, false, { initialize: true })
         if (!isCurrent()) return false
       }
       await prepareEditorWorkspaceSwitch()
       if (!isCurrent()) return false
       rememberActiveActivity(workspaceFiles.workspacePath)
       const mountedStatus = mountIntent.root === String(path || '').trim() ? mountIntent.status : null
-      const [, graphWarning] = await Promise.all([
-        workspaceFiles.openWorkspace(path).then(() => {
-          workspaceOpened = true
-        }),
-        mountBusinessGraph(path, { mountedStatus, isCurrent }),
-      ])
-      if (!isCurrent() || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path)) return false
-      if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
-        void Promise.resolve(managedProjectStatus(path)).catch(() => {})
-      }
-      ensureCoreActivities(path)
-      if (persist) settings.set('mimirWorkspaceFolder', path)
-      rememberWorkspace(path)
-      markWorkspaceAvailable(path)
-      editorFiles.setWorkspaceScope?.(path, settings.recentWorkspaceFolders)
-      diagnostic.value = graphWarning || ''
-      const workspaceView = rememberedWorkspaceView(path)
-      const activityId = restorableActivityId(workspaceView)
-      workbench.selectWorkspaceActivity(activityId)
-      restoreWorkspaceDetails(workspaceView, activityId)
-      if (activate) {
-        if (activityId === 'files') openCoreActivity('files')
-        else {
-          focusNarrowPane('activity')
-          workbench.setPaneState('activity', 'expanded')
+      const selectRoot = () => {
+        if (workspaceOpened || !isCurrent() || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path)) return
+        workspaceOpened = true
+        if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
+          const firstOpen = !create && path !== settings.mimirWorkspaceFolder && !settings.recentWorkspaceFolders?.includes(path)
+          void Promise.resolve(managedProjectStatus(path, { firstOpen })).catch(cause => {
+            if (isCurrent()) diagnostic.value = `Git settings could not load: ${errorMessage(cause)}`
+          })
+        }
+        ensureCoreActivities(path)
+        if (persist) settings.set('mimirWorkspaceFolder', path)
+        if (settings.folderlessProjectId) settings.set('folderlessProjectId', '')
+        rememberWorkspace(path)
+        markWorkspaceAvailable(path)
+        editorFiles.setWorkspaceScope?.(path, settings.recentWorkspaceFolders)
+        diagnostic.value = ''
+        const workspaceView = rememberedWorkspaceView(path)
+        const activityId = restorableActivityId(workspaceView)
+        workbench.selectWorkspaceActivity(activityId)
+        restoreWorkspaceDetails(workspaceView, activityId)
+        if (activate) {
+          if (activityId === 'files') openCoreActivity('files')
+          else {
+            focusNarrowPane('activity')
+            workbench.setPaneState('activity', 'expanded')
+          }
         }
       }
+      const [, graphWarning] = await Promise.all([
+        workspaceFiles.openWorkspace(path, selectRoot).then(selectRoot),
+        mountBusinessGraph(path, { mountedStatus, isCurrent }),
+      ])
+      if (!workspaceOpened || !isCurrent()) return false
+      if (graphWarning) diagnostic.value = graphWarning
       queueInterruptedAgentsForActiveProject()
       if (window.__TAURI_INTERNALS__) {
         void prepareWorkspaceBackground(path, generation)
@@ -385,6 +399,7 @@ export function useWorkspaceBootstrap({
     } catch (cause) {
       if (!isCurrent()) return false
       if (!workspaceOpened) await restoreGraphMount(mountIntent, previousPath)
+      if (!isCurrent()) return false
       const action = create ? 'be created' : 'open'
       diagnostic.value = `Workspace could not ${action}: ${errorMessage(cause)}`
       return false
@@ -497,7 +512,7 @@ export function useWorkspaceBootstrap({
   }
 
   async function mountBusinessGraph(projectRoot = workspaceFiles.workspacePath, { mountedStatus = null, isCurrent = () => !disposed } = {}) {
-    if (!isCurrent() || !projectRoot) return ''
+    if (!isCurrent()) return ''
     try {
       const ready = await graph.start(projectRoot, { mountedStatus })
       if (!isCurrent() || ready === false) return ''
@@ -511,12 +526,11 @@ export function useWorkspaceBootstrap({
   }
 
   async function restoreGraphMount(intent, previousPath) {
-    if (!intent.root || disposed) return
-    if (previousPath) await mountBusinessGraph(previousPath)
-    else graph.reset()
+    if (!intent.attempted || disposed) return
+    await mountBusinessGraph(previousPath)
   }
 
-  async function ensureWorkspaceConfiguration(path, { create = false, mountIntent, isCurrent = () => !disposed } = {}) {
+  async function ensureWorkspaceConfiguration(path, { create = false, project: target = null, mountIntent, isCurrent = () => !disposed } = {}) {
     const workspace = String(path || '').trim()
     if (!workspace || !window.__TAURI_INTERNALS__) return null
     let teamRoot = ''
@@ -525,53 +539,63 @@ export function useWorkspaceBootstrap({
       if (team?.managed) teamRoot = team.root
     } catch { /* Team setup is optional */ }
     if (!isCurrent()) return false
-    if (!teamRoot) return null
 
     let existing = null
     if (!create) existing = await loadWorkspaceConfig(workspace)
 
     if (!isCurrent()) return false
-    const graphRoot = create ? teamRoot : workspace
+    const origin = create ? '' : githubRepository(await projectOrigin(workspace))
+    if (!isCurrent()) return false
+    if (!teamRoot && !target && !existing?.project && !origin) return null
+    const graphRoot = create ? null : workspace
     // Setup reads the native index before the workspace is committed. Keep
     // renderer listeners paused, then adopt this mount after setup succeeds.
     graph.stop()
+    mountIntent.attempted = true
     mountIntent.root = graphRoot
     mountIntent.status = await openBusinessGraph(graphRoot)
     if (!isCurrent()) return false
 
-    if (existing?.project) {
-      const linked = await getGraphNode(existing.project)
-      if (!isCurrent()) return false
-      if (linked?.kind === 'project') return existing
-    } else if (existing) {
-      return existing
+    if (target?.id) {
+      const node = await getGraphNode(target.id)
+      const sourcePath = target.sourcePath || target.provenance?.sourcePath
+      if (node?.kind !== 'project' || (sourcePath && node.provenance?.sourcePath !== sourcePath)) {
+        throw new Error('This Project is unavailable in the selected folder.')
+      }
+      if (existing?.project && existing.project !== target.id) {
+        throw new Error('This folder belongs to a different Project. Choose another folder.')
+      }
     }
-
-    const result = await queryGraph({
-      scopeIds: ['team:main'],
-      kinds: ['project'],
-      limit: 500,
-    })
+    const linked = existing?.project ? await getGraphNode(existing.project) : null
     if (!isCurrent()) return false
-    const projects = Array.isArray(result?.items) ? result.items : []
-    const draft = await requestWorkspaceSetup({
-      path: workspace,
-      projects,
-      initialConfig: existing,
-      error: existing?.project
-        ? 'The linked Project is unavailable. Select another Project or None.'
-        : '',
-    })
+    if (!origin && linked?.kind === 'project') return existing
+    const projects = await workspaceProjectCatalog(teamRoot ? ['team:main', 'private:local'] : ['private:local'])
+    if (!isCurrent()) return false
+    const matches = projectsForOrigin(projects, origin)
+    if (!teamRoot && !target && !existing?.project && !matches.length) return null
+    const conflict = matches.length > 0 && !matches.some(item => item.id === (target?.id || existing?.project))
+    if (target && conflict) throw new Error('The GitHub repository belongs to another Project. Choose its folder instead.')
+    if (existing?.project && linked?.kind === 'project' && !conflict) return existing
+    if (existing && !existing.project && !target && !matches.length) return existing
+    const selected = target?.id || (!existing?.project && matches.length === 1 ? matches[0].id : '')
+    const draft = selected
+      ? { project: selected, graphScope: existing?.graphScope || 'team' }
+      : await requestWorkspaceSetup({
+          path: workspace,
+          projects,
+          initialConfig: existing,
+          error: conflict && existing?.project
+            ? 'The saved Project and GitHub repository differ. Choose the Project for this folder.'
+            : existing?.project ? 'The linked Project is unavailable. Select another Project or None.'
+            : matches.length > 1 ? 'Several Projects use this repository. Choose one.' : '',
+        })
     if (!isCurrent() || !draft) return false
 
     if (create) {
-      await invoke('create_dir', { path: workspace })
+      await invoke('create_dir', { path: workspace, exclusive: true })
       if (!isCurrent()) return false
-      await setManagedProjectEnabled(workspace, true, { initialize: true })
-      if (!isCurrent()) return false
-      // Repository ownership and visibility stay on GitHub. Until the user
-      // connects an existing remote in Settings, this local repository is manual.
-      await setManagedProjectEnabled(workspace, false)
+      // Publication is a separate action on Project Home.
+      await setManagedProjectEnabled(workspace, false, { initialize: true })
       if (!isCurrent()) return false
     }
     let project = String(draft.project || '').trim()
@@ -580,7 +604,7 @@ export function useWorkspaceBootstrap({
       const created = await createGraphNode({
         kind: 'project',
         title: newProjectTitle,
-        scopeId: 'team:main',
+        scopeId: teamRoot ? 'team:main' : 'private:local',
         properties: { projectStatus: 'planned' },
       })
       if (!isCurrent()) return false
@@ -591,6 +615,54 @@ export function useWorkspaceBootstrap({
       project,
       graphScope: draft.graphScope,
     })
+  }
+
+  async function selectProject(project) {
+    if (!project?.id || disposed) return false
+    const generation = ++openGeneration
+    const current = () => !disposed && generation === openGeneration
+    const switchingFolder = graphTransitionDepth > 0
+    graphTransitionDepth += 1
+    try {
+      const previous = workspaceFiles.workspacePath
+      const scopeId = project.scopeId || project.provenance?.scopeId
+      const currentFolder = previous && (graph.workspaceProjectId === project.id || scopeId?.startsWith('project:'))
+      if (currentFolder && switchingFolder) {
+        if (!await openWorkspace(previous, { activate: false, project, generation })) return false
+      } else if (!currentFolder) {
+        const folders = (await projectWorkspacePaths(project.id)) || []
+        if (!current()) return false
+        const recent = settings.recentWorkspaceFolders || []
+        const available = new Set(folders.map(folder => folder.path))
+        const path = recent.find(path => available.has(path)) || folders[0]?.path
+        if (path) {
+          if (!await openWorkspace(path, { activate: false, project, generation })) return false
+        } else if (previous || switchingFolder || graph.projectRoot) {
+          await prepareEditorWorkspaceSwitch()
+          if (!current()) return false
+          rememberActiveActivity(previous)
+          await workspaceFiles.openWorkspace('')
+          if (!current()) return false
+          settings.set('mimirWorkspaceFolder', '')
+          ensureCoreActivities('')
+          editorFiles.setWorkspaceScope?.('', recent)
+          workbench.selectWorkspaceActivity('')
+          const warning = await mountBusinessGraph('', { isCurrent: current })
+          if (!current()) return false
+          if (warning) throw new Error(warning)
+        }
+      }
+      if (!current()) return false
+      graph.homeProjectId = project.id
+      graph.setSection('home')
+      settings.set('folderlessProjectId', workspaceFiles.workspacePath ? '' : project.id)
+      return true
+    } catch (cause) {
+      if (current()) diagnostic.value = errorMessage(cause)
+      return false
+    } finally {
+      graphTransitionDepth -= 1
+    }
   }
 
   function registerRecentWorkspaceConfigs() {
@@ -607,9 +679,9 @@ export function useWorkspaceBootstrap({
     configuringWorkspace = true
     try {
       const existing = await loadWorkspaceConfig(workspace)
-      const result = await queryGraph({ kinds: ['project'], limit: 500 })
+      const projects = await workspaceProjectCatalog()
       if (disposed || workspaceFiles.workspacePath !== workspace) return
-      const draft = await requestWorkspaceSetup({ path: workspace, projects: result?.items || [], initialConfig: existing })
+      const draft = await requestWorkspaceSetup({ path: workspace, projects, initialConfig: existing })
       if (!draft || disposed || workspaceFiles.workspacePath !== workspace) return
       let project = String(draft.project || '').trim()
       const title = String(draft.newProjectTitle || '').trim()
@@ -729,6 +801,7 @@ export function useWorkspaceBootstrap({
     initialized,
     mountBusinessGraph,
     openWorkspace,
+    selectProject,
     persistWorkbench,
     reconcileWorkspaces,
     responsiveZone,

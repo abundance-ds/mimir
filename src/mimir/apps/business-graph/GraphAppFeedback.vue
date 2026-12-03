@@ -5,20 +5,6 @@
     <button type="button" data-graph-control="retry" @click="$emit('retry')">Retry</button>
   </div>
 
-  <div v-if="!hasWorkspace" data-graph-no-workspace class="graph-state">
-    <IconFolderOpen :size="24" :stroke-width="1.5" />
-    <h2>Open a project to begin</h2>
-    <p>Mimir composes local private notes with the project and shared team graph.</p>
-    <button
-      type="button"
-      data-graph-control="choose-workspace"
-      class="graph-secondary-button"
-      @click="$emit('chooseWorkspace')"
-    >
-      Choose folder
-    </button>
-  </div>
-
   <div v-if="lastDeletion || closedIssueUndo" class="graph-toasts">
     <div v-if="closedIssueUndo" data-graph-close-undo role="status" class="graph-toast">
       <span>{{ closedIssueUndoError ? `Could not undo: ${closedIssueUndoError}` : closedIssueUndo.entries.length === 1
@@ -54,11 +40,10 @@
 </template>
 
 <script setup>
-import { IconAlertTriangle, IconFolderOpen, IconX } from '@tabler/icons-vue'
+import { IconAlertTriangle, IconX } from '@tabler/icons-vue'
 
 defineProps({
   error: { type: String, default: '' },
-  hasWorkspace: { type: Boolean, default: false },
   lastDeletion: { type: Object, default: null },
   undoError: { type: String, default: '' },
   closedIssueUndo: { type: Object, default: null },
@@ -66,7 +51,7 @@ defineProps({
   undoingClosedIssues: { type: Boolean, default: false },
 })
 
-defineEmits(['chooseWorkspace', 'retry', 'undo', 'undoClosedIssues', 'dismissClosedIssueUndo'])
+defineEmits(['retry', 'undo', 'undoClosedIssues', 'dismissClosedIssueUndo'])
 </script>
 
 <style scoped>
@@ -97,62 +82,6 @@ defineEmits(['chooseWorkspace', 'retry', 'undo', 'undoClosedIssues', 'dismissClo
 
 .graph-alert button:hover {
   background: color-mix(in srgb, var(--color-rem) 9%, transparent);
-}
-
-.graph-state {
-  display: grid;
-  min-height: 0;
-  flex: 1 1 auto;
-  place-content: center;
-  justify-items: center;
-  padding: 40px 24px;
-  text-align: center;
-}
-
-.graph-state > svg {
-  color: var(--color-ink-4);
-}
-
-.graph-state h2 {
-  margin-top: 15px;
-  color: var(--color-ink);
-  font-size: 16px;
-  font-weight: 660;
-  letter-spacing: -0.018em;
-}
-
-.graph-state p {
-  max-width: 400px;
-  margin-top: 7px;
-  color: var(--color-ink-3);
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-.graph-secondary-button {
-  display: inline-flex;
-  min-height: 30px;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  margin-top: 18px;
-  border: 1px solid var(--color-rule);
-  border-radius: 5px;
-  background: var(--graph-raised);
-  padding: 0 11px;
-  color: var(--color-ink-2);
-  font-size: 11px;
-  font-weight: 650;
-}
-
-.graph-secondary-button:hover {
-  background: var(--graph-hover);
-  color: var(--color-ink);
-}
-
-.graph-secondary-button:focus-visible {
-  outline: 2px solid var(--graph-focus);
-  outline-offset: 1px;
 }
 
 .graph-toasts {

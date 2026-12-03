@@ -168,7 +168,7 @@
       </div>
 
       <div class="workspace-setting-rows">
-        <label v-if="teamAvailable" class="workspace-setting-row">
+        <label class="workspace-setting-row">
           <span>
             <strong>Project</strong>
             <small>Business context for agents and new work</small>
@@ -185,10 +185,10 @@
           />
         </label>
 
-        <label v-if="teamAvailable && workspaceProject === NEW_PROJECT" class="workspace-setting-row">
+        <label v-if="workspaceProject === NEW_PROJECT" class="workspace-setting-row">
           <span>
             <strong>New Project name</strong>
-            <small>Created in the Team graph</small>
+            <small>{{ teamAvailable ? 'Created in the Team graph' : 'Created in your Private graph' }}</small>
           </span>
           <input spellcheck="false" writingsuggestions="false"
             v-model="newProjectTitle"
@@ -232,12 +232,13 @@
         >
           <span>
             <strong>{{ projectGitStatus?.remoteUrl && !projectGitStatus?.managed ? 'Git sync' : 'Automatic GitHub sync' }}</strong>
-            <small v-if="projectGitStatus?.remoteUrl && !projectGitStatus?.managed">
+            <small v-if="projectGitStatus?.remoteUrl && !githubRepository(projectGitStatus.remoteUrl)">
               This non-GitHub remote stays in your existing Git workflow.
             </small>
-            <small v-else>Mimir batches, pulls, and pushes this Project repository.</small>
+            <small v-else>When enabled, Mimir commits, pulls, and pushes changes to this repository.</small>
           </span>
-          <span v-if="projectGitStatus?.managed" class="scope-badge">automatic</span>
+          <button v-if="githubRepository(projectGitStatus?.remoteUrl)" type="button" class="scope-button justify-self-end"
+            :disabled="workspaceSaving" @click="toggleAutomaticSync">{{ projectGitStatus.managed ? 'Turn off automatic sync' : 'Turn on automatic sync' }}</button>
           <span v-else-if="projectGitStatus?.remoteUrl" class="scope-badge">manual</span>
           <div v-else class="team-setup justify-self-end">
             <button
@@ -292,8 +293,8 @@
 
       </div>
 
-      <div v-if="teamAvailable" class="workspace-settings-actions">
-        <p>Graph scope affects new items. Existing nodes stay where they are.</p>
+      <div class="workspace-settings-actions">
+        <p v-if="teamAvailable">Graph scope affects new items. Existing nodes stay where they are.</p>
         <button
           type="button"
           data-current-workspace-save
@@ -323,7 +324,6 @@ import { useSettingsStore } from '../../../stores/settings.js'
 import { useBusinessGraphStore } from '../../../stores/businessGraph.js'
 import {
   createGraphNode,
-  queryGraph,
 } from '../../../services/businessGraph.js'
 import {
   loadWorkspaceConfig,
@@ -342,6 +342,7 @@ import {
   teamRepositoryStatus,
 } from '../../../services/managedRepositories.js'
 import { openExternalUrl } from '../../../services/externalLinks.js'
+import { githubRepository, workspaceProjectCatalog } from '../../../services/projectRepositories.js'
 import GraphSelect from '../../../mimir/apps/business-graph/GraphSelect.vue'
 
 const NEW_PROJECT = '__new_project__'
@@ -471,7 +472,7 @@ async function moveTeam() {
     teamMoveRepositoryUrl.value = ''
     teamMoveOpen.value = false
     notice.value = `Team now uses ${teamRepositoryLabel.value}. The previous repository remains on GitHub.`
-    if (currentWorkspace.value) await graph.start(currentWorkspace.value)
+    await graph.start(currentWorkspace.value)
     await refreshInventory()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -504,7 +505,7 @@ async function finishTeamSetup(remoteUrl, { busy = true } = {}) {
     teamRepositoryUrl.value = ''
     teamSetupOpen.value = false
     notice.value = 'Team is ready.'
-    if (currentWorkspace.value) await graph.start(currentWorkspace.value)
+    await graph.start(currentWorkspace.value)
     await refreshInventory()
     await loadCurrentWorkspace()
   } catch (cause) {
@@ -538,30 +539,30 @@ async function refreshInventory() {
 }
 
 async function loadCurrentWorkspace() {
+  const path = currentWorkspace.value
   workspaceNotice.value = ''
   workspaceError.value = ''
   newProjectTitle.value = ''
-  if (!currentWorkspace.value) {
+  if (!path) {
     workspaceConfig.value = null
     projects.value = []
     return
   }
   try {
-    const [config, gitStatus, result] = await Promise.all([
-      loadWorkspaceConfig(currentWorkspace.value),
-      managedProjectStatus(currentWorkspace.value),
-      teamAvailable.value
-        ? queryGraph({ scopeIds: ['team:main'], kinds: ['project'], limit: 500 })
-        : Promise.resolve({ items: [] }),
+    const [config, gitStatus, catalog] = await Promise.all([
+      loadWorkspaceConfig(path),
+      managedProjectStatus(path),
+      workspaceProjectCatalog(),
     ])
+    if (path !== currentWorkspace.value) return
     workspaceConfig.value = config || { project: '', graphScope: 'team' }
     workspaceProject.value = String(config?.project || '')
     workspaceScope.value = config?.graphScope === 'workspace' ? 'workspace' : 'team'
     projectGitStatus.value = gitStatus
     if (gitStatus?.error) workspaceError.value = gitStatus.error
-    projects.value = Array.isArray(result?.items) ? result.items : []
+    projects.value = catalog
   } catch (cause) {
-    workspaceError.value = cause instanceof Error ? cause.message : String(cause)
+    if (path === currentWorkspace.value) workspaceError.value = cause instanceof Error ? cause.message : String(cause)
   }
 }
 
@@ -576,7 +577,7 @@ async function saveCurrentWorkspace() {
       const created = await createGraphNode({
         kind: 'project',
         title: newProjectTitle.value.trim(),
-        scopeId: 'team:main',
+        scopeId: teamAvailable.value ? 'team:main' : 'private:local',
         properties: { projectStatus: 'planned' },
       })
       project = created.id
@@ -598,6 +599,17 @@ async function saveCurrentWorkspace() {
   } finally {
     workspaceSaving.value = false
   }
+}
+
+async function toggleAutomaticSync() {
+  const path = currentWorkspace.value
+  workspaceSaving.value = true
+  try {
+    const status = await setManagedProjectEnabled(path, !projectGitStatus.value.managed)
+    if (path === currentWorkspace.value) projectGitStatus.value = status
+  } catch (cause) {
+    workspaceError.value = String(cause?.message || cause)
+  } finally { workspaceSaving.value = false }
 }
 
 async function connectProjectGithub() {
@@ -651,8 +663,7 @@ async function connectCurrentProjectRepository(remoteUrl) {
 }
 
 async function loadCurrentWorkspaceProjects() {
-  const result = await queryGraph({ kinds: ['project'], limit: 500 })
-  projects.value = Array.isArray(result?.items) ? result.items : []
+  projects.value = await workspaceProjectCatalog()
 }
 
 function compareProjects(left, right) {

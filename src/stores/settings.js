@@ -46,6 +46,7 @@ const DEFAULTS = {
   workbenchFileSort: {},
   commentGateSkip: false,
   mimirWorkspaceFolder: '',
+  folderlessProjectId: '',
   businessGraphViewState: {
     section: 'work',
     sectionViews: {

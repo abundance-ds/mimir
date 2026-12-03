@@ -36,7 +36,6 @@
 
     <GraphAppFeedback
       :error="graph.error"
-      :has-workspace="Boolean(workspacePath)"
       :last-deletion="graph.lastDeletion"
       :undo-error="undoError"
       :closed-issue-undo="closedIssueUndo"
@@ -45,17 +44,16 @@
       @undo-closed-issues="undoClosedIssues"
       @dismiss-closed-issue-undo="dismissClosedIssueUndo"
       @retry="refresh"
-      @choose-workspace="$emit('chooseWorkspace')"
       @undo="undoDelete"
     />
 
-    <GraphHome v-if="workspacePath && homeVisited" v-show="graph.section === 'home'" ref="homeSurface"
+    <GraphHome v-if="graphReady && homeVisited" v-show="graph.section === 'home'" ref="homeSurface"
       :active="active && graph.section === 'home'" @open-node="openNode" @open-file="$emit('openFile', $event)"
       @configure-workspace="$emit('configureWorkspace')" />
 
     <GraphWorkspace
       @configure-workspace="$emit('configureWorkspace')"
-      v-if="workspacePath && graph.section !== 'home'"
+      v-if="graphReady && graph.section !== 'home'"
       ref="workspaceSurface"
       :current-section="currentSection"
       :view-options="viewOptions"
@@ -124,7 +122,7 @@
       :scopes="graph.scopes"
       :initial-kind="createKind"
       :initial-status="createStatus"
-      :default-scope="graph.workspaceGraphScope"
+      :default-scope="creationScope"
       :saving="creating"
       :error="createError"
       @close="createOpen = false"
@@ -141,7 +139,8 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
+import { projectNavigationKey } from '../projectNavigation.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useLaunchersStore } from '../../stores/launchers.js'
 import { useBusinessGraphStore } from '../../stores/businessGraph.js'
@@ -174,13 +173,25 @@ const emit = defineEmits([
 const settings = useSettingsStore()
 const launchers = useLaunchersStore()
 const graph = useBusinessGraphStore()
+const navigation = inject(projectNavigationKey, null)
+const graphReady = computed(() => Boolean(props.workspacePath || graph.status || graph.loading))
+const creationScope = computed(() => {
+  const projectId = createProject.value || graph.homeProjectId || graph.workspaceProjectId
+  const project = graph.navigationProjects.find(item => item.id === projectId)
+  if (graph.selectedScopes.length === 1) return graph.selectedScopes[0].kind
+  if (project?.scopeId === 'private:local') return 'private'
+  return graph.workspaceGraphScope
+})
 const root = ref(null)
 const appHeader = ref(null)
 const workspaceSurface = ref(null)
 const homeSurface = ref(null)
 const homeVisited = ref(false)
 watch(() => graph.section, section => { if (section === 'home') homeVisited.value = true }, { immediate: true })
-function openHome(id) {
+function openHome(value) {
+  const id = typeof value === 'string' ? value : value?.id
+  const project = graph.navigationProjects.find(item => item.id === id) || { id }
+  if (navigation) return navigation.select(project)
   graph.homeProjectId = id
   clearSearch({ focus: false })
   setSection('home')
@@ -309,7 +320,14 @@ const {
   diagnostic: message => emit('diagnostic', message),
   restoreGraphFocus,
   openNode,
+  openProject: openHome,
 })
+watch(() => [graph.requestedProjectCreation, props.active, graph.loading], ([requested, active, loading]) => {
+  if (!requested || !active || loading) return
+  graph.requestedProjectCreation = false
+  setSection('projects')
+  openCreate('project')
+}, { immediate: true })
 const { onKeydown } = useGraphKeyboard({
   sections,
   appHeader,

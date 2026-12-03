@@ -6,6 +6,7 @@ const scopes = []
 afterEach(() => scopes.splice(0).forEach(scope => scope.stop()))
 function setup() {
   const graph = reactive({
+    status: { scopes: [] },
     loading: false,
     openNode: vi.fn(),
     setSection: vi.fn(),
