@@ -36,15 +36,28 @@ task scope.
   reports existing formatting differences in
   `src-tauri/src/launchers.rs::parse_pi_models_output`.
 
-- Pi runtime integration (planned): make Pi a managed Mimir dependency without
-  a source fork or changes to the user's global Pi installation. Mimir owns
-  domain operations, validation, stored state, and review; Pi owns agent
-  execution and conversation state. Extend the Pi integration with explicit
-  context selection, commands, and rendering. Keep one capability registry;
-  MCP and the CLI remain adapters for other agents and scripts. Keep the
-  existing MCP transport during this work. Consider RPC when Mimir needs
-  direct conversation control. Agent attachment belongs to
-  [agent-setup.md](agent-setup.md).
+- Pi integration and packaging (deferred): retain the existing integration.
+  Do not expand it, extract or publish a package, or bundle a Pi runtime until
+  this work is explicitly resumed. Direction to revisit:
+  - Outside Mimir: normal Pi with the user's settings and extensions. Inside
+    Mimir: the same upstream Pi with those settings and extensions, plus
+    Mimir's integration and Activity connection. No fork or replacement of
+    the global Pi installation; no changes to unrelated user configuration.
+  - Separate extension code from its delivery policy. A self-contained Pi
+    package can remain in this repository. Prefer one implementation with a
+    Mimir-tested version supplied for Mimir launches; independent installation
+    for standalone Pi is optional, not another required setup step. Define
+    version compatibility and prevent duplicate loading before distribution.
+  - Mimir owns domain operations, validation, stored state, and review. Pi
+    owns agent execution and conversation state. The extension owns the
+    Pi-side connection, references, and context injection. Keep one capability
+    registry; MCP and the CLI remain adapters for other agents and scripts.
+  - Generic completion behavior should use Pi's APIs where possible. Package
+    extraction alone does not remove the custom-editor compatibility limit.
+    Revisit suitable upstream APIs separately from distribution.
+  - A managed runtime, separate settings/credential profile, and RPC control
+    remain optional future decisions, not requirements of this launch model.
+  Current behavior belongs to [agent-setup.md](agent-setup.md).
 
 - Activity focus: verify the rebuilt macOS app after repeated project switches,
   Editor-to-Main clicks, and return from another app. The first two characters
