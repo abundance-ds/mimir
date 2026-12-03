@@ -254,6 +254,8 @@ import EditorApp from '../editor/App.vue'
 import { useActivitiesStore } from '../stores/activities.js'
 import { useActivityRuntimeStore } from '../stores/activityRuntime.js'
 import { useAppsCatalogStore } from '../stores/appsCatalog.js'
+import { focusedProject } from './trackerProject.js'
+import { projectChatLinksKey, useProjectChats } from './composables/useProjectChats.js'
 import { projectNavigationKey } from './projectNavigation.js'
 import { cachedWorkspaceConfig } from '../services/workspaceConfig.js'
 import { useBusinessGraphStore } from '../stores/businessGraph.js'
@@ -903,6 +905,9 @@ watch(
   },
 )
 
+const projectLinks = useProjectChats(chat)
+provide(projectChatLinksKey, projectLinks)
+const trackerGraph = useBusinessGraphStore()
 watch(() => navigationGraph.teamRoot, (team, previous) => {
   if (workbenchReady && team && !previous && !workspaceFiles.workspacePath) {
     navigationGraph.setSection('projects')
@@ -914,21 +919,29 @@ watch(() => graphIdentity.snapshot?.teamScopeId, async (team, previous) => {
     await workspaceBootstrap.mountBusinessGraph(workspaceFiles.workspacePath)
   }
 })
-watch(
-  () => [
-    lastWorkbenchFocus.value.owner,
-    activeActivity.value?.id,
-    activeActivity.value?.kind,
-    activeActivity.value?.source?.appId,
-    tracker.enabled,
-  ],
-  () => {
-    if (tracker.initialized) {
-      const context = tracker.enabled ? currentTrackerContext() : null
-      void Promise.resolve(tracker.setContext(context)).catch(() => {})
-    }
-  },
-)
+const windowFocused = ref(document.hasFocus())
+function updateWindowFocus() { windowFocused.value = document.hasFocus() }
+const focusContext = computed(() => {
+  if (!tracker.enabled || !windowFocused.value || quickOpen.value || workspaceSetupOpen.value
+      || identitySetupOpen.value || editorRef.value?.trackerModalOpen) return { context: null, project: null }
+  const context = currentTrackerContext()
+  if (!tracker.status.config.recordProjects) return { context, project: null }
+  const file = editorFiles.currentFile
+  const activity = activeActivity.value
+  const workspace = context === 'editor' ? file?.workspacePath
+    : context === 'files' ? workspaceFiles.workspacePath : activity && workspaceForActivity(activity)
+  const config = cachedWorkspaceConfig(workspace)
+  const project = focusedProject({
+    kind: context, workspace, config, projects: projectLinks.projects.value,
+    workspaceProject: trackerGraph.workspaceProject,
+    teamRoot: trackerGraph.teamRoot, room: chat.activeTarget, endpoint: chat.config.endpoint,
+    subject: context === 'editor' ? file?.path || file?.draftId : activity?.id,
+  })
+  return { context, project }
+})
+watch([focusContext, () => tracker.initialized], ([value, initialized]) => {
+  if (initialized) void Promise.resolve(tracker.setContext(value.context, value.project)).catch(() => {})
+})
 
 // Give every row a saved position as soon as it appears, at the top where the
 // user first sees it. Without a position a row keeps its place only by
@@ -998,6 +1011,8 @@ watch(
 )
 
 onMounted(async () => {
+  window.addEventListener('focus', updateWindowFocus)
+  window.addEventListener('blur', updateWindowFocus)
   if (window.__TAURI_INTERNALS__) {
     void Promise.resolve(scratchpadMigration()).then(path => { if (scratchpadNoticeActive) scratchpadArchive.value = path || '' })
       .catch(cause => { if (scratchpadNoticeActive) showDiagnostic(`Scratchpad recovery: ${errorMessage(cause)}`) })
@@ -1040,7 +1055,7 @@ onMounted(async () => {
       }
     }),
     tracker.initialize()
-      .then(() => (!disposed && tracker.enabled ? tracker.setContext(currentTrackerContext()) : undefined))
+      .then(() => (!disposed && tracker.enabled ? tracker.setContext(focusContext.value.context, focusContext.value.project) : undefined))
       .catch((cause) => {
         if (!disposed && !diagnostic.value) diagnostic.value = `Tracker could not initialize: ${errorMessage(cause)}`
       }),
@@ -1063,6 +1078,9 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('focus', updateWindowFocus)
+  window.removeEventListener('blur', updateWindowFocus)
+  if (tracker.initialized) void Promise.resolve(tracker.setContext(null)).catch(() => {})
   disposed = true
   scratchpadNoticeActive = false
   workbenchReady = false
@@ -1737,6 +1755,7 @@ async function launchAppFromTool(appId, requestedMode) {
 
 function currentTrackerContext() {
   if (lastWorkbenchFocus.value.owner === 'editor') return 'editor'
+  if (lastWorkbenchFocus.value.owner !== 'activity') return null
   const activity = activeActivity.value
   if (!activity) return null
   if (activity.source?.appId === 'business-graph') return 'business-graph'

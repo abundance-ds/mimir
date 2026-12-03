@@ -102,7 +102,7 @@ const VALID_TAURI_COMMANDS = new Set([
   'tracker_classifications', 'tracker_classification_update',
   'tracker_import_preview', 'tracker_import_argus', 'tracker_accessibility_request',
   'tracker_context_update', 'tracker_classification_progress', 'tracker_classify_now',
-  'tracker_correct_activity', 'tracker_undo_correction',
+  'tracker_project_rules', 'tracker_project_edit', 'tracker_project_undo', 'tracker_correct_activity', 'tracker_undo_correction',
   // canonical dynamic tool providers
   'tool_server_start', 'tool_server_stop', 'tool_server_status', 'tool_call_response',
   'tool_registry_snapshot', 'tool_registry_list', 'tool_registry_call',

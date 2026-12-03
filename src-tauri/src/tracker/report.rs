@@ -11,6 +11,7 @@ pub fn build_report(
     start_ms: i64,
     end_ms: i64,
     timezone: &str,
+    project_filter: Option<&str>,
 ) -> Result<TrackerReport, String> {
     if end_ms <= start_ms {
         return Err("Tracker report end must be after its start.".into());
@@ -30,6 +31,29 @@ pub fn build_report(
     let mut current_work_streak_seconds = 0;
     let mut previous_work_end: Option<i64> = None;
 
+    let mut projects: BTreeMap<String, super::ProjectTotal> = BTreeMap::new();
+    {
+        let mut stmt = store
+            .connection
+            .prepare("SELECT key,name FROM tracker_projects ORDER BY name,key")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let (key, name) = row.map_err(|e| e.to_string())?;
+            projects.insert(
+                key.clone(),
+                super::ProjectTotal {
+                    key,
+                    name,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+    let mut sessions: Vec<super::ProjectSession> = Vec::new();
+    let mut session_day = None;
     let total_blocks = store.visit_blocks_in_range(start_ms, end_ms, |block| {
         let clipped_start = block.start_ms.max(start_ms);
         let clipped_end = block.end_ms.min(end_ms);
@@ -40,6 +64,41 @@ pub fn build_report(
         *totals.entry(block.activity.as_str().into()).or_default() += seconds;
 
         if block.activity == ActivityCategory::Work {
+            let key = block.project_key.as_deref().unwrap_or("");
+            let project = projects
+                .entry(key.into())
+                .or_insert_with(|| super::ProjectTotal {
+                    key: key.into(),
+                    name: "Work without a project".into(),
+                    ..Default::default()
+                });
+            project.seconds += seconds;
+            match block.project_source.as_deref() {
+                Some("direct") => project.direct_seconds += seconds,
+                Some("manual") => project.manual_seconds += seconds,
+                Some("inferred") => project.inferred_seconds += seconds,
+                _ => {}
+            }
+            if project_filter == Some(key) {
+                let day = timezone
+                    .timestamp_millis_opt(clipped_start)
+                    .single()
+                    .map(|t| t.date_naive());
+                if !sessions
+                    .last()
+                    .is_some_and(|s| s.end_ms == clipped_start && day == session_day)
+                {
+                    sessions.push(super::ProjectSession {
+                        start_ms: clipped_start,
+                        ..Default::default()
+                    });
+                }
+                let s = sessions.last_mut().unwrap();
+                s.end_ms = clipped_end;
+                s.seconds += seconds;
+                s.block_ids.push(block.id);
+                session_day = day;
+            }
             if previous_work_end.is_some_and(|end| clipped_start > end + 1_000) {
                 longest_work_streak_seconds =
                     longest_work_streak_seconds.max(current_work_streak_seconds);
@@ -182,7 +241,16 @@ pub fn build_report(
         .collect::<Vec<_>>();
     heatmap.sort_by_key(|cell| (cell.weekday, cell.hour));
 
+    let mut projects: Vec<_> = projects.into_values().collect();
+    projects.sort_by(|a, b| {
+        b.seconds
+            .cmp(&a.seconds)
+            .then(a.name.cmp(&b.name))
+            .then(a.key.cmp(&b.key))
+    });
     Ok(TrackerReport {
+        projects,
+        sessions,
         start_ms,
         end_ms,
         totals,
@@ -290,6 +358,7 @@ mod tests {
             timestamp("2026-07-29T22:00:00Z"),
             timestamp("2026-07-30T01:00:00Z"),
             "Europe/Berlin",
+            None,
         )
         .unwrap();
         assert_eq!(report.totals["Work"], 3 * 60 * 60);
@@ -318,7 +387,7 @@ mod tests {
                 off_reason: None,
             })
             .unwrap();
-        let report = build_report(&store, start, end, "Europe/Berlin").unwrap();
+        let report = build_report(&store, start, end, "Europe/Berlin", None).unwrap();
         assert_eq!(report.totals["Work"], 2 * 60 * 60);
         assert_eq!(
             report.heatmap.iter().map(|cell| cell.seconds).sum::<i64>(),

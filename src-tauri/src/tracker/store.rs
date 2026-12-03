@@ -224,6 +224,15 @@ impl TrackerStore {
         if version < 3 {
             self.repair_activity_history()?;
         }
+        if version < 4 {
+            let tx = self
+                .connection
+                .unchecked_transaction()
+                .map_err(|e| e.to_string())?;
+            tx.execute_batch(include_str!("projects.sql"))
+                .map_err(|e| e.to_string())?;
+            tx.commit().map_err(|e| e.to_string())?;
+        }
 
         if self
             .connection
@@ -378,8 +387,8 @@ impl TrackerStore {
             .query_row(
                 "SELECT id, start_ms, end_ms, activity, subcategory, app_name,
                         bundle_id, domain, window_title, classification_key,
-                        source, off_reason
-                 FROM activity_blocks
+                        source, off_reason, project_key,project_source, NULL,project_match IS NOT NULL
+                 FROM tracker_history
                  ORDER BY end_ms DESC, id DESC
                  LIMIT 1",
                 [],
@@ -416,8 +425,8 @@ impl TrackerStore {
             .prepare(
                 "SELECT id, start_ms, end_ms, activity, subcategory, app_name,
                         bundle_id, domain, window_title, classification_key,
-                        source, off_reason
-                 FROM activity_blocks
+                        source, off_reason, project_key,project_source, NULL,project_match IS NOT NULL
+                 FROM tracker_history
                  WHERE end_ms > ?1 AND start_ms < ?2
                  ORDER BY start_ms ASC, id ASC",
             )
@@ -450,6 +459,10 @@ impl TrackerStore {
 
         let mut clauses = vec!["end_ms > ?".to_string(), "start_ms < ?".to_string()];
         let mut values = vec![Value::Integer(query.start_ms), Value::Integer(query.end_ms)];
+        if let Some(project) = &query.project_key {
+            clauses.push("coalesce(project_key,'')=? AND activity='Work'".into());
+            values.push(Value::Text(project.clone()));
+        }
         if !query.categories.is_empty() {
             clauses.push(format!(
                 "activity IN ({})",
@@ -482,7 +495,7 @@ impl TrackerStore {
             values.extend(std::iter::repeat_n(pattern, 5));
         }
         let predicate = clauses.join(" AND ");
-        let count_sql = format!("SELECT COUNT(*) FROM activity_blocks WHERE {predicate}");
+        let count_sql = format!("SELECT COUNT(*) FROM tracker_history WHERE {predicate}");
         let total = self
             .connection
             .query_row(&count_sql, params_from_iter(values.iter()), |row| {
@@ -494,8 +507,8 @@ impl TrackerStore {
         let sql = format!(
             "SELECT id, start_ms, end_ms, activity, subcategory, app_name,
                     bundle_id, domain, window_title, classification_key,
-                    source, off_reason
-             FROM activity_blocks
+                    source, off_reason, project_key,project_source, NULL,project_match IS NOT NULL
+             FROM tracker_history
              WHERE {predicate}
              ORDER BY start_ms DESC, id DESC
              LIMIT ? OFFSET ?"
@@ -852,6 +865,10 @@ pub(super) fn block_from_row(row: &Row<'_>) -> rusqlite::Result<ActivityBlock> {
         classification_key: row.get(9)?,
         source: row.get(10)?,
         off_reason: row.get(11)?,
+        project_key: row.get(12)?,
+        project_source: row.get(13)?,
+        project_candidate: row.get(14)?,
+        can_match_project: row.get(15)?,
     })
 }
 

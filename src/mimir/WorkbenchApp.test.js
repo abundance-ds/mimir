@@ -213,6 +213,7 @@ import { useChatStore } from '../stores/chat.js'
 import { useWorkspaceFilesStore } from '../stores/workspaceFiles.js'
 import { useEditorUIStore } from '../stores/editorUI.js'
 import { useFileStore } from '../stores/files.js'
+import { useTrackerStore } from '../stores/tracker.js'
 import { useLaunchersStore } from '../stores/launchers.js'
 import { useMeetingsStore } from '../stores/meetings.js'
 import { useSettingsStore } from '../stores/settings.js'
@@ -957,6 +958,31 @@ describe('WorkbenchApp', () => {
     await wrapper.get('[data-chat-room="#general"]').trigger('click')
     await flushPromises()
     expect(useWorkbenchStore().openTabIds.filter(id => id === 'chats')).toHaveLength(1)
+  })
+
+  it('publishes the focused document to Tracker and clears it when the window loses focus', async () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    try {
+      const wrapper = await render({ workspace: '/w' })
+      const tracker = useTrackerStore()
+      tracker.status.config.enabled = true
+      tracker.initialized = true
+      const files = useFileStore()
+      await files.openFile('/w/first.md', 'First', { workspacePath: '/w' })
+      wrapper.get('[data-pane="editor"]').element.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      await flushPromises()
+      const latest = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'tracker_context_update').at(-1)?.[1]
+      expect(latest()).toMatchObject({ context: 'editor', project: { name: 'w' } })
+      const first = latest().project
+      await files.openFile('/w/second.md', 'Second', { workspacePath: '/w' })
+      await flushPromises()
+      expect(latest().project.key).toBe(first.key)
+      expect(latest().project.subject).not.toBe(first.subject)
+      focus.mockReturnValue(false)
+      window.dispatchEvent(new Event('blur'))
+      await flushPromises()
+      expect(latest()).toEqual({ context: null })
+    } finally { focus.mockRestore() }
   })
 
   it('opens another project conversation at its unread anchor without changing the workspace or Editor', async () => {

@@ -143,7 +143,7 @@ struct TrackerRuntimeInner {
     #[cfg(target_os = "macos")]
     tray: Mutex<Option<tauri::tray::TrayIcon>>,
     worker: Mutex<Option<TrackerWorker>>,
-    mimir_context: Mutex<Option<String>>,
+    mimir_context: Mutex<(Option<String>, Option<super::ProjectFocus>)>,
     diagnostic: Mutex<Option<String>>,
     autostart_diagnostic: Mutex<Option<String>>,
     revision: AtomicU64,
@@ -190,7 +190,7 @@ impl TrackerRuntime {
                 #[cfg(target_os = "macos")]
                 tray: Mutex::new(None),
                 worker: Mutex::new(None),
-                mimir_context: Mutex::new(None),
+                mimir_context: Mutex::new((None, None)),
                 diagnostic: Mutex::new(startup_diagnostic),
                 autostart_diagnostic: Mutex::new(None),
                 revision: AtomicU64::new(1),
@@ -456,9 +456,16 @@ impl TrackerRuntime {
         start_ms: i64,
         end_ms: i64,
         _timezone: Option<String>,
+        project_key: Option<String>,
     ) -> Result<TrackerReport, String> {
         let timezone = lock(&self.inner.config).timezone.clone();
-        report::build_report(&lock(&self.inner.store), start_ms, end_ms, &timezone)
+        report::build_report(
+            &lock(&self.inner.store),
+            start_ms,
+            end_ms,
+            &timezone,
+            project_key.as_deref(),
+        )
     }
 
     pub fn classifications(&self) -> Result<Vec<Classification>, String> {
@@ -524,10 +531,24 @@ impl TrackerRuntime {
         Ok(report)
     }
 
-    pub fn set_mimir_context(&self, context: Option<String>) {
-        *lock(&self.inner.mimir_context) = context
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
+    pub fn set_mimir_context(&self, context: Option<String>, project: Option<super::ProjectFocus>) {
+        use sha2::{Digest, Sha256};
+        let project = project
+            .filter(|p| !p.key.is_empty() && !p.name.is_empty() && !p.subject.is_empty())
+            .map(|p| super::ProjectFocus {
+                key: format!("{:x}", Sha256::digest(p.key.as_bytes())),
+                subject: format!(
+                    "{:x}",
+                    Sha256::digest(format!("{}\0{}", p.key, p.subject).as_bytes())
+                ),
+                name: p.name.chars().take(240).collect(),
+            });
+        *lock(&self.inner.mimir_context) = (
+            context
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            project,
+        );
     }
 
     pub fn request_accessibility(&self) -> Result<TrackerStatus, String> {
@@ -586,7 +607,7 @@ impl TrackerRuntime {
             return Ok(());
         }
         let context = lock(&self.inner.mimir_context).clone();
-        let observation = match platform::sample(config, context.as_deref()) {
+        let mut observation = match platform::sample(config, context.0.as_deref()) {
             Ok(observation) => observation,
             Err(error) => {
                 self.pause_at(now, "sampling-unavailable")?;
@@ -595,6 +616,9 @@ impl TrackerRuntime {
         };
         if !self.inner.sampling_allowed.load(Ordering::Acquire) {
             return Ok(());
+        }
+        if config.record_projects && observation.mimir_context.is_some() {
+            observation.project = context.1;
         }
         let changed = {
             let store = lock(&self.inner.store);
@@ -1484,11 +1508,59 @@ pub async fn tracker_report(
     start_ms: i64,
     end_ms: i64,
     timezone: Option<String>,
+    project_key: Option<String>,
 ) -> Result<TrackerReport, String> {
     let runtime = state.runtime()?.clone();
-    tauri::async_runtime::spawn_blocking(move || runtime.report(start_ms, end_ms, timezone))
+    tauri::async_runtime::spawn_blocking(move || {
+        runtime.report(start_ms, end_ms, timezone, project_key)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn tracker_project_rules(
+    state: tauri::State<'_, TrackerRuntimeState>,
+) -> Result<Vec<super::projects::ProjectRule>, String> {
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || lock(&runtime.inner.store).project_rules())
         .await
         .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub async fn tracker_project_edit(
+    state: tauri::State<'_, TrackerRuntimeState>,
+    edit: super::projects::ProjectEdit,
+) -> Result<String, String> {
+    let runtime = state.runtime()?.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let token = lock(&runtime.inner.store).edit_project(edit)?;
+        runtime
+            .inner
+            .history_revision
+            .fetch_add(1, Ordering::AcqRel);
+        runtime.publish();
+        Ok(token)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+pub fn tracker_project_undo(
+    state: tauri::State<'_, TrackerRuntimeState>,
+    token: String,
+) -> Result<(), String> {
+    let runtime = state.runtime()?;
+    lock(&runtime.inner.store)
+        .connection
+        .execute("DELETE FROM tracker_project_edits WHERE token=?1", [token])
+        .map_err(|e| e.to_string())?;
+    runtime
+        .inner
+        .history_revision
+        .fetch_add(1, Ordering::AcqRel);
+    runtime.publish();
+    Ok(())
 }
 
 #[tauri::command]
@@ -1539,8 +1611,9 @@ pub fn tracker_accessibility_request(
 pub fn tracker_context_update(
     state: tauri::State<'_, TrackerRuntimeState>,
     context: Option<String>,
+    project: Option<super::ProjectFocus>,
 ) -> Result<(), String> {
-    state.runtime()?.set_mimir_context(context);
+    state.runtime()?.set_mimir_context(context, project);
     Ok(())
 }
 
@@ -1760,6 +1833,10 @@ mod tests {
         activity: ActivityCategory,
     ) -> ActivityBlock {
         ActivityBlock {
+            project_key: None,
+            project_source: None,
+            project_candidate: None,
+            can_match_project: false,
             id,
             start_ms,
             end_ms,

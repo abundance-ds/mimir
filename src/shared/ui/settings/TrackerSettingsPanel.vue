@@ -22,6 +22,11 @@
           @update:model-value="save({ launchAtLogin: $event })"
         />
         <SettingToggle
+          label="Record project time"
+          :model-value="config.recordProjects"
+          @update:model-value="save({ recordProjects: $event })"
+        />
+        <SettingToggle
           label="Save window titles"
           :model-value="config.collectWindowTitles"
           :action-label="needsAccess ? 'Open Settings' : ''"

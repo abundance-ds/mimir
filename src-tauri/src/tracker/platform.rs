@@ -168,6 +168,7 @@ fn sample_impl(config: &TrackerConfig, mimir_context: Option<&str>) -> Result<Ob
         || app_name.eq_ignore_ascii_case("Mimir");
 
     Ok(Observation {
+        project: None,
         observed_at_ms: chrono::Utc::now().timestamp_millis(),
         idle_seconds: idle_seconds()?,
         app_name,

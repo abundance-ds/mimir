@@ -862,6 +862,10 @@ fn meetings_export() -> MeetingExport {
 
 fn tracker_block() -> TrackerActivityBlock {
     TrackerActivityBlock {
+        project_key: None,
+        project_source: None,
+        project_candidate: None,
+        can_match_project: false,
         id: 41,
         start_ms: 1_775_024_100_000,
         end_ms: 1_775_025_000_000,
@@ -919,6 +923,8 @@ fn tracker_query() -> ActivityPage {
 /// `tracker_report` → `TrackerReport`.
 fn tracker_report() -> TrackerReport {
     TrackerReport {
+        projects: vec![],
+        sessions: vec![],
         start_ms: 1_775_001_600_000,
         end_ms: 1_775_088_000_000,
         totals: BTreeMap::from([

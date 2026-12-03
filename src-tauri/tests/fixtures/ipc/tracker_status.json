@@ -4,6 +4,7 @@
     "enabled": true,
     "armed": true,
     "launchAtLogin": true,
+    "recordProjects": true,
     "collectWindowTitles": true,
     "collectBrowserDomains": false,
     "classificationEnabled": true,

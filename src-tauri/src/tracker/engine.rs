@@ -5,6 +5,7 @@ use super::{
 
 #[derive(Debug, Clone)]
 struct CurrentActivity {
+    project_focused: bool,
     block_id: i64,
     key: String,
     start_ms: i64,
@@ -106,7 +107,9 @@ impl TrackerEngine {
             return self.extend_current(store, observation.observed_at_ms);
         }
 
-        if self.current.is_none()
+        if self.current.as_ref().is_some_and(|c| c.project_focused)
+            || observation.mimir_context.is_some()
+            || self.current.is_none()
             || self.current.as_ref().is_some_and(|c| {
                 matches!(
                     c.activity,
@@ -278,7 +281,11 @@ impl TrackerEngine {
             .as_ref()
             .map(|current| transition_ms.max(current.start_ms))
             .unwrap_or(transition_ms);
-        if let Some(current) = self.current.take() {
+        let tx = store
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        if let Some(current) = &self.current {
             store.update_block_end(current.block_id, transition_ms)?;
         }
         let block_id = store.insert_block(NewActivityBlock {
@@ -294,9 +301,14 @@ impl TrackerEngine {
             source,
             off_reason: None,
         })?;
+        if let Some(focus) = &observation.project {
+            store.record_project(block_id, focus, transition_ms)?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
         self.current = Some(CurrentActivity {
             block_id,
             key: observation.activity_key(),
+            project_focused: observation.project.is_some(),
             start_ms: transition_ms,
             end_ms: observation.observed_at_ms.max(transition_ms),
             activity,
@@ -347,6 +359,7 @@ impl TrackerEngine {
         self.current = Some(CurrentActivity {
             block_id,
             key: key.to_string(),
+            project_focused: false,
             start_ms: transition_ms,
             end_ms: observed_ms.max(transition_ms),
             activity,
@@ -420,6 +433,7 @@ mod tests {
 
     fn observation(at_ms: i64, idle_seconds: u64, app: &str) -> Observation {
         Observation {
+            project: None,
             observed_at_ms: at_ms,
             idle_seconds,
             app_name: app.into(),

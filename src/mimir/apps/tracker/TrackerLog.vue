@@ -49,7 +49,10 @@
               </div>
             </td>
             <td class="truncate px-2 py-2" :title="block.appName || block.offReason || ''">
-              {{ block.appName || systemLabel(block) }}
+              <div class="truncate">{{ block.appName || systemLabel(block) }}</div>
+              <div v-if="block.projectKey" class="truncate text-[10px] text-ink-3" :title="projectLabels[block.projectKey]">
+                {{ projectLabels[block.projectKey] }}<span v-if="block.projectSource === 'inferred'"> · inferred</span>
+              </div>
             </td>
             <td class="truncate px-2 py-2 text-ink-3" :title="evidence(block)">
               <div class="truncate">{{ evidence(block) || '—' }}</div>
@@ -100,6 +103,7 @@ defineProps({
     type: Object,
     default: () => ({ blocks: [], total: 0, offset: 0, limit: 100 }),
   },
+  projectLabels: { type: Object, default: () => ({}) },
   search: { type: String, default: '' },
   correcting: { type: Boolean, default: false },
 })

@@ -54,7 +54,8 @@ cost reservations. `runtime.rs` owns scheduling and provider calls.
   bounded and flattened to one line: record number first, then local time,
   duration in seconds, app, domain, and permitted title. A header lists target
   IDs and each target has a `classify` marker to distinguish it from context. Output is only a JSON map of
-  record numbers to `work`, `leisure`, or `other`.
+  record numbers to `work`, `leisure`, or `other`. Eligible project returns
+  also accept `project`, as described under Project time.
 - The `extract` policy selects the normal cheap model. Existing fixed rules
   run locally. New AI app-wide rules are limited to the single-purpose app
   families in `fixed_app`; browsers and unfamiliar apps remain contextual.
@@ -142,3 +143,39 @@ surfaces with deterministic replies; it makes no provider requests.
 The rebuilt macOS app still requires checks for Accessibility, browser-domain
 permission, title changes, sleep/relaunch, and the selected provider. Browser
 and native unit tests do not establish those platform behaviors.
+
+## Project time
+
+Tracker opens to the current week. Project rows partition Work, including
+**Work without a project**. Select a weekday for the full day, or a project
+for its sessions. Consecutive Work blocks for the same project form a session
+in the selected range. A session is listed under its start date. Select it
+to inspect the activities or change their project. The project detail shows
+time observed in Mimir, time inferred outside Mimir, and manual assignments.
+The activity journal, statistics, and classification status are expandable.
+
+With **Record project time** enabled, the focused document or Scratchpad
+uses its owning workspace. Files, foreground agent sessions, and terminals
+use their workspace. A shared Project channel uses its unique endpoint and
+channel association, even when another workspace is selected. DMs, ambiguous
+channels, global tools, and background sessions supply no project. Capture
+uses the existing sampling interval. A change of project or document starts
+a new block at the next observation. Schema 4 keeps opaque local identifiers
+for projects and subjects, and a local project display name. Earlier activity
+retains its original evidence and starts without project assignments.
+
+When a continuous excursion ends in the same project within ten minutes,
+the usual daily classifier can label each eligible external interval
+`project` (related work), `work` (other work), `leisure`, or `other`.
+The batch uses temporary project aliases and the existing title-sharing and
+budget settings. A settled Work interval can receive a project decision
+without changing its category. Breaks, missing samples, and a different return
+project interrupt the sequence. Longer trips require a specific matching rule
+or a manual assignment. Direct project capture works with AI off.
+
+Project corrections are independent of category corrections. The inspector
+can assign an occurrence or apply a match to past and future occurrences of
+a document, session identity, or specific app/domain and title. Session edits
+apply to the underlying activities. **Without a project** is a lasting choice.
+Undo removes only that edit. Rules lists recurring project edits so they can
+also be undone after restart.

@@ -7,13 +7,13 @@
     :aria-label="ariaLabel"
     :aria-expanded="open"
     :aria-controls="open ? listboxId : undefined"
-    :aria-activedescendant="open && activeOption ? optionId(activeOption) : undefined"
+    :aria-activedescendant="open && activeOption != null ? optionId(activeOption) : undefined"
     data-tracker-category-trigger
     class="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 border border-rule bg-surface px-2 text-left text-[10px] font-medium text-ink-2 hover:bg-chrome-high hover:text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
     @click="toggle"
     @keydown="onTriggerKeydown"
   >
-    <span class="min-w-0 flex-1 truncate">{{ modelValue }}</span>
+    <span class="min-w-0 flex-1 truncate">{{ labels?.[modelValue] ?? modelValue }}</span>
     <IconChevronDown
       :size="11"
       class="shrink-0 text-ink-4 transition-transform motion-reduce:transition-none"
@@ -28,7 +28,7 @@
       ref="menu"
       role="listbox"
       :aria-label="ariaLabel"
-      class="fixed z-[260] overflow-hidden border border-rule bg-surface p-1 text-ink shadow-lg"
+      class="fixed z-[260] max-h-[50vh] overflow-y-auto border border-rule bg-surface p-1 text-ink shadow-lg"
       :style="menuStyle"
       @keydown="onMenuKeydown"
     >
@@ -53,7 +53,7 @@
         >
           <IconCheck :size="10" />
         </span>
-        <span class="truncate">{{ option }}</span>
+        <span class="truncate">{{ labels?.[option] ?? option }}</span>
       </button>
     </div>
   </Teleport>
@@ -65,6 +65,7 @@ import { IconCheck, IconChevronDown } from '@tabler/icons-vue'
 
 const props = defineProps({
   modelValue: { type: String, required: true },
+  labels: Object,
   options: { type: Array, required: true },
   ariaLabel: { type: String, required: true },
 })
@@ -176,7 +177,7 @@ function onMenuKeydown(event) {
   }
   if (event.key === 'Enter' || event.key === ' ') {
     event.preventDefault()
-    if (activeOption.value) choose(activeOption.value)
+    if (activeOption.value != null) choose(activeOption.value)
   }
 }
 

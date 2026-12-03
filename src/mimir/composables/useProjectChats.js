@@ -2,6 +2,8 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import { useBusinessGraphStore } from '../../stores/businessGraph.js'
 import { loadProjectChats, projectChatLink, saveProjectChat } from '../../services/projectChats.js'
 
+export const projectChatLinksKey = Symbol('projectChatLinks')
+
 export function useProjectChats(chat) {
   const graph = useBusinessGraphStore()
   const projects = ref([])

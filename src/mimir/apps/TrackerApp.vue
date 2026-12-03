@@ -127,11 +127,6 @@
       Recording is off. Saved history remains available.
       <button type="button" data-tracker-enable-empty class="text-accent hover:underline" @click="enable">Record activity</button>
     </div>
-    <div class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px] text-ink-3" role="status" data-tracker-classification-progress>
-      <span>{{ classificationStatus }}</span>
-      <span v-if="tracker.status.config.classificationEnabled && tracker.classificationProgress.pending" class="text-ink-4">Today runs tomorrow. Classify now includes today.</span>
-      <button type="button" class="ml-auto text-accent hover:underline disabled:opacity-40" :disabled="!tracker.status.config.classificationEnabled || tracker.classificationProgress.running" @click="classifyNow">Classify now</button>
-    </div>
     <div v-if="correction" class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px]" role="status" data-tracker-correction-result>
       <span>Updated {{ correction.affected }} matching activities.</span>
       <button type="button" class="text-accent hover:underline" :disabled="correcting" @click="undoCorrection">Undo</button>
@@ -141,6 +136,13 @@
       </template>
     </div>
 
+    <section v-if="selectedTab==='classifications' && projectRules.length" class="max-h-48 overflow-auto border-b border-rule px-4 py-3">
+      <h2 class="mb-1 text-sm font-semibold">Project rules</h2>
+      <div v-for="rule in projectRules" :key="rule.token" class="flex items-center gap-3 border-t border-rule-light py-2 text-xs">
+        <span class="min-w-0 flex-1 truncate" :title="rule.label">{{ rule.label }}</span><span>{{ rule.project }}</span>
+        <button class="text-accent" type="button" @click="undoRule(rule.token)">Undo rule</button>
+      </div>
+    </section>
     <TrackerClassifications
       v-show="selectedTab === 'classifications'"
       :rules="rules"
@@ -153,16 +155,20 @@
       class="min-h-0 flex-1 overflow-y-auto"
       data-tracker-report
     >
+      <TrackerProjectSummary :session-open="!!session" :report="report" :project-key="projectKey" :timezone="tracker.status.config.timezone"
+        @project="selectProject" @session="selectSession" @day="openDay" />
+      <div v-if="projectUndo" class="px-4 py-2 text-xs" role="status">Project updated. <button type="button" class="text-accent" @click="undoProject">Undo</button></div>
       <TrackerTimeline
-        v-if="selectedTab === 'day'"
+        v-if="selectedTab === 'day' && projectKey === null"
         :blocks="timelineBlocks"
         :start-ms="range.startMs"
         :end-ms="range.endMs"
         :now-ms="now"
-        @select="selectedBlock = $event"
+        @select="selectBlock"
       />
 
       <aside
+        ref="inspector" tabindex="-1"
         v-if="selectedBlock"
         data-tracker-block-inspector
         class="tracker-inspector relative grid border-b border-rule bg-accent-soft/40 px-3 py-2"
@@ -174,11 +180,15 @@
           </p>
           <p class="mt-0.5 truncate font-mono text-[9px] text-ink-4">
             {{ dateTime(selectedBlock.startMs) }} → {{ dateTime(selectedBlock.endMs) }} ·
-            {{ duration(selectedBlock.durationSeconds) }} · {{ selectedBlock.source }}
+            {{ duration(selectedBlock.durationSeconds) }}
           </p>
         </div>
         <div v-if="!['AFK', 'OFF', 'Break'].includes(selectedBlock.activity)" class="mt-2 max-w-[150px]" :inert="correcting">
           <TrackerCategorySelect :model-value="selectedBlock.activity === 'UNKNOWN' ? 'Pending' : selectedBlock.activity" :options="['Work', 'Leisure', 'Other']" aria-label="Correct activity category" @update:model-value="correctActivity({ block: selectedBlock, activity: $event })" />
+        </div>
+        <div v-if="!['AFK','OFF','Break'].includes(selectedBlock.activity) && projectOptions.length" class="flex max-w-sm flex-wrap items-center gap-2 text-xs" :inert="correcting">
+          <span>Project</span><div class="w-44"><TrackerCategorySelect :model-value="selectedBlock.projectKey || ''" :labels="projectLabels" :options="Object.keys(projectLabels)" aria-label="Assign activity to project" @update:model-value="assignProject([selectedBlock.id],$event,recurring)" /></div>
+          <label v-if="selectedBlock.canMatchProject"><input v-model="recurring" type="checkbox"> Apply to matching past and future activities</label>
         </div>
         <button
           type="button"
@@ -190,22 +200,44 @@
         </button>
       </aside>
 
-      <TrackerOverview :report="report" />
-      <TrackerLog
-        :page="page"
-        :search="search"
-        :correcting="correcting"
-        @correct="correctActivity"
-        @select="selectedBlock = $event"
-        @search="setSearch"
-        @page="setOffset"
-      />
+      <section v-if="session" class="flex flex-wrap items-center gap-3 border-t border-rule px-4 py-2 text-xs">
+        <strong>{{ dateTime(session.startMs) }} · {{ duration(session.seconds) }}</strong>
+        <div class="w-44" :inert="correcting">
+          <TrackerCategorySelect :options="Object.keys(projectLabels)" :labels="projectLabels" :model-value="projectKey" aria-label="Assign session to project" @update:model-value="assignProject(session.blockIds,$event)" />
+        </div>
+        <button type="button" class="text-accent" @click="selectProject(projectKey)">Close session</button>
+      </section>
+      <details :open="journalOpen || selectedTab === 'day'" class="border-t border-rule" @toggle="journalOpen=$event.target.open">
+        <summary class="cursor-pointer px-4 py-3 text-xs font-semibold">Activity journal</summary>
+        <TrackerLog
+          :page="page"
+          :search="search"
+          :project-labels="projectLabels"
+          :correcting="correcting"
+          @correct="correctActivity"
+          @select="selectBlock"
+          @search="setSearch"
+          @page="setOffset"
+        />
+      </details>
+      <details v-if="projectKey === null" class="border-t border-rule">
+        <summary class="cursor-pointer px-4 py-3 text-xs">Activity statistics</summary>
+        <TrackerOverview :report="report" />
+      </details>
+      <details class="border-t border-rule">
+        <summary class="cursor-pointer px-4 py-3 text-xs">Classification status</summary>
+        <div class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px] text-ink-3" role="status" data-tracker-classification-progress>
+      <span>{{ classificationStatus }}</span>
+      <span v-if="tracker.status.config.classificationEnabled && tracker.classificationProgress.pending" class="text-ink-4">Today runs tomorrow. Classify now includes today.</span>
+      <button type="button" class="ml-auto text-accent hover:underline disabled:opacity-40" :disabled="!tracker.status.config.classificationEnabled || tracker.classificationProgress.running" @click="classifyNow">Classify now</button>
+    </div>
+      </details>
     </main>
   </section>
 </template>
 
 <script setup>
-import { Teleport, computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Teleport, nextTick, computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   IconAlertTriangle,
   IconChevronLeft,
@@ -219,6 +251,9 @@ import { useTrackerStore } from '../../stores/tracker.js'
 import TrackerClassifications from './tracker/TrackerClassifications.vue'
 import TrackerLog from './tracker/TrackerLog.vue'
 import TrackerCategorySelect from './tracker/TrackerCategorySelect.vue'
+import { editTrackerProject, undoTrackerProject, trackerProjectRules } from '../../services/tracker.js'
+import { duration } from './tracker/trackerDuration.js'
+import TrackerProjectSummary from './tracker/TrackerProjectSummary.vue'
 import TrackerOverview from './tracker/TrackerOverview.vue'
 import TrackerTimeline from './tracker/TrackerTimeline.vue'
 import { moveRangeAnchor, reportRange } from './tracker/trackerDateRange.js'
@@ -230,13 +265,72 @@ const props = defineProps({
 
 const tracker = useTrackerStore()
 const root = ref(null)
-const selectedTab = ref('day')
+const selectedTab = ref('week')
+const projectKey = ref(null)
+const session = ref(null)
+const projectUndo = ref('')
+const projectRules = ref([])
+const recurring = ref(false)
+const journalOpen = ref(false)
+const projectOptions = computed(() => (report.value.projects || []).filter((p) => p.key))
+const projectLabels = computed(() =>
+  Object.fromEntries([...projectOptions.value.map((p) => [p.key, p.name]), ['', 'Without a project']]),
+)
+function selectProject(key) {
+  projectKey.value = key
+  resetJournal()
+  void refreshData()
+}
+function resetJournal() {
+  session.value = null
+  selectedBlock.value = null
+  search.value = ''
+  offset.value = 0
+  journalOpen.value = false
+}
+function selectSession(value) {
+  resetJournal()
+  session.value = value
+  journalOpen.value = true
+  void refreshData()
+}
+async function selectBlock(block) {
+  selectedBlock.value = block
+  recurring.value = false
+  await nextTick()
+  inspector.value?.focus()
+}
+async function assignProject(ids, key, match = false) {
+  if (correcting.value) return
+  correcting.value = true
+  try {
+    projectUndo.value = await editTrackerProject(ids, key, match)
+    selectedBlock.value = null
+    session.value = null
+    await refreshData()
+  } catch (cause) {
+    error.value = message(cause)
+  } finally {
+    correcting.value = false
+  }
+}
+async function undoProject() {
+  try {
+    await undoTrackerProject(projectUndo.value)
+    projectUndo.value = ''
+    await refreshData()
+  } catch (cause) {
+    error.value = message(cause)
+  }
+}
+
 const anchor = ref(new Date())
 const now = ref(Date.now())
 const loading = ref(false)
 const error = ref('')
 const ready = ref(false)
 const selectedBlock = ref(null)
+const inspector = ref(null)
 const search = ref('')
 const offset = ref(0)
 const report = ref(emptyReport())
@@ -337,6 +431,7 @@ watch(
   [
     () => range.value.startMs,
     () => range.value.endMs,
+    () => selectedTab.value,
   ],
   () => {
     if (!ready.value || !props.active) return
@@ -368,7 +463,7 @@ onMounted(async () => {
   tickTimer = window.setInterval(() => {
     now.value = Date.now()
     if (props.active) void tracker.refreshClassificationProgress().catch(cause => { error.value = message(cause) })
-    if (props.active && tracker.enabled && selectedTab.value === 'day') {
+    if (props.active && tracker.enabled && ['day','week','month'].includes(selectedTab.value) && now.value >= range.value.startMs && now.value < range.value.endMs) {
       void refreshData({ quiet: true })
     }
   }, 30_000)
@@ -398,8 +493,9 @@ async function refreshData({ quiet = false } = {}) {
   error.value = ''
   try {
     const query = {
-      startMs: range.value.startMs,
-      endMs: range.value.endMs,
+      startMs: session.value?.startMs ?? range.value.startMs,
+      endMs: session.value?.endMs ?? range.value.endMs,
+      projectKey: projectKey.value,
       categories: [],
       search: search.value.trim() || null,
       offset: offset.value,
@@ -409,11 +505,11 @@ async function refreshData({ quiet = false } = {}) {
       tracker.report({
         startMs: range.value.startMs,
         endMs: range.value.endMs,
-        timezone: tracker.status.config.timezone,
+        timezone: tracker.status.config.timezone, projectKey:projectKey.value,
       }),
       tracker.query(query),
     ]
-    if (selectedTab.value === 'day') {
+    if (selectedTab.value === 'day' && projectKey.value === null) {
       requests.push(loadTimeline(range.value))
     }
     const [nextReport, nextPage, timelinePage] = await Promise.all(requests)
@@ -423,7 +519,7 @@ async function refreshData({ quiet = false } = {}) {
     timelineBlocks.value = timelinePage || []
     if (selectedBlock.value) {
       selectedBlock.value = [...nextPage.blocks, ...timelineBlocks.value]
-        .find(block => block.id === selectedBlock.value.id) || selectedBlock.value
+        .find(block => block.id === selectedBlock.value.id) || null
     }
   } catch (cause) {
     if (generation === refreshGeneration) error.value = message(cause)
@@ -432,11 +528,20 @@ async function refreshData({ quiet = false } = {}) {
   }
 }
 
+async function undoRule(token) {
+  try {
+    await undoTrackerProject(token)
+    if (projectUndo.value === token) projectUndo.value=''
+    await loadClassifications()
+  } catch(cause){ error.value=message(cause) }
+}
 async function loadClassifications() {
   loading.value = true
   error.value = ''
   try {
-    rules.value = await tracker.classifications()
+    const [categories, projects] = await Promise.all([tracker.classifications(), trackerProjectRules()])
+    rules.value = categories || []
+    projectRules.value = projects || []
   } catch (cause) {
     error.value = message(cause)
   } finally {
@@ -445,19 +550,26 @@ async function loadClassifications() {
 }
 
 function selectTab(tab) {
+  resetJournal()
   selectedTab.value = tab
   selectedBlock.value = null
   offset.value = 0
-  if (tab === 'classifications') void loadClassifications()
-  else void refreshData()
+
 }
 
 function moveRange(direction) {
+  resetJournal()
   anchor.value = moveRangeAnchor(anchor.value, selectedTab.value, direction)
   offset.value = 0
 }
 
+function openDay(day) {
+  resetJournal()
+  anchor.value = new Date(day + 'T12:00:00')
+  selectedTab.value = 'day'
+}
 function goToday() {
+  resetJournal()
   anchor.value = new Date()
   offset.value = 0
 }
@@ -564,13 +676,6 @@ function dateTime(value) {
   }).format(new Date(value))
 }
 
-function duration(seconds) {
-  const value = Math.max(0, Number(seconds || 0))
-  if (value < 60) return `${Math.ceil(value)}s`
-  const minutes = Math.round(value / 60)
-  if (minutes < 60) return `${minutes}m`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
-}
 
 function emptyReport() {
   return {

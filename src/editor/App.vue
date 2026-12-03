@@ -2078,6 +2078,7 @@ function focusEditorPane() {
 }
 
 defineExpose({
+  trackerModalOpen: computed(() => state.settingsOpen),
   mimirDocumentState,
   mimirDocumentComments,
   mimirDocumentComment,

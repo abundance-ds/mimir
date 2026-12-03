@@ -24,6 +24,7 @@ export const DEFAULT_TRACKER_CONFIG = Object.freeze({
   enabled: false,
   armed: true,
   launchAtLogin: true,
+  recordProjects: true,
   collectWindowTitles: true,
   collectBrowserDomains: false,
   classificationEnabled: true,

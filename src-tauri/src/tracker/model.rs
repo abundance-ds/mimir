@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, str::FromStr};
 
-pub const TRACKER_SCHEMA_VERSION: i64 = 3;
+pub const TRACKER_SCHEMA_VERSION: i64 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ActivityCategory {
@@ -83,6 +83,7 @@ pub struct TrackerConfig {
     pub enabled: bool,
     pub armed: bool,
     pub launch_at_login: bool,
+    pub record_projects: bool,
     pub collect_window_titles: bool,
     pub collect_browser_domains: bool,
     pub classification_enabled: bool,
@@ -115,6 +116,7 @@ impl Default for TrackerConfig {
             enabled: false,
             armed: true,
             launch_at_login: true,
+            record_projects: true,
             collect_window_titles: true,
             collect_browser_domains: false,
             classification_enabled: true,
@@ -212,8 +214,16 @@ pub struct TrackerStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectFocus {
+    pub key: String,
+    pub name: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
+    pub project: Option<ProjectFocus>,
     pub observed_at_ms: i64,
     pub idle_seconds: u64,
     pub app_name: String,
@@ -243,6 +253,14 @@ impl Observation {
     }
 
     pub fn activity_key(&self) -> String {
+        if let Some(focus) = &self.project {
+            return format!(
+                "{} | {} | {}",
+                self.classification_key(),
+                focus.key,
+                focus.subject
+            );
+        }
         if let Some(context) = self
             .mimir_context
             .as_deref()
@@ -267,6 +285,14 @@ impl Observation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityBlock {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_source: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_match_project: bool,
+    #[serde(skip)]
+    pub project_candidate: Option<String>,
     pub id: i64,
     pub start_ms: i64,
     pub end_ms: i64,
@@ -324,6 +350,7 @@ pub struct ArgusImportRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackerQuery {
+    pub project_key: Option<String>,
     pub start_ms: i64,
     pub end_ms: i64,
     #[serde(default)]
@@ -369,6 +396,10 @@ pub struct HeatCell {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackerReport {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectTotal>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<ProjectSession>,
     pub start_ms: i64,
     pub end_ms: i64,
     pub totals: BTreeMap<String, i64>,
@@ -438,4 +469,23 @@ mod tests {
             timezone
         );
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectTotal {
+    pub key: String,
+    pub name: String,
+    pub seconds: i64,
+    pub inferred_seconds: i64,
+    pub direct_seconds: i64,
+    pub manual_seconds: i64,
+}
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectSession {
+    pub start_ms: i64,
+    pub end_ms: i64,
+    pub seconds: i64,
+    pub block_ids: Vec<i64>,
 }

@@ -28,8 +28,8 @@ export function endTrackerBreak() {
   return invoke('tracker_end_break')
 }
 
-export function trackerReport({ startMs, endMs, timezone = null }) {
-  return invoke('tracker_report', { startMs, endMs, timezone })
+export function trackerReport({ startMs, endMs, timezone = null, projectKey = null }) {
+  return invoke('tracker_report', { startMs, endMs, timezone, ...(projectKey !== null ? { projectKey } : {}) })
 }
 
 export function trackerQuery(query) {
@@ -56,8 +56,8 @@ export function requestTrackerAccessibility() {
   return invoke('tracker_accessibility_request')
 }
 
-export function updateTrackerContext(context = null) {
-  return invoke('tracker_context_update', { context })
+export function updateTrackerContext(context = null, project = null) {
+  return invoke('tracker_context_update', { context, ...(project ? { project } : {}) })
 }
 
 export function listenToTrackerChanges(callback) {
@@ -86,4 +86,15 @@ export function correctTrackerActivity(request) {
 }
 export function undoTrackerCorrection(token) {
   return invoke('tracker_undo_correction', { token })
+}
+
+export function editTrackerProject(blockIds, project, recurring = false) {
+  return invoke('tracker_project_edit', { edit: { blockIds, project: project || null, recurring } })
+}
+export function undoTrackerProject(token) {
+  return invoke('tracker_project_undo', { token })
+}
+
+export function trackerProjectRules() {
+  return invoke('tracker_project_rules')
 }

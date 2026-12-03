@@ -102,20 +102,20 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { inject, computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { IconBellOff, IconChevronDown, IconChevronRight, IconHash, IconInbox, IconMessagePlus, IconMessages, IconPlus, IconSearch, IconUser, IconX } from '@tabler/icons-vue'
 import { useChatStore } from '../../stores/chat.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { createChatChannel, joinChatChannel, listChatMessages } from '../../services/chat.js'
 import { normalizeChatChannel } from '../../services/projectChats.js'
-import { useProjectChats } from '../composables/useProjectChats.js'
+import { projectChatLinksKey, useProjectChats } from '../composables/useProjectChats.js'
 import SidebarRow from './SidebarRow.vue'
 
 const props = defineProps({ collapsed: Boolean, active: Boolean })
 const emit = defineEmits(['selectChat', 'newChat'])
 const chat = useChatStore()
 const settings = useSettingsStore()
-const { currentProject, currentChannel, channelProjects, error: projectError, refresh: refreshProjects, save } = useProjectChats(chat)
+const { currentProject, currentChannel, channelProjects, error: projectError, refresh: refreshProjects, save } = inject(projectChatLinksKey, null) || useProjectChats(chat)
 const panel = ref(''), filter = ref('unread'), query = ref(''), limit = ref(50)
 const dialog = ref(null), error = ref(''), busy = ref(false)
 const setupProject = ref(null), setupMode = ref('link'), channelName = ref('')

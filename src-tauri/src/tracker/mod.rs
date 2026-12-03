@@ -3,6 +3,7 @@ mod engine;
 mod import;
 mod model;
 mod platform;
+mod projects;
 mod report;
 pub mod runtime;
 mod store;

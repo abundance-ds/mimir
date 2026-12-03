@@ -13,6 +13,7 @@ import {
 import TrackerApp from './TrackerApp.vue'
 
 vi.mock('../../services/tracker.js', () => ({
+  trackerProjectRules: vi.fn().mockResolvedValue([]), editTrackerProject: vi.fn(), undoTrackerProject: vi.fn(),
   endTrackerBreak: vi.fn(),
   trackerClassificationProgress: vi.fn().mockResolvedValue({ pending: 0, pendingDays: 0, running: false, revision: 1 }),
   classifyTrackerNow: vi.fn(), correctTrackerActivity: vi.fn(), undoTrackerCorrection: vi.fn(),
@@ -107,9 +108,10 @@ describe('TrackerApp', () => {
 
     expect(wrapper.get('[data-tracker-app]').attributes('data-tracker-mode')).toBe('armed')
     expect(wrapper.get('[data-tracker-report]').exists()).toBe(true)
-    expect(wrapper.get('[data-timeline]').exists()).toBe(true)
+    expect(wrapper.get('[data-tracker-projects]').text()).toContain('Work by project')
+    expect(wrapper.find('[data-timeline]').exists()).toBe(false)
     expect(trackerReport).toHaveBeenCalled()
-    expect(trackerQuery).toHaveBeenCalledTimes(2)
+    expect(trackerQuery).toHaveBeenCalledTimes(1)
 
     wrapper.unmount()
   })
@@ -135,6 +137,9 @@ describe('TrackerApp', () => {
     const wrapper = mountTracker()
     await flushPromises()
 
+    vi.mocked(trackerQuery).mockClear()
+    await wrapper.get('[data-tracker-tab="day"]').trigger('click')
+    await flushPromises()
     expect(trackerQuery).toHaveBeenCalledWith(expect.objectContaining({ offset: 500, limit: 500 }))
     expect(trackerQuery).toHaveBeenCalledTimes(3)
     wrapper.unmount()
