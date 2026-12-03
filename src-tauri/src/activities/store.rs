@@ -88,13 +88,19 @@ pub struct SavedTerminalCheckpoint {
 pub struct LoadedActivity {
     pub record: ActivityRecord,
     pub byte_cap: usize,
-    pub chunks: Vec<OutputChunk>,
+    pub run_id: String,
+    pub tail_bytes: usize,
     pub next_sequence: u64,
     pub truncated: bool,
     pub checkpoint_through_sequence: u64,
-    pub checkpoint_search_text: String,
     pub cols: u16,
     pub rows: u16,
+}
+
+#[derive(Debug, Clone)]
+pub struct StoredTail {
+    pub chunks: Vec<OutputChunk>,
+    pub checkpoint_text: String,
 }
 
 #[derive(Debug, Clone)]
@@ -160,6 +166,11 @@ enum StoreCommand {
     },
     LoadAll {
         ack: mpsc::Sender<Result<Vec<LoadedActivity>, String>>,
+    },
+    LoadTail {
+        activity_id: String,
+        run_id: String,
+        ack: mpsc::Sender<Result<StoredTail, String>>,
     },
     LoadLegacySources {
         ack: mpsc::Sender<Result<Vec<String>, String>>,
@@ -236,6 +247,16 @@ impl ActivityStore {
         let (ack_tx, ack_rx) = mpsc::channel();
         self.send_result(StoreCommand::LoadAll { ack: ack_tx })?;
         receive(ack_rx, "loading Activities")?
+    }
+
+    pub fn load_tail(&self, activity_id: &str, run_id: &str) -> Result<StoredTail, String> {
+        let (ack, result) = mpsc::channel();
+        self.send_result(StoreCommand::LoadTail {
+            activity_id: activity_id.into(),
+            run_id: run_id.into(),
+            ack,
+        })?;
+        receive(result, "reading terminal output")?
     }
 
     pub fn legacy_sources(&self) -> Result<Vec<String>, String> {
@@ -417,7 +438,18 @@ fn store_loop(
     while let Ok(first) = receiver.recv() {
         let mut commands = vec![first];
         let deadline = Instant::now() + STORE_BATCH_WINDOW;
-        while commands.len() < STORE_QUEUE_CAPACITY {
+        // Only fire-and-forget writes can wait for a batch. Once a caller is
+        // waiting for an answer, commit everything up to that command in order.
+        while commands.len() < STORE_QUEUE_CAPACITY
+            && matches!(
+                commands.last(),
+                Some(
+                    StoreCommand::AppendEvent { .. }
+                        | StoreCommand::BeginRun { .. }
+                        | StoreCommand::SaveRecord { .. }
+                )
+            )
+        {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
                 break;
             };
@@ -466,6 +498,14 @@ fn apply_batch(connection: &mut Connection, commands: Vec<StoreCommand>) -> Resu
             StoreCommand::LoadAll { ack } => {
                 deferred.push(DeferredAck::Activities(ack, load_all(&transaction)))
             }
+            StoreCommand::LoadTail {
+                activity_id,
+                run_id,
+                ack,
+            } => deferred.push(DeferredAck::Tail(
+                ack,
+                load_tail(&transaction, &activity_id, &run_id),
+            )),
             StoreCommand::LoadLegacySources { ack } => {
                 deferred.push(DeferredAck::Strings(ack, load_legacy_sources(&transaction)))
             }
@@ -556,6 +596,10 @@ enum DeferredAck {
         mpsc::Sender<Result<Vec<LoadedActivity>, String>>,
         Result<Vec<LoadedActivity>, String>,
     ),
+    Tail(
+        mpsc::Sender<Result<StoredTail, String>>,
+        Result<StoredTail, String>,
+    ),
     Strings(
         mpsc::Sender<Result<Vec<String>, String>>,
         Result<Vec<String>, String>,
@@ -582,6 +626,9 @@ impl DeferredAck {
             Self::Activities(sender, result) => {
                 let _ = sender.send(result);
             }
+            Self::Tail(sender, result) => {
+                let _ = sender.send(result);
+            }
             Self::Strings(sender, result) => {
                 let _ = sender.send(result);
             }
@@ -603,6 +650,9 @@ impl DeferredAck {
                 let _ = sender.send(Err(error));
             }
             Self::Activities(sender, _) => {
+                let _ = sender.send(Err(error));
+            }
+            Self::Tail(sender, _) => {
                 let _ = sender.send(Err(error));
             }
             Self::Strings(sender, _) => {
@@ -936,7 +986,7 @@ fn load_all(transaction: &Transaction<'_>) -> Result<Vec<LoadedActivity>, String
         .prepare(
             "SELECT activity_id, record_json, byte_cap, run_id, next_sequence,
                     truncated_through, checkpoint_through,
-                    checkpoint_search_text, cols, rows
+                    tail_bytes, cols, rows
                FROM activity_records",
         )
         .map_err(|error| format!("Could not prepare Activity load: {error}"))?;
@@ -950,7 +1000,7 @@ fn load_all(transaction: &Transaction<'_>) -> Result<Vec<LoadedActivity>, String
                 row.get::<_, i64>(4)?,
                 row.get::<_, i64>(5)?,
                 row.get::<_, i64>(6)?,
-                row.get::<_, String>(7)?,
+                row.get::<_, i64>(7)?,
                 row.get::<_, i64>(8)?,
                 row.get::<_, i64>(9)?,
             ))
@@ -966,7 +1016,7 @@ fn load_all(transaction: &Transaction<'_>) -> Result<Vec<LoadedActivity>, String
             next_sequence,
             truncated_through,
             checkpoint_through,
-            checkpoint_search_text,
+            tail_bytes,
             cols,
             rows,
         ) = row.map_err(|error| format!("Could not read Activity row: {error}"))?;
@@ -977,32 +1027,46 @@ fn load_all(transaction: &Transaction<'_>) -> Result<Vec<LoadedActivity>, String
                 continue;
             }
         };
-        let events = load_events(
-            transaction,
-            &activity_id,
-            &run_id,
-            checkpoint_through as u64,
-        )?;
-        let chunks = events
-            .into_iter()
-            .filter_map(|event| match event {
-                TerminalEvent::Output { sequence, bytes } => Some(OutputChunk { sequence, bytes }),
-                TerminalEvent::Resize { .. } => None,
-            })
-            .collect();
         activities.push(LoadedActivity {
             record,
             byte_cap: to_usize(byte_cap),
-            chunks,
+            run_id,
+            tail_bytes: to_usize(tail_bytes).min(to_usize(byte_cap)),
             next_sequence: to_u64(next_sequence).max(1),
             truncated: truncated_through > checkpoint_through,
             checkpoint_through_sequence: to_u64(checkpoint_through),
-            checkpoint_search_text,
             cols: to_u16(cols),
             rows: to_u16(rows),
         });
     }
     Ok(activities)
+}
+
+fn load_tail(
+    transaction: &Transaction<'_>,
+    activity_id: &str,
+    run_id: &str,
+) -> Result<StoredTail, String> {
+    let (checkpoint_through, checkpoint_text): (i64, String) = transaction
+        .query_row(
+            "SELECT checkpoint_through, checkpoint_search_text FROM activity_records
+          WHERE activity_id = ?1 AND run_id = ?2",
+            params![activity_id, run_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .map_err(|error| format!("Could not read terminal history for {activity_id}: {error}"))?;
+    let events = load_events(transaction, activity_id, run_id, checkpoint_through as u64)?;
+    let chunks = events
+        .into_iter()
+        .filter_map(|event| match event {
+            TerminalEvent::Output { sequence, bytes } => Some(OutputChunk { sequence, bytes }),
+            TerminalEvent::Resize { .. } => None,
+        })
+        .collect();
+    Ok(StoredTail {
+        chunks,
+        checkpoint_text,
+    })
 }
 
 fn restore(

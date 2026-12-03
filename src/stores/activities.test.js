@@ -87,6 +87,20 @@ describe('activities store', () => {
     expect(locked.titleSource).toBe('manual')
   })
 
+  it('publishes the initial list once and retains activities already in the renderer', () => {
+    const store = useActivitiesStore()
+    const existing = store.upsert(base)
+    let updates = 0
+    const stop = watch(() => store.records, () => { updates++ }, { flush: 'sync' })
+    store.upsertMany([base, { ...base, id: 'terminal:two' }, { ...base, id: 'terminal:three' }])
+    expect(updates).toBe(1)
+    expect(store.byId(base.id)).toBe(existing)
+    store.upsertMany([{ ...base, id: 'terminal:three' }])
+    expect(updates).toBe(1)
+    expect(store.records).toHaveLength(3)
+    stop()
+  })
+
   it('skips the write when the backend re-emits an identical record', () => {
     const store = useActivitiesStore()
     store.upsert(base)

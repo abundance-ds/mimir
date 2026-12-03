@@ -324,7 +324,7 @@ impl Drop for SpawnReservation {
 
 struct ManagedActivity {
     record: Mutex<ActivityRecord>,
-    scrollback: Mutex<RawScrollback>,
+    history: Mutex<TerminalHistory>,
     command_tx: Mutex<Option<mpsc::Sender<SessionCommand>>>,
     killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
     stop_intent: AtomicU8,
@@ -338,7 +338,6 @@ struct ManagedActivity {
     terminal_size: Mutex<(u16, u16)>,
     checkpoint_lease: Mutex<Option<CheckpointLease>>,
     next_lease_generation: AtomicU64,
-    terminal_search: Mutex<TerminalSearchState>,
     tracker: Mutex<Option<AgentStatusTracker>>,
     runtime_started: Instant,
     /// Live only while a session runs; completion takes and joins it so all
@@ -354,10 +353,66 @@ struct CheckpointLease {
     minimum_sequence: u64,
 }
 
-#[derive(Debug, Clone, Default)]
-struct TerminalSearchState {
+struct TerminalHistory {
+    raw: RawScrollback,
     checkpoint_through_sequence: u64,
     checkpoint_text: String,
+    // Restored processes have no PTY. A respawn creates a new ManagedActivity.
+    stored_run: Option<String>,
+}
+
+impl TerminalHistory {
+    fn read_stored(
+        &self,
+        store: &ActivityStore,
+        id: &str,
+    ) -> Result<Option<Self>, SupervisorError> {
+        let Some(run) = &self.stored_run else {
+            return Ok(None);
+        };
+        let tail = store
+            .load_tail(id, run)
+            .map_err(SupervisorError::PersistenceWorker)?;
+        Ok(Some(Self {
+            raw: RawScrollback::from_persisted(
+                self.raw.byte_cap(),
+                tail.chunks,
+                self.raw.next_sequence(),
+                self.raw.was_truncated(),
+            ),
+            checkpoint_through_sequence: self.checkpoint_through_sequence,
+            checkpoint_text: tail.checkpoint_text,
+            stored_run: None,
+        }))
+    }
+
+    fn search_text(&self) -> String {
+        let bytes = self
+            .raw
+            .replay_after(Some(self.checkpoint_through_sequence))
+            .chunks
+            .into_iter()
+            .flat_map(|chunk| chunk.bytes)
+            .collect::<Vec<_>>();
+        let tail = terminal_search_text(&bytes);
+        if self.checkpoint_text.is_empty() {
+            return tail;
+        }
+        if tail.is_empty() {
+            return self.checkpoint_text.clone();
+        }
+        format!("{}\n{tail}", self.checkpoint_text)
+    }
+}
+
+impl ManagedActivity {
+    fn load_history(&self, store: &ActivityStore, id: &str) -> Result<(), SupervisorError> {
+        let mut history = lock(&self.history);
+        if let Some(loaded) = history.read_stored(store, id)? {
+            *history = loaded;
+        }
+        Ok(())
+    }
 }
 
 /// Accumulates PTY reads between frame flushes. The reader thread appends and
@@ -680,7 +735,12 @@ impl ActivitySupervisor {
             .then(|| AgentStatusTracker::new(0, self.inner.config.agent_status));
         let activity = Arc::new(ManagedActivity {
             record: Mutex::new(record),
-            scrollback: Mutex::new(RawScrollback::new(byte_cap)),
+            history: Mutex::new(TerminalHistory {
+                raw: RawScrollback::new(byte_cap),
+                checkpoint_through_sequence: 0,
+                checkpoint_text: String::new(),
+                stored_run: None,
+            }),
             command_tx: Mutex::new(Some(command_tx)),
             killer: Mutex::new(Some(killer)),
             stop_intent: AtomicU8::new(NO_STOP_INTENT),
@@ -692,7 +752,6 @@ impl ActivitySupervisor {
             terminal_size: Mutex::new((request.cols.max(1), request.rows.max(1))),
             checkpoint_lease: Mutex::new(None),
             next_lease_generation: AtomicU64::new(1),
-            terminal_search: Mutex::new(TerminalSearchState::default()),
             tracker: Mutex::new(tracker),
             runtime_started: Instant::now(),
             output_flush: Mutex::new(None),
@@ -789,45 +848,42 @@ impl ActivitySupervisor {
         }
 
         let activities: Vec<_> = lock(&self.inner.activities).values().cloned().collect();
-        let mut hits = activities
+        let mut archived: Vec<_> = activities
             .into_iter()
             .filter_map(|activity| {
-                let record = lock(&activity.record).clone();
-                record.archived_at.as_ref()?;
-                let search = lock(&activity.terminal_search).clone();
-                let bytes = lock(&activity.scrollback)
-                    .persisted_chunks()
-                    .into_iter()
-                    .filter(|chunk| chunk.sequence > search.checkpoint_through_sequence)
-                    .flat_map(|chunk| chunk.bytes)
-                    .collect::<Vec<_>>();
-                let tail = terminal_search_text(&bytes);
-                let text = if search.checkpoint_text.is_empty() {
-                    tail
-                } else if tail.is_empty() {
-                    search.checkpoint_text
-                } else {
-                    format!("{}\n{}", search.checkpoint_text, tail)
+                let record = lock(&activity.record);
+                let archived_at = record.archived_at.clone()?;
+                let id = record.id.clone();
+                drop(record);
+                Some((archived_at, id, activity))
+            })
+            .collect();
+        archived.sort_by(|left, right| right.0.cmp(&left.0));
+        archived
+            .into_iter()
+            .filter_map(|(_, id, activity)| {
+                let history = lock(&activity.history);
+                // Searching does not retain every archived terminal in memory.
+                let stored = match history.read_stored(&self.inner.store, &id) {
+                    Ok(stored) => stored,
+                    Err(error) => {
+                        log::warn!("Could not search terminal history for {id}: {error}");
+                        return None;
+                    }
                 };
+                let text = stored.as_ref().unwrap_or(&history).search_text();
                 let snippet = if needle.is_empty() {
                     recent_snippet(&text)
                 } else {
                     let index = text.to_ascii_lowercase().find(&needle)?;
                     search_snippet(&text, index, needle.len())
                 };
-                Some((
-                    record.archived_at.clone().unwrap_or(record.updated_at),
-                    ActivityHistorySearchHit {
-                        activity_id: record.id,
-                        snippet,
-                    },
-                ))
+                Some(ActivityHistorySearchHit {
+                    activity_id: id,
+                    snippet,
+                })
             })
-            .collect::<Vec<_>>();
-        hits.sort_by(|left, right| right.0.cmp(&left.0));
-        hits.into_iter()
             .take(limit.min(100))
-            .map(|(_, hit)| hit)
             .collect()
     }
 
@@ -869,7 +925,7 @@ impl ActivitySupervisor {
         {
             self.inner
                 .store
-                .save_record(record.clone(), lock(&activity.scrollback).byte_cap());
+                .save_record(record.clone(), lock(&activity.history).raw.byte_cap());
         }
         if record
             .session
@@ -899,6 +955,7 @@ impl ActivitySupervisor {
         after_sequence: Option<u64>,
     ) -> Result<ActivitySnapshot, SupervisorError> {
         let activity = self.activity(activity_id)?;
+        activity.load_history(&self.inner.store, activity_id)?;
         Ok(self.snapshot_for(&activity, after_sequence))
     }
 
@@ -908,7 +965,8 @@ impl ActivitySupervisor {
         after_sequence: Option<u64>,
     ) -> Result<ScrollbackReplay, SupervisorError> {
         let activity = self.activity(activity_id)?;
-        let replay = lock(&activity.scrollback).replay_after(after_sequence);
+        activity.load_history(&self.inner.store, activity_id)?;
+        let replay = lock(&activity.history).raw.replay_after(after_sequence);
         Ok(replay)
     }
 
@@ -921,6 +979,7 @@ impl ActivitySupervisor {
         sink: Arc<dyn ActivityEventSink>,
     ) -> Result<ActivityAttachment, SupervisorError> {
         let activity = self.activity(activity_id)?;
+        activity.load_history(&self.inner.store, activity_id)?;
         let mut dispatch = lock(&self.inner.dispatch);
         let subscription_id = dispatch.next_subscription_id;
         dispatch.next_subscription_id = dispatch.next_subscription_id.saturating_add(1);
@@ -1018,6 +1077,9 @@ impl ActivitySupervisor {
         }
         // Keep the lease lock through the store commit. A concurrent attach
         // cannot replace the owner between validation and compaction.
+        // A checkpoint can compact the on-disk tail. Keep legacy raw replay
+        // available for the rest of this run, as it is for a live terminal.
+        activity.load_history(&self.inner.store, &request.activity_id)?;
         let saved = self
             .inner
             .store
@@ -1035,10 +1097,9 @@ impl ActivitySupervisor {
                 search_text: request.search_text.clone(),
             })
             .map_err(SupervisorError::PersistenceWorker)?;
-        *lock(&activity.terminal_search) = TerminalSearchState {
-            checkpoint_through_sequence: saved.through_sequence,
-            checkpoint_text: request.search_text,
-        };
+        let mut history = lock(&activity.history);
+        history.checkpoint_through_sequence = saved.through_sequence;
+        history.checkpoint_text = request.search_text;
         drop(lease);
         Ok(saved)
     }
@@ -1123,7 +1184,7 @@ impl ActivitySupervisor {
         let (record, sinks) = {
             let dispatch = lock(&self.inner.dispatch);
             let mut record = lock(&activity.record);
-            let scrollback = lock(&activity.scrollback);
+            let history = lock(&activity.history);
             if record.title == title && record.title_source == ActivityTitleSource::Manual {
                 return Ok(record.clone());
             }
@@ -1134,7 +1195,7 @@ impl ActivitySupervisor {
             if record.retention.should_persist() {
                 self.inner
                     .store
-                    .save_record(record.clone(), scrollback.byte_cap());
+                    .save_record(record.clone(), history.raw.byte_cap());
             }
             let sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
             (snapshot, sinks)
@@ -1177,7 +1238,7 @@ impl ActivitySupervisor {
             {
                 return Ok(record.clone());
             }
-            let scrollback = lock(&activity.scrollback);
+            let history = lock(&activity.history);
             record.title = title;
             record.title_source = ActivityTitleSource::Provisional;
             record.updated_at = timestamp();
@@ -1185,7 +1246,7 @@ impl ActivitySupervisor {
             if record.retention.should_persist() {
                 self.inner
                     .store
-                    .save_record(record.clone(), scrollback.byte_cap());
+                    .save_record(record.clone(), history.raw.byte_cap());
             }
             let sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
             (snapshot, sinks)
@@ -1211,7 +1272,7 @@ impl ActivitySupervisor {
         let (record, sinks) = {
             let dispatch = lock(&self.inner.dispatch);
             let mut record = lock(&activity.record);
-            let scrollback = lock(&activity.scrollback);
+            let history = lock(&activity.history);
             let promotes_terminal = archived
                 && record.kind == ActivityKind::Terminal
                 && record.retention == ActivityRetention::Ephemeral;
@@ -1238,7 +1299,7 @@ impl ActivitySupervisor {
             if record.retention.should_persist() {
                 self.inner
                     .store
-                    .save_record(record.clone(), scrollback.byte_cap());
+                    .save_record(record.clone(), history.raw.byte_cap());
             }
             let sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
             (snapshot, sinks)
@@ -1265,12 +1326,12 @@ impl ActivitySupervisor {
         let (record, sinks, should_kill) = {
             let dispatch = lock(&self.inner.dispatch);
             let mut record = lock(&activity.record);
-            let scrollback = lock(&activity.scrollback);
+            let history = lock(&activity.history);
             let live = lock(&activity.command_tx).is_some() && !record.status.is_ended();
             let retains_history = record.retention == ActivityRetention::Durable
                 || record.kind == ActivityKind::Terminal;
             if !retains_history {
-                drop(scrollback);
+                drop(history);
                 drop(record);
                 drop(dispatch);
                 if live {
@@ -1296,7 +1357,7 @@ impl ActivitySupervisor {
             if record.retention.should_persist() {
                 self.inner
                     .store
-                    .save_record(record.clone(), scrollback.byte_cap());
+                    .save_record(record.clone(), history.raw.byte_cap());
             }
             let sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
             (snapshot, sinks, live)
@@ -1333,14 +1394,14 @@ impl ActivitySupervisor {
             if record.close_requested_at.is_none() {
                 None
             } else {
-                let scrollback = lock(&activity.scrollback);
+                let history = lock(&activity.history);
                 record.close_requested_at = None;
                 record.updated_at = timestamp();
                 let snapshot = record.clone();
                 if record.retention.should_persist() {
                     self.inner
                         .store
-                        .save_record(record.clone(), scrollback.byte_cap());
+                        .save_record(record.clone(), history.raw.byte_cap());
                 }
                 Some((
                     snapshot,
@@ -1473,7 +1534,7 @@ impl ActivitySupervisor {
         after_sequence: Option<u64>,
     ) -> ActivitySnapshot {
         let record = lock(&activity.record).clone();
-        let scrollback = lock(&activity.scrollback).replay_after(after_sequence);
+        let scrollback = lock(&activity.history).raw.replay_after(after_sequence);
         let live = lock(&activity.command_tx).is_some();
         let process_id = match activity.process_id.load(Ordering::Acquire) {
             0 => None,
@@ -1647,17 +1708,22 @@ impl ActivitySupervisor {
 
             let scrollback = RawScrollback::from_persisted(
                 loaded.byte_cap,
-                loaded.chunks,
+                Vec::new(),
                 loaded.next_sequence,
                 loaded.truncated,
             );
             if let Some(session) = record.session.as_mut() {
                 session.last_output_sequence = loaded.next_sequence.saturating_sub(1);
-                session.scrollback_bytes = scrollback.retained_bytes() as u64;
+                session.scrollback_bytes = loaded.tail_bytes as u64;
             }
             let activity = Arc::new(ManagedActivity {
                 record: Mutex::new(record),
-                scrollback: Mutex::new(scrollback),
+                history: Mutex::new(TerminalHistory {
+                    raw: scrollback,
+                    checkpoint_through_sequence: loaded.checkpoint_through_sequence,
+                    checkpoint_text: String::new(),
+                    stored_run: Some(loaded.run_id),
+                }),
                 command_tx: Mutex::new(None),
                 killer: Mutex::new(None),
                 stop_intent: AtomicU8::new(NO_STOP_INTENT),
@@ -1669,10 +1735,6 @@ impl ActivitySupervisor {
                 terminal_size: Mutex::new((loaded.cols, loaded.rows)),
                 checkpoint_lease: Mutex::new(None),
                 next_lease_generation: AtomicU64::new(1),
-                terminal_search: Mutex::new(TerminalSearchState {
-                    checkpoint_through_sequence: loaded.checkpoint_through_sequence,
-                    checkpoint_text: loaded.checkpoint_search_text,
-                }),
                 tracker: Mutex::new(None),
                 runtime_started: Instant::now(),
                 output_flush: Mutex::new(None),
@@ -1721,10 +1783,10 @@ impl SupervisorInner {
             // performed while it is held.
             let dispatch = lock(&self.dispatch);
             let mut record = lock(&activity.record);
-            let mut scrollback = lock(&activity.scrollback);
+            let mut history = lock(&activity.history);
             let sequence = activity.next_event_sequence.fetch_add(1, Ordering::AcqRel);
-            scrollback.append_with_sequence(sequence, &bytes);
-            let retained_bytes = scrollback.retained_bytes() as u64;
+            history.raw.append_with_sequence(sequence, &bytes);
+            let retained_bytes = history.raw.retained_bytes() as u64;
             if let Some(session) = record.session.as_mut() {
                 session.last_output_sequence = sequence;
                 session.scrollback_bytes = retained_bytes;
@@ -1767,7 +1829,7 @@ impl SupervisorInner {
             }
             if persist_output && record.retention.should_persist() {
                 self.store
-                    .save_record(record.clone(), scrollback.byte_cap());
+                    .save_record(record.clone(), history.raw.byte_cap());
             }
             sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
         }
@@ -1793,7 +1855,7 @@ impl SupervisorInner {
             }
             *size = (cols, rows);
             let sequence = activity.next_event_sequence.fetch_add(1, Ordering::AcqRel);
-            lock(&activity.scrollback).observe_sequence(sequence);
+            lock(&activity.history).raw.observe_sequence(sequence);
             let run_id = record
                 .session
                 .as_ref()
@@ -1832,7 +1894,7 @@ impl SupervisorInner {
             {
                 return;
             }
-            let scrollback = lock(&activity.scrollback);
+            let history = lock(&activity.history);
             record.status = change.status;
             if !holds_activity_time(activity) {
                 record.updated_at = timestamp();
@@ -1844,7 +1906,7 @@ impl SupervisorInner {
             };
             if record.retention.should_persist() {
                 self.store
-                    .save_record(record.clone(), scrollback.byte_cap());
+                    .save_record(record.clone(), history.raw.byte_cap());
             }
             sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
         }
@@ -1864,12 +1926,12 @@ impl SupervisorInner {
         {
             let dispatch = lock(&self.dispatch);
             let mut record = lock(&activity.record);
-            let scrollback = lock(&activity.scrollback);
+            let history = lock(&activity.history);
             record.updated_at = timestamp();
             record_snapshot = record.clone();
             if record.retention.should_persist() {
                 self.store
-                    .save_record(record.clone(), scrollback.byte_cap());
+                    .save_record(record.clone(), history.raw.byte_cap());
             }
             sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
         }
@@ -1916,7 +1978,7 @@ impl SupervisorInner {
         {
             let dispatch = lock(&self.dispatch);
             let mut record = lock(&activity.record);
-            let scrollback = lock(&activity.scrollback);
+            let history = lock(&activity.history);
             let now = timestamp();
             record.status = exit.activity_status();
             if exit.reason != SessionExitReason::Interrupted {
@@ -1939,7 +2001,7 @@ impl SupervisorInner {
                     .next_event_sequence
                     .load(Ordering::Acquire)
                     .saturating_sub(1);
-                session.scrollback_bytes = scrollback.retained_bytes() as u64;
+                session.scrollback_bytes = history.raw.retained_bytes() as u64;
             }
             if let Some(change) = status_change {
                 debug_assert_eq!(change.status, record.status);
@@ -1947,7 +2009,7 @@ impl SupervisorInner {
             record_snapshot = record.clone();
             if record.retention.should_persist() {
                 self.store
-                    .save_record(record.clone(), scrollback.byte_cap());
+                    .save_record(record.clone(), history.raw.byte_cap());
             }
             sinks = dispatch.sinks.values().cloned().collect::<Vec<_>>();
         }
@@ -1966,9 +2028,9 @@ impl SupervisorInner {
         if !record.retention.should_persist() {
             return;
         }
-        let scrollback = lock(&activity.scrollback);
+        let history = lock(&activity.history);
         self.store
-            .save_record(record.clone(), scrollback.byte_cap());
+            .save_record(record.clone(), history.raw.byte_cap());
     }
 }
 
@@ -4233,7 +4295,22 @@ mv "$temporary" "$MIMIR_SCRATCHPAD_PATH"
         drop(supervisor);
 
         let hydrated = create_supervisor(&temp);
+        let activity = hydrated.activity("lifecycle").unwrap();
+        assert_eq!(
+            hydrated.list()[0]
+                .session
+                .as_ref()
+                .unwrap()
+                .scrollback_bytes,
+            b"durable-history".len() as u64
+        );
+        assert!(lock(&activity.history).stored_run.is_some());
+        assert_eq!(lock(&activity.history).raw.retained_bytes(), 0);
+        let matches = hydrated.search_history("durable-history", 1);
+        assert_eq!(matches[0].activity_id, "lifecycle");
+        assert!(lock(&activity.history).stored_run.is_some());
         let restored = hydrated.snapshot("lifecycle", None).unwrap();
+        assert!(lock(&activity.history).stored_run.is_none());
         assert_eq!(restored.record.title, "Review run");
         assert!(restored.record.archived_at.is_some());
         assert_eq!(replay_bytes(&restored), b"durable-history");

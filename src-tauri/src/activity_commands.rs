@@ -98,13 +98,15 @@ pub async fn activity_prepare_workspace_move(
 }
 
 #[tauri::command]
-pub fn activity_snapshot(
+pub async fn activity_snapshot(
     supervisor: tauri::State<'_, ActivitySupervisor>,
     activity_id: String,
     after_sequence: Option<u64>,
 ) -> Result<ActivitySnapshot, String> {
-    supervisor
-        .snapshot(&activity_id, after_sequence)
+    let supervisor = supervisor.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || supervisor.snapshot(&activity_id, after_sequence))
+        .await
+        .map_err(|error| format!("Activity snapshot task failed: {error}"))?
         .map_err(|error| error.to_string())
 }
 

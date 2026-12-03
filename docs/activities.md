@@ -166,6 +166,9 @@ and `activityRuntime.js`; native preparation is in the Activity supervisor.
   resize events, and reveal only after catch-up.
 - Checkpoints and a bounded event tail live in
   `~/.mimir/activities/activities.sqlite3`.
+- Startup reads the Activity records and retained byte counts. Opening a terminal
+  or searching its history reads saved output on demand. A history search keeps
+  only its results after it reads each archived terminal.
 - xterm's serializer omits mouse encoding. `terminalMouseState.js` observes
   parsed SGR cell/pixel mode changes and appends the active encoding to each
   checkpoint. Reset this state when resetting the terminal for a new run.

@@ -79,21 +79,31 @@ export const useActivitiesStore = defineStore('activities', () => {
   }
 
   function upsert(value) {
-    assertKnownFields(value)
     const list = records.value
-    const existingIndex = list.findIndex((item) => item.id === value?.id)
-    const existing = existingIndex >= 0 ? list[existingIndex] : null
-    const next = normalizeRecord(existing ? { ...existing, ...serializableClone(value) } : value)
-
-    // The backend re-emits identical records; skip the write (and downstream
-    // computed/watcher invalidation) when nothing actually changed.
-    if (existing && deepEqual(existing, next)) return existing
+    const existingIndex = list.findIndex(item => item.id === value?.id)
+    const existing = list[existingIndex]
+    const next = mergedRecord(existing, value)
+    if (existing === next) return existing
 
     const copy = list.slice()
     if (existingIndex >= 0) copy[existingIndex] = next
     else copy.push(next)
     records.value = copy
     return next
+  }
+
+  function upsertMany(values) {
+    const byId = new Map(records.value.map(record => [record.id, record]))
+    let changed = false
+    for (const value of values) {
+      const existing = byId.get(value?.id)
+      const next = mergedRecord(existing, value)
+      if (next !== existing) {
+        byId.set(next.id, next)
+        changed = true
+      }
+    }
+    if (changed) records.value = [...byId.values()]
   }
 
   function transition(id, status, updatedAt = new Date().toISOString()) {
@@ -179,6 +189,7 @@ export const useActivitiesStore = defineStore('activities', () => {
     archivedActivities,
     byId,
     upsert,
+    upsertMany,
     transition,
     reconcileStatus,
     setArchived,
@@ -187,6 +198,12 @@ export const useActivitiesStore = defineStore('activities', () => {
     hydrate,
   }
 })
+
+function mergedRecord(existing, value) {
+  assertKnownFields(value)
+  const next = normalizeRecord(existing ? { ...existing, ...value } : value)
+  return existing && deepEqual(existing, next) ? existing : next
+}
 
 function normalizeRecord(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {

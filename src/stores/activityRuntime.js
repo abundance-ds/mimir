@@ -38,16 +38,20 @@ export const useActivityRuntimeStore = defineStore('activityRuntime', () => {
   const movingActivityIds = ref(new Set())
   const restorationState = new Map()
 
-  function upsertBackendRecord(record) {
+  function backendRecord(record) {
     const canonical = canonicalBackendRecord(record)
     const restoration = restorationState.get(canonical?.id)
-    return activities.upsert(restoration
+    return restoration
       ? {
           ...canonical,
           unread: false,
           updatedAt: restoration.updatedAt,
         }
-      : canonical)
+      : canonical
+  }
+
+  function upsertBackendRecord(record) {
+    return activities.upsert(backendRecord(record))
   }
 
   async function initialize() {
@@ -66,7 +70,7 @@ export const useActivityRuntimeStore = defineStore('activityRuntime', () => {
         unlisten = cleanup
         const records = await listActivities()
         if (generation !== initializeGeneration) return
-        for (const record of records) upsertBackendRecord(record)
+        activities.upsertMany(records.map(backendRecord))
         ready.value = true
       } catch (cause) {
         cleanup?.()
