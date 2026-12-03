@@ -24,8 +24,10 @@ and cleanup. `src/stores/files.js` owns open files and save state.
   drafts; missing clean files disappear. Graph drafts retain their source identity.
 - `.html`/`.htm` tabs show **Render HTML**; see [Rendered HTML](#rendered-html).
 - AGENTS.md tabs offer an undoable default replacement; [Project instructions](agent-setup.md#project-instructions) owns its template and behavior.
-- Session hydration completes before fallback draft creation, persistence,
-  native listeners, file-open draining, and Quit guards.
+- At startup, the Editor opens the selected saved tab first. The user can type
+  or change tabs while the other files load. Those tabs return in saved order.
+  Persistence starts after the tab list is complete. Close and Quit wait for
+  session recovery before saving.
 - Save, rename, move, and Trash must settle pending Editor writes before paths
   or ownership change.
 - Source-location requests place the cursor at the target and scroll it into view.

@@ -63,7 +63,7 @@ export function useEditorSessionLifecycle({
     const graphSources = new Map()
     const scratchpadPaths = new Map()
     const snapshots = new Map()
-    const loadedEntries = await loadSessionEntries(restored.entries, async path => {
+    async function readEntry(path) {
       const entry = entriesByPath.get(path)
       if (entry.graph || isGraphSourceCandidate(path)) {
         const source = await graphSource(path)
@@ -80,8 +80,9 @@ export function useEditorSessionLifecycle({
       const snapshot = {}
       snapshots.set(path, snapshot)
       return readFile(scratchpadPaths.get(path) || path, snapshot)
-    })
-    for (const { entry, content, error } of loadedEntries) {
+    }
+
+    function restoreFile({ entry, content, error }, position) {
       if (entry.path) {
         if (!error) {
           const source = graphSources.get(entry.path)
@@ -91,7 +92,7 @@ export function useEditorSessionLifecycle({
               : entry.graph ? { ...restoredGraphState(entry.graph), unavailable: true } : null
           if (entry.dirty && source && !entry.graph) graph.sourceRevision = ''
           const scratchpad = scratchpadPaths.get(entry.path)
-          fileManager.restorePath({
+          return fileManager.restorePath({
             path: scratchpad || entry.path,
             meta: scratchpad ? { scratchpad: true } : null,
             scratchpadBase: entry.scratchpadBase,
@@ -102,34 +103,57 @@ export function useEditorSessionLifecycle({
             workspacePath: entry.workspacePath,
             graph,
             kind: source && !source.node && !entry.dirty ? 'text' : entry.kind || 'text',
-          })
+          }, position)
         } else if (entry.graph) {
-          fileManager.restorePath({
+          return fileManager.restorePath({
             ...entry, content: entry.content || '',
             graph: { ...entry.graph, unavailable: true },
-          })
+          }, position)
         } else if (entry.dirty) {
-          fileManager.restoreDraft({ content: entry.content })
+          return fileManager.restoreDraft({ content: entry.content }, position)
         }
       } else {
-        fileManager.restoreDraft(entry)
+        return fileManager.restoreDraft(entry, position)
       }
     }
-    const activePath = scratchpadPaths.get(restored.activeEntry?.path)
-    fileManager.activateSessionEntry(activePath
-      ? { ...restored.activeEntry, path: activePath } : restored.activeEntry)
-    await Promise.all(fileManager.openFiles.map(async file => {
+    async function restoreReview(file) {
+      if (!file) return
       try {
         const review = await loadReview(reviewKey(file))
-        if (review && !review.completed) file.reviewSession = review
+        if (review && !review.completed && !file.reviewSession) file.reviewSession = review
       } catch (error) { onError(error) }
-    }))
+    }
+
     if (session.zoomLevel) setZoomLevel(session.zoomLevel)
-    if (restored.changed) {
+    const [selected] = await loadSessionEntries(restored.activeEntry ? [restored.activeEntry] : [], readEntry)
+    const active = selected && restoreFile(selected, fileManager.hasOpenFiles ? 0 : undefined)
+    const selectedFile = fileManager.openFiles.find(file => file.id === active?.id)
+    const firstReview = restoreReview(selectedFile)
+    // Only the selected tab is published before this await. A user can edit,
+    // close, or replace it while the other disk reads are pending.
+    const originalContent = selectedFile?.content
+    const remaining = restored.entries.filter(entry => entry !== restored.activeEntry)
+    const loaded = await loadSessionEntries(remaining, readEntry)
+    const sessionEdited = fileManager.openFiles.length !== (active ? 1 : 0)
+      || selectedFile?.content !== originalContent || fileManager.currentFile?.id !== active?.id
+    let position = 0
+    let cursor = 0
+    for (const entry of restored.entries) {
+      const file = entry === restored.activeEntry ? active : restoreFile(loaded[cursor++], position)
+      if (file) {
+        const index = fileManager.openFiles.findIndex(item => item.id === file.id)
+        if (index >= 0) position = index + 1
+      }
+    }
+    if (!active && !sessionEdited && position) fileManager.setActiveTab(position - 1)
+    startPersistence()
+    await Promise.all([firstReview, ...fileManager.openFiles.filter(file => file.id !== active?.id).map(restoreReview)])
+    if (restored.changed || sessionEdited) {
       try {
-        await saveSession(snapshot())
+        if (persist) await persist.flush(snapshot())
+        else await saveSession(snapshot())
       } catch (error) {
-        console.error('[session] could not persist migrated session', error)
+        console.error('[session] could not persist restored session', error)
       }
     }
   }
@@ -156,6 +180,7 @@ export function useEditorSessionLifecycle({
   }
 
   async function flush(discardedFiles = []) {
+    await hydrationPromise
     await flushReviews()
     const value = snapshot(discardedFiles)
     if (persist) {

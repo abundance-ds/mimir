@@ -171,6 +171,7 @@
         hide-sidebar
         embedded
         :workspace-path="workspaceFiles.workspacePath"
+        :startup-workspace-path="initialized ? '' : settings.mimirWorkspaceFolder"
         :workspace-paths="workspaceProjectPaths"
         @close-request="closeNativeFocusedSurface"
         @cycle-request="cycleNativeFocusedSurface"

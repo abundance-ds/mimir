@@ -12,6 +12,7 @@ import { useFileStore } from '../stores/files.js'
 import { useSettingsStore } from '../stores/settings.js'
 import { useDiffStore } from '../stores/diff.js'
 import { createSessionSnapshot } from './sessionPersist.js'
+import { loadSession } from '../services/session.js'
 import { parseCommentTags, stripCommentTags } from '../services/comments/parser.js'
 import AppHeader from './components/shell/AppHeader.vue'
 import { openHtmlPreview } from '../services/htmlPreview.js'
@@ -44,10 +45,10 @@ const InlineAIStub = defineComponent({
   template: '<div />',
 })
 
-async function setup({ embedded = true, attachTo } = {}) {
+async function setup({ embedded = true, attachTo, workspacePath = '/work', startupWorkspacePath = '' } = {}) {
   const files = useFileStore()
   const wrapper = mount(App, {
-    props: { embedded, workspacePath: '/work', workspacePaths: ['/work'] },
+    props: { embedded, workspacePath, startupWorkspacePath, workspacePaths: ['/work'] },
     attachTo,
     global: { stubs: { AppHeader: true, AppFooter: true, SettingsDialog: true, NewTabPage: true, InlineAI: InlineAIStub, GitDiffView: true, Teleport: true, Transition: false } },
   })
@@ -59,6 +60,25 @@ async function setup({ embedded = true, attachTo } = {}) {
 }
 
 describe('document lifecycle with the real editor', () => {
+  it('accepts input in the saved project tab before the native workspace and other tabs are ready', async () => {
+    const paths = ['/work/slow.md', '/work/selected.md']
+    loadSession.mockResolvedValueOnce({ openFiles: paths.map(path => ({ path, workspacePath: '/work' })), activeFileIndex: 1 })
+    let finishRead
+    io.read.mockImplementation(path => path === paths[0]
+      ? new Promise(resolve => { finishRead = resolve })
+      : Promise.resolve('Selected'))
+    const { files, wrapper, surface, type } = await setup({ workspacePath: '', startupWorkspacePath: '/work' })
+    expect(files.currentFile.path).toBe(paths[1])
+    expect(surface.vm.getView().state.doc.toString()).toBe('Selected')
+    type('Early edit ')
+    await wrapper.setProps({ workspacePath: '/work', startupWorkspacePath: '' })
+    finishRead('Other note')
+    await flushPromises()
+    expect(files.openFiles.map(file => file.path)).toEqual(paths)
+    expect(files.currentFile.content).toBe('Early edit Selected')
+    expect(surface.vm.getView().state.doc.toString()).toBe('Early edit Selected')
+  })
+
   it('checks only open saved text tabs on project return and displays an edit made while away', async () => {
     const { files, wrapper, surface, open } = await setup()
     const target = '/work/abstract.md'

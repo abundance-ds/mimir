@@ -65,7 +65,9 @@ export const useFileStore = defineStore('files', () => {
 
   function setWorkspaceScope(path, workspacePaths = []) {
     const nextScope = normalizeWorkspacePath(path)
-    const scopeChanged = !workspaceProjectionEnabled.value || workspaceScope.value !== nextScope
+    const preferScoped = workspaceProjectionEnabled.value
+      ? workspaceScope.value !== nextScope
+      : !sessionHydrated.value && !sessionHydrationPromise
     workspaceProjectionEnabled.value = true
     workspaceScope.value = nextScope
     knownWorkspacePaths.value = normalizeWorkspacePaths([
@@ -74,10 +76,8 @@ export const useFileStore = defineStore('files', () => {
     ])
     reconcileWorkspaceOwnership()
     // Workspace bootstrap must not create a fallback before saved tabs load.
-    if (!sessionHydrated.value && !openFiles.value.length) return
-    if (!ensureWorkspaceSelection({ preferScoped: scopeChanged })) {
-      newFile()
-    }
+    if (ensureWorkspaceSelection({ preferScoped })) return
+    if (sessionHydrated.value || (!sessionHydrationPromise && openFiles.value.length)) newFile()
   }
 
   function clearWorkspaceScope() {
@@ -131,10 +131,10 @@ export const useFileStore = defineStore('files', () => {
       return Boolean(currentFile.value)
     }
     const active = openFiles.value[activeFileIndex.value]
+    if (active && isFileVisible(active) && (!preferScoped || workspaceForFile(active) === workspaceScope.value)) return true
     const scopedIndex = openFiles.value.findIndex(file => (
       file.meta?.scratchpad ? isFileVisible(file) : workspaceForFile(file) === workspaceScope.value
     ))
-    if (!preferScoped && active && isFileVisible(active)) return true
     const visibleIndex = scopedIndex >= 0
       ? scopedIndex
       : openFiles.value.findIndex(isFileVisible)
@@ -471,23 +471,36 @@ export const useFileStore = defineStore('files', () => {
     activeFileIndex.value = openFiles.value.length - 1
   }
 
-  function restoreDraft({ content = '', draftId = null } = {}) {
+  // Background restores insert at their saved position and keep the selected tab.
+  function insertRestoredFile(file, position) {
+    if (position === undefined) {
+      openFiles.value.push(file)
+      activeFileIndex.value = openFiles.value.length - 1
+    } else {
+      const index = Math.min(position, openFiles.value.length)
+      openFiles.value.splice(index, 0, file)
+      if (openFiles.value.length > 1 && index <= activeFileIndex.value) activeFileIndex.value++
+    }
+    return file
+  }
+
+  function restoreDraft({ content = '', draftId = null } = {}, position) {
     const file = makeFile({
       path: null,
       content: String(content),
       dirty: Boolean(content),
       draftId,
     })
-    openFiles.value.push(file)
-    activeFileIndex.value = openFiles.value.length - 1
-    return file
+    return insertRestoredFile(file, position)
   }
 
-  function restorePath({ path, content = '', dirty = false, savedContent = dirty ? null : content, workspacePath, graph = null, kind = 'text', meta = null, scratchpadBase = null, diskStamp = null } = {}) {
+  function restorePath({ path, content = '', dirty = false, savedContent = dirty ? null : content, workspacePath, graph = null, kind = 'text', meta = null, scratchpadBase = null, diskStamp = null } = {}, position) {
     if (!path) return null
     const existing = openFiles.value.find((file) => file.path === path)
     if (existing) {
-      activeFileIndex.value = openFiles.value.indexOf(existing)
+      if (position === undefined) activeFileIndex.value = openFiles.value.indexOf(existing)
+      // A file can be opened manually while the saved tabs are loading.
+      if (dirty && existing.content !== content) return restoreDraft({ content }, position)
       return existing
     }
     const file = makeFile({
@@ -509,9 +522,7 @@ export const useFileStore = defineStore('files', () => {
       file.saveState = SAVE_STATE.failed
       file.saveError = GRAPH_UNAVAILABLE
     }
-    openFiles.value.push(file)
-    activeFileIndex.value = openFiles.value.length - 1
-    return file
+    return insertRestoredFile(file, position)
   }
 
   function hydrateSession(hydrate) {
@@ -530,18 +541,20 @@ export const useFileStore = defineStore('files', () => {
     // HMR the old Editor can unmount while loadSession() is still pending and
     // a new Editor mounts against the same Pinia store. Both mounts await this
     // one operation instead of each appending the saved drafts.
-    sessionHydrated.value = true
     const pending = Promise.resolve()
       .then(() => hydrate())
-      .then((result) => {
-        ensureWorkspaceSelection()
-        return result
+      .then(() => {
+        sessionHydrated.value = true
+        if (!ensureWorkspaceSelection() && workspaceProjectionEnabled.value) newFile()
+        return true
       })
-      .then(() => true)
       .catch((error) => {
-        openFiles.value = beforeFiles
-        recentFiles.value = beforeRecent
-        activeFileIndex.value = beforeActiveIndex
+        // The selected tab can already contain input when a later restore fails.
+        if (!openFiles.value.some(file => file.contentOrigin === 'edit')) {
+          openFiles.value = beforeFiles
+          recentFiles.value = beforeRecent
+          activeFileIndex.value = beforeActiveIndex
+        }
         sessionHydrated.value = false
         throw error
       })

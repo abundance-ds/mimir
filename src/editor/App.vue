@@ -451,6 +451,7 @@ const props = defineProps({
   hideSidebar: { type: Boolean, default: false },
   embedded: { type: Boolean, default: false },
   workspacePath: { type: String, default: '' },
+  startupWorkspacePath: { type: String, default: '' },
   workspacePaths: { type: Array, default: () => [] },
 })
 const emit = defineEmits([
@@ -1010,7 +1011,7 @@ const contentSync = useContentSync({
 const { currentEditorContent, flushEditorContent, scheduleContentSync, syncOpenFileSnapshot } = contentSync
 
 watch(
-  () => [props.embedded, props.workspacePath, props.workspacePaths],
+  () => [props.embedded, props.workspacePath || props.startupWorkspacePath, props.workspacePaths],
   ([embedded, workspacePath, workspacePaths]) => {
     prepareWorkspaceSwitch()
     if (embedded) fileManager.setWorkspaceScope(workspacePath, workspacePaths)
@@ -2198,9 +2199,8 @@ onMounted(async () => {
   document.addEventListener('keydown', onEditorKeydown)
   void windowCloseGuard.setup().catch(reportSessionError)
 
-  await scratchpadEditor.start()
+  await Promise.all([editorSession.hydrate(), scratchpadEditor.start()])
   if (editorDisposed) return
-  await editorSession.hydrate()
   scratchpadEditor.reconcile()
 
   // An async onMounted callback is not canceled by Vue. If this component was

@@ -39,6 +39,56 @@ beforeEach(() => {
 })
 afterEach(() => vi.useRealTimers())
 
+describe('selected tab at startup', () => {
+  it('accepts edits while another tab loads and saves the complete session on close', async () => {
+    loadSession.mockResolvedValue({ openFiles: ['/A/slow.md', '/A/selected.md'], activeFileIndex: 1 })
+    const { files, lifecycle, readFile } = harness()
+    let finishRead, notifyRead
+    const reading = new Promise(resolve => { notifyRead = resolve })
+    readFile.mockImplementation(path => {
+      if (path.endsWith('selected.md')) return 'Selected'
+      notifyRead()
+      return new Promise(resolve => { finishRead = resolve })
+    })
+    const ready = lifecycle.hydrate()
+    await reading
+    expect(files.currentFile.path).toBe('/A/selected.md')
+    files.updateContent('Typed during launch')
+    const closing = lifecycle.flush()
+    expect(saveSession).not.toHaveBeenCalled()
+    finishRead('Another note')
+    await Promise.all([ready, closing])
+    files.setWorkspaceScope('/A')
+    expect(files.currentFile.content).toBe('Typed during launch')
+    expect(files.openFiles.map(file => file.path)).toEqual(['/A/slow.md', '/A/selected.md'])
+    expect(saveSession.mock.calls.at(-1)[0]).toMatchObject({
+      openFiles: [{ path: '/A/slow.md' }, { path: '/A/selected.md', content: 'Typed during launch', dirty: true }],
+      activeFileIndex: 1,
+    })
+    lifecycle.dispose()
+  })
+
+  it('keeps a new tab selected when the user closes the restored tab during startup', async () => {
+    loadSession.mockResolvedValue({ openFiles: ['/slow.md', '/selected.md'], activeFileIndex: 1 })
+    const { files, lifecycle, readFile } = harness()
+    let finish, started
+    const slow = new Promise(resolve => { started = resolve })
+    readFile.mockResolvedValueOnce('Selected').mockImplementationOnce(() => {
+      started()
+      return new Promise(resolve => { finish = resolve })
+    })
+    const ready = lifecycle.hydrate()
+    await slow
+    files.closeFile(0)
+    files.updateContent('New draft')
+    finish('Other note')
+    await ready
+    expect(files.openFiles.map(file => file.path)).toEqual(['/slow.md', null])
+    expect(files.currentFile.content).toBe('New draft')
+    lifecycle.dispose()
+  })
+})
+
 describe('Scratchpad session hydration', () => {
   const pad = '/A/.mimir/scratchpad.md'
   beforeEach(() => {
