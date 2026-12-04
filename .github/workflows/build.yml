@@ -16,13 +16,13 @@ jobs:
       - name: Install public Mimir release
         run: |
           set -eu
-          curl -fsSL --retry 3 https://github.com/abundance-ds/mimir/releases/download/v0.5.0/Mimir_0.5.0_aarch64.dmg -o "$RUNNER_TEMP/installer.dmg"
+          curl -fsSL --retry 3 https://github.com/abundance-ds/mimir/releases/download/v0.5.1/Mimir_0.5.1_aarch64.dmg -o "$RUNNER_TEMP/installer.dmg"
           xcrun stapler validate "$RUNNER_TEMP/installer.dmg"
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/installer.dmg"
           ditto "$RUNNER_TEMP/dmg/Mimir.app" /Applications/Mimir.app
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict /Applications/Mimir.app
           spctl --assess --type execute /Applications/Mimir.app
-          test "$(plutil -extract CFBundleShortVersionString raw /Applications/Mimir.app/Contents/Info.plist)" = 0.5.0
+          test "$(plutil -extract CFBundleShortVersionString raw /Applications/Mimir.app/Contents/Info.plist)" = 0.5.1
       - name: Exercise the installed application
         run: python3 scripts/qa-installed.py

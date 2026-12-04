@@ -15,7 +15,7 @@ assert not settings.exists()
 settings.parent.mkdir(parents=True, exist_ok=True)
 settings.write_text(json.dumps({'editor': {'identitySetupComplete': True, 'mimirWorkspaceFolder': str(root)}}))
 cli = str(Path.cwd() / 'bin/mimir.mjs')
-marker = 'Mimir 0.5.0 release save check'
+marker = 'Mimir 0.5.1 release save check'
 term_marker = root / 'terminal-result.txt'
 
 def run(*args, **kw):
