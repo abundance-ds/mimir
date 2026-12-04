@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import {
   APPLE_RELEASE_KEYS,
   CONNECTION_RELEASE_KEYS,
   WINDOWS_RELEASE_KEYS,
+  appleSigningName,
   loadReleaseEnv,
   loadLocalUpdaterCredentials,
   parseEnv,
@@ -41,6 +47,24 @@ test('loads legacy Apple aliases without replacing explicit environment values',
   assert.equal(env.APPLE_CERTIFICATE, 'certificate')
   assert.equal(env.APPLE_CERTIFICATE_PASSWORD, 'certificate-password')
   assert.equal(env.APPLE_PASSWORD, 'explicit')
+})
+
+test('uses the certificate common name for Tauri and rejects a different signing identity', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'mimir-signing-test-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const openssl = args => execFileSync('/usr/bin/openssl', args, {
+    cwd: dir, stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  openssl(['req', '-new', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
+    '-subj', '/CN=Mimir test signer', '-keyout', 'key.pem', '-out', 'cert.pem'])
+  const certificate = new X509Certificate(readFileSync(join(dir, 'cert.pem')))
+  const bundle = openssl(['pkcs12', '-export', '-inkey', 'key.pem', '-in', 'cert.pem',
+    '-passout', 'pass:test'])
+  const env = { APPLE_CERTIFICATE: bundle.toString('base64'), APPLE_CERTIFICATE_PASSWORD: 'test' }
+  for (const identity of ['Mimir test signer', certificate.fingerprint.replaceAll(':', '')]) {
+    assert.equal(appleSigningName({ ...env, APPLE_SIGNING_IDENTITY: identity }), 'Mimir test signer')
+  }
+  assert.throws(() => appleSigningName({ ...env, APPLE_SIGNING_IDENTITY: 'unrelated' }), /does not match/)
 })
 
 test('requires only the Google client for release packaging', () => {

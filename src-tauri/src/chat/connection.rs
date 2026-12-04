@@ -233,8 +233,19 @@ where
 mod connection_tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
-    use tokio::net::TcpListener;
-    use tokio_tungstenite::accept_async;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio_tungstenite::{accept_async, WebSocketStream};
+
+    async fn accept_registration(stream: TcpStream) -> WebSocketStream<TcpStream> {
+        let mut ws = accept_async(stream).await.unwrap();
+        // Closing the peer with unread registration frames can reset the TCP
+        // connection before the client receives the IRC response.
+        for command in ["CAP LS 302", "NICK ", "USER "] {
+            let frame = ws.next().await.unwrap().unwrap();
+            assert!(frame.into_text().unwrap().starts_with(command));
+        }
+        ws
+    }
 
     fn test_inner(endpoint: String) -> (tempfile::TempDir, Arc<ChatInner>, ChatConfig) {
         let dir = tempfile::tempdir().unwrap();
@@ -264,7 +275,7 @@ mod connection_tests {
         let server = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 server_connections.fetch_add(1, Ordering::SeqCst);
-                let mut ws = accept_async(stream).await.unwrap();
+                let mut ws = accept_registration(stream).await;
                 let _ = ws
                     .send(WebSocketMessage::Text(
                         ":server 904 waqr :SASL authentication failed\r\n".into(),
@@ -302,7 +313,7 @@ mod connection_tests {
         let server = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let count = server_connections.fetch_add(1, Ordering::SeqCst) + 1;
-                let mut ws = accept_async(stream).await.unwrap();
+                let mut ws = accept_registration(stream).await;
                 if count == 1 {
                     // Fail immediately before welcome (attempt 1 -> 1s backoff).
                     let _ = ws.close(None).await;

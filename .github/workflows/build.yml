@@ -45,7 +45,7 @@ jobs:
       - name: Install Tauri system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf ripgrep
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
@@ -159,6 +159,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
+
+      - name: Check release signing configuration
+        run: node --test scripts/release-env.test.mjs
 
       - name: Build desktop bundle
         run: bun tauri build --target aarch64-apple-darwin

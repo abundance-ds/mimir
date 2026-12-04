@@ -63,6 +63,9 @@ Required local inputs:
 | Apple signing/notarization | `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID` |
 | Updater signing | `TAURI_SIGNING_PRIVATE_KEY` or `_PATH`, plus `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` |
 
+The Apple signing identity can be the certificate common name or its SHA-1
+fingerprint. Packaging checks it against the supplied certificate.
+
 The ignored `.env` must have mode `0600` (`check:signing` enforces it). Do not
 source it in a shell. Without `TAURI_SIGNING_PRIVATE_KEY*`, the build reads
 `~/.config/mimir/release/updater.key` and the password from the login Keychain

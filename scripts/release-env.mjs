@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { X509Certificate } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, resolve } from 'node:path'
@@ -54,6 +55,27 @@ export function loadReleaseEnv({
   env.APPLE_PASSWORD ||= env.APPLE_APP_SPECIFIC_PASSWORD
   loadLocalUpdaterCredentials(env)
   return env
+}
+
+// The Tauri bundler compares the configured name with the imported certificate's
+// common name. Operators can still pin the certificate by its SHA-1 fingerprint.
+export function appleSigningName(env) {
+  const identity = env.APPLE_SIGNING_IDENTITY.trim()
+  const decoded = spawnSync('/usr/bin/openssl', [
+    'pkcs12', '-clcerts', '-nokeys', '-passin', 'env:APPLE_CERTIFICATE_PASSWORD',
+  ], {
+    input: Buffer.from(env.APPLE_CERTIFICATE, 'base64'),
+    env: { APPLE_CERTIFICATE_PASSWORD: env.APPLE_CERTIFICATE_PASSWORD },
+    encoding: 'utf8',
+  })
+  if (decoded.status !== 0) throw new Error('Could not read the Apple signing certificate')
+  const certificate = new X509Certificate(decoded.stdout)
+  const name = certificate.toLegacyObject().subject.CN
+  const fingerprint = value => value.replaceAll(':', '').toUpperCase()
+  if (!name || (identity !== name && fingerprint(identity) !== fingerprint(certificate.fingerprint))) {
+    throw new Error('APPLE_SIGNING_IDENTITY does not match the Apple signing certificate')
+  }
+  return name
 }
 
 export const APPLE_RELEASE_KEYS = [

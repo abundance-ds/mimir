@@ -514,17 +514,15 @@ mod exec_tests {
 
     #[test]
     fn timeout_does_not_hang_when_detached_grandchild_inherits_pipes() {
-        // Spawn a grandchild in its own session (outside the shell's process
-        // group) that inherits stdout/stderr and stays alive for 3s. The outer
-        // shell times out after 100ms and must return promptly without blocking
-        // for the grandchild's 3s lifetime.
-        let command = "echo before-timeout; perl -MPOSIX -e 'POSIX::setsid(); sleep 3' & sleep 3";
-        let result = run(command, None, Some(100));
+        // Print from the detached process so the assertion proves it inherited
+        // the pipes. Leave enough time for a login shell on a busy CI runner.
+        let command = r#"perl -MPOSIX -e 'defined POSIX::setsid() or die $!; $|=1; print "detached-ready\n"; sleep 8' & wait"#;
+        let result = run(command, None, Some(1_500));
         assert!(result.timed_out);
         assert_eq!(result.exit_code, None);
-        assert!(result.stdout.contains("before-timeout"));
+        assert!(result.stdout.contains("detached-ready"));
         assert!(
-            result.duration_ms < 2_000,
+            result.duration_ms < 6_000,
             "timeout hung waiting for detached grandchild pipe: {}ms",
             result.duration_ms
         );

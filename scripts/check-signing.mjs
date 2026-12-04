@@ -4,6 +4,7 @@ import {
   APPLE_RELEASE_KEYS,
   DEFAULT_ENV_PATH,
   WINDOWS_RELEASE_KEYS,
+  appleSigningName,
   loadReleaseEnv,
   requireReleaseKeys,
   requireUpdaterKeys,
@@ -33,10 +34,11 @@ if (env.APPLE_PASSWORD !== env.APPLE_APP_SPECIFIC_PASSWORD) {
 }
 
 if (process.platform === 'darwin') {
+  const name = appleSigningName(env)
   const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], {
     encoding: 'utf8',
   })
-  if (identities.status !== 0 || !identities.stdout.includes(env.APPLE_SIGNING_IDENTITY)) {
+  if (identities.status !== 0 || !identities.stdout.includes(name)) {
     throw new Error('the configured Apple signing identity is not available in the login keychain')
   }
 }
