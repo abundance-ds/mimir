@@ -52,6 +52,15 @@ receipt = call('today_append', {'text': marker})
 assert marker in json.dumps(receipt), receipt
 wait(lambda: marker in json.dumps(call('mimir_state', {'include_content': True})), 'App saves and reads the daily note')
 
+meeting = call('meetings_prepare', {'title': 'Smoke meeting', 'workspace_path': str(root)})
+assert meeting and meeting.get('id') and meeting.get('title') == 'Smoke meeting', meeting
+agenda = '## Agenda\nTest the installed Scribe workbench.'
+saved = call('meetings_update', {'meeting_id': meeting['id'], 'notes': agenda,
+                                 'expected_notes_revision': meeting['notesRevision']})
+assert saved, 'Scribe could not save the test agenda'
+wait(lambda: (call('meetings_get', {'meeting_id': meeting['id']}) or {}).get('notes') == agenda,
+     'Scribe prepares a meeting and saves the agenda')
+
 # Try the editor and terminal through their normal keyboard shortcuts.
 ui_errors = []
 try:
@@ -71,6 +80,8 @@ run('osascript', '-e', 'tell application id "com.abundanceds.mimir" to quit', ch
 wait(lambda: run('pgrep', '-f', '^/Applications/Mimir.app/Contents/MacOS/').returncode == 1, 'App quits')
 open_app()
 wait(lambda: marker in json.dumps(call('mimir_state', {'include_content': True})), 'Saved note survives quit and relaunch')
+wait(lambda: (call('meetings_get', {'meeting_id': meeting['id']}) or {}).get('notes') == agenda,
+     'Scribe reloads the meeting agenda after relaunch')
 for error in ui_errors:
     print('UI check incomplete:', error, flush=True)
 if ui_errors:
