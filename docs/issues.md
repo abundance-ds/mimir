@@ -96,6 +96,11 @@ task scope.
   use the real xterm and installed Pi full-screen renderer; they do not establish
   WKWebView behavior. Contracts are in [activities.md](activities.md#terminal-links).
 
+- The published 0.5.2 app passed checks on a clean Mac for launch, relaunch,
+  file saves, terminal commands, and Scribe agenda persistence. Manual checks
+  remain for live recording, macOS permission prompts, and managed GitHub
+  operations that require sign-in. [Installed app test](https://github.com/abundance-ds/mimir/actions/runs/47331138829)
+
 - Release 0.4.1: CI, published-file digests, source manifest, update feed,
   macOS signature, and notarization checks passed. Installed-app launch,
   relaunch, file save, terminal, permissions, Scribe, and managed Git checks
