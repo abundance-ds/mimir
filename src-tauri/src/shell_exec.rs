@@ -518,8 +518,7 @@ mod exec_tests {
         // group) that inherits stdout/stderr and stays alive for 3s. The outer
         // shell times out after 100ms and must return promptly without blocking
         // for the grandchild's 3s lifetime.
-        let command =
-            "echo before-timeout; perl -MPOSIX -e 'POSIX::setsid(); sleep 3' & sleep 3";
+        let command = "echo before-timeout; perl -MPOSIX -e 'POSIX::setsid(); sleep 3' & sleep 3";
         let result = run(command, None, Some(100));
         assert!(result.timed_out);
         assert_eq!(result.exit_code, None);

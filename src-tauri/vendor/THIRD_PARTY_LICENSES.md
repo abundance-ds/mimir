@@ -5,7 +5,7 @@ Generated from `src-tauri/Cargo.lock`, `bun.lock`, and the reviewed
 Regenerate it together with `SBOM.spdx.json` using
 `bun run supply-chain:generate`.
 
-Inventory: 709 Cargo packages, 326 npm packages, and 9 reviewed embedded/downloadable assets.
+Inventory: 734 Cargo packages, 326 npm packages, and 9 reviewed embedded/downloadable assets.
 
 A license expression is accepted only when the policy contains a permitted
 choice. Unknown identifiers and expressions with no permitted choice fail the
@@ -15,15 +15,13 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | Component | Declared/concluded license | Registry or source | Locked checksum |
 |---|---|---|---|
 | cargo:adler2@2.0.1 | 0BSD OR MIT OR Apache-2.0 | https://crates.io/api/v1/crates/adler2/2.0.1/download | 320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa |
-| cargo:ahash@0.8.12 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ahash/0.8.12/download | 5a15f179cd60c4584b8a8c596927aadc462e27f2ca70c04e0071964a73ba7a75 |
 | cargo:aho-corasick@1.1.4 | Unlicense OR MIT | https://crates.io/api/v1/crates/aho-corasick/1.1.4/download | ddd31a130427c27518df266943a5308ed92d4b226cc639f5a8f1002816174301 |
-| cargo:alloc-no-stdlib@2.0.4 | BSD-3-Clause | https://crates.io/api/v1/crates/alloc-no-stdlib/2.0.4/download | cc7bb162ec39d46ab1ca8c77bf72e890535becd1751bb45f64c597edb4c8c6b3 |
-| cargo:alloc-stdlib@0.2.2 | BSD-3-Clause | https://crates.io/api/v1/crates/alloc-stdlib/0.2.2/download | 94fb8275041c72129eb51b7d0322c29b8387a0386127718b096429201a5d6ece |
+| cargo:alloc-no-stdlib@3.0.0 | BSD-3-Clause | https://crates.io/api/v1/crates/alloc-no-stdlib/3.0.0/download | c2fb6cfd47bf496ff64095c20eaba0c201404ee38714d4142fcfa1dc334fcc7a |
+| cargo:alloc-stdlib@0.3.0 | BSD-3-Clause | https://crates.io/api/v1/crates/alloc-stdlib/0.3.0/download | 0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1 |
 | cargo:alsa-sys@0.4.0 | MIT | https://crates.io/api/v1/crates/alsa-sys/0.4.0/download | ad7569085a265dd3f607ebecce7458eaab2132a84393534c95b18dcbc3f31e04 |
 | cargo:alsa@0.11.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/alsa/0.11.0/download | 812947049edcd670a82cd5c73c3661d2e58468577ba8489de58e1a73c04cbd5d |
 | cargo:android_system_properties@0.1.5 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/android_system_properties/0.1.5/download | 819e7219dbd41043ac279b19830f2efc897156490d7fd6ea916720117ee66311 |
 | cargo:anyhow@1.0.104 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/anyhow/1.0.104/download | 330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470 |
-| cargo:arbitrary@1.4.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/arbitrary/1.4.2/download | c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1 |
 | cargo:asn1-rs-derive@0.6.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/asn1-rs-derive/0.6.0/download | 3109e49b1e4909e9db6515a30c633684d68cdeaa252f215214cb4fa1a5bfee2c |
 | cargo:asn1-rs-impl@0.2.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/asn1-rs-impl/0.2.0/download | 7b18050c2cd6fe86c3a76584ef5e0baf286d038cda203eb6223df2cc413565f7 |
 | cargo:asn1-rs@0.7.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/asn1-rs/0.7.2/download | b7f43a50ac4fdca5df8e885c21b835997f0a1cdee65494a6847694a98652d9d8 |
@@ -46,8 +44,11 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:axum@0.8.9 | MIT | https://crates.io/api/v1/crates/axum/0.8.9/download | 31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90 |
 | cargo:base64@0.21.7 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/base64/0.21.7/download | 9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567 |
 | cargo:base64@0.22.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/base64/0.22.1/download | 72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6 |
+| cargo:base64@0.23.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/base64/0.23.1/download | ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5 |
 | cargo:bindgen@0.72.1 | BSD-3-Clause | https://crates.io/api/v1/crates/bindgen/0.72.1/download | 993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895 |
+| cargo:bit-set@0.11.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/bit-set/0.11.1/download | 56d87354e4229f54a44f7bf2435906a4656dba36026ab6eaca629a2c436a691c |
 | cargo:bit-set@0.8.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/bit-set/0.8.0/download | 08807e080ed7f9d5433fa9b275196cfc35414f66a0c79d864dc51a0d825231a3 |
+| cargo:bit-vec@0.10.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/bit-vec/0.10.2/download | 72503af1e72be411d74ca45cd6b309878fcb35354e252fc2a3a8bda3a97082a0 |
 | cargo:bit-vec@0.8.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/bit-vec/0.8.0/download | 5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7 |
 | cargo:bit-vec@0.9.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/bit-vec/0.9.1/download | b71798fca2c1fe1086445a7258a4bc81e6e49dcd24c8d0dd9a1e57395b603f51 |
 | cargo:bitflags@1.3.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/bitflags/1.3.2/download | bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a |
@@ -56,8 +57,8 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:block-buffer@0.12.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/block-buffer/0.12.1/download | d2f6c7dbe95a6ed67ad9f18e57daf93a2f034c524b99fd2b76d18fdfeb6660aa |
 | cargo:block2@0.6.2 | MIT | https://crates.io/api/v1/crates/block2/0.6.2/download | cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5 |
 | cargo:blocking@1.6.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/blocking/1.6.2/download | e83f8d02be6967315521be875afa792a316e28d57b5a2d401897e2a7921b7f21 |
-| cargo:brotli-decompressor@5.0.0 | BSD-3-Clause OR MIT | https://crates.io/api/v1/crates/brotli-decompressor/5.0.0/download | 874bb8112abecc98cbd6d81ea4fa7e94fb9449648c93cc89aa40c81c24d7de03 |
-| cargo:brotli@8.0.2 | BSD-3-Clause AND MIT | https://crates.io/api/v1/crates/brotli/8.0.2/download | 4bd8b9603c7aa97359dbd97ecf258968c95f3adddd6db2f7e7a5bef101c84560 |
+| cargo:brotli-decompressor@6.4.1 | BSD-3-Clause OR MIT | https://crates.io/api/v1/crates/brotli-decompressor/6.4.1/download | 50986a054f56ca3e15382f3c09abee2bf494c00311b238daae118a06bc1c15f1 |
+| cargo:brotli@9.1.3 | BSD-3-Clause AND MIT | https://crates.io/api/v1/crates/brotli/9.1.3/download | 9071f285ed78f04f37d675abaaef5de7689e2f30a216c8dc6795465d81910a13 |
 | cargo:bs58@0.5.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/bs58/0.5.1/download | bf88ba1141d185c399bee5288d850d63b8369520c1eafc32a0430b5b6c287bf4 |
 | cargo:bstr@1.13.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/bstr/1.13.0/download | 1f7dc094d718f2e1c1559ad110e27eeaae14a5465d3d56dd6dbd793079fbd530 |
 | cargo:bumpalo@3.20.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/bumpalo/3.20.3/download | 72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649 |
@@ -68,12 +69,12 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:cairo-sys-rs@0.18.2 | MIT | https://crates.io/api/v1/crates/cairo-sys-rs/0.18.2/download | 685c9fa8e590b8b3d678873528d83411db17242a73fccaed827770ea0fedda51 |
 | cargo:camino@1.2.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/camino/1.2.2/download | e629a66d692cb9ff1a1c664e41771b3dcaf961985a9774c0eb0bd1b51cf60a48 |
 | cargo:cargo_metadata@0.19.2 | MIT | https://crates.io/api/v1/crates/cargo_metadata/0.19.2/download | dd5eb614ed4c27c5d706420e4320fbe3216ab31fa1c33cd8246ac36dae4479ba |
-| cargo:cargo_toml@0.22.3 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/cargo_toml/0.22.3/download | 374b7c592d9c00c1f4972ea58390ac6b18cbb6ab79011f3bdc90a0b82ca06b77 |
+| cargo:cargo_toml@1.0.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/cargo_toml/1.0.1/download | 82f4b26e751e711a5302649417f2da046dce6391b2ea30a4820f37462314f0b9 |
 | cargo:cargo-platform@0.1.9 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cargo-platform/0.1.9/download | e35af189006b9c0f00a064685c727031e3ed2d8020f7ba284d78cc2671bd36ea |
 | cargo:cc@1.2.62 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cc/1.2.62/download | a1dce859f0832a7d088c4f1119888ab94ef4b5d6795d1ce05afb7fe159d79f98 |
 | cargo:cesu8@1.1.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/cesu8/1.1.0/download | 6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c |
 | cargo:cexpr@0.6.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/cexpr/0.6.0/download | 6fac387a98bb7c37292057cffc56d62ecb629900026402633ae9160df93a8766 |
-| cargo:cfb@0.7.3 | MIT | https://crates.io/api/v1/crates/cfb/0.7.3/download | d38f2da7a0a2c4ccf0065be06397cc26a81f4e528be095826eee9d4adbb8c60f |
+| cargo:cfb@0.14.0 | MIT | https://crates.io/api/v1/crates/cfb/0.14.0/download | a347dcabdae9c31b0825fd6a8bed285ec9c2acb89c47827126d52fa4f59cece3 |
 | cargo:cfg_aliases@0.2.1 | MIT | https://crates.io/api/v1/crates/cfg_aliases/0.2.1/download | 613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724 |
 | cargo:cfg-expr@0.15.8 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cfg-expr/0.15.8/download | d067ad48b8650848b989a59a86c6c36a995d02d2bf778d45c3c5d57bc2718f02 |
 | cargo:cfg-if@1.0.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cfg-if/1.0.4/download | 9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801 |
@@ -88,7 +89,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:combine@4.6.7 | MIT | https://crates.io/api/v1/crates/combine/4.6.7/download | ba5a308b75df32fe02788e748662718f03fde005016435c444eea572398219fd |
 | cargo:concurrent-queue@2.5.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/concurrent-queue/2.5.0/download | 4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973 |
 | cargo:const-oid@0.10.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/const-oid/0.10.2/download | a6ef517f0926dd24a1582492c791b6a4818a4d94e789a334894aa15b0d12f55c |
-| cargo:cookie@0.18.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cookie/0.18.1/download | 4ddef33a339a91ea89fb53151bd0a4689cfce27055c291dfa69945475d22c747 |
+| cargo:cookie@0.18.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/cookie/0.18.3/download | d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a |
 | cargo:core_detect@1.0.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/core_detect/1.0.0/download | 7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48 |
 | cargo:core-foundation-sys@0.8.7 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/core-foundation-sys/0.8.7/download | 773648b94d0e5d620f64f280777445740e61fe701025087ec8b57f45c791888b |
 | cargo:core-foundation@0.10.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/core-foundation/0.10.1/download | b2a6cd9ae233e7f62ba4e9353e81a88df7fc8a5987b8d445b4d90c879bd156f6 |
@@ -109,9 +110,11 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:crypto-common@0.1.7 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/crypto-common/0.1.7/download | 78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a |
 | cargo:crypto-common@0.2.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/crypto-common/0.2.2/download | ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453 |
 | cargo:cssparser-macros@0.6.1 | MPL-2.0 | https://crates.io/api/v1/crates/cssparser-macros/0.6.1/download | 13b588ba4ac1a99f7f2964d24b3d896ddc6bf847ee3855dbd4366f058cfcd331 |
+| cargo:cssparser-macros@0.7.1 | MPL-2.0 | https://crates.io/api/v1/crates/cssparser-macros/0.7.1/download | d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a |
 | cargo:cssparser@0.36.0 | MPL-2.0 | https://crates.io/api/v1/crates/cssparser/0.36.0/download | dae61cf9c0abb83bd659dab65b7e4e38d8236824c85f0f804f173567bda257d2 |
-| cargo:ctor-proc-macro@0.0.7 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/ctor-proc-macro/0.0.7/download | 52560adf09603e58c9a7ee1fe1dcb95a16927b17c127f0ac02d6e768a0e25bc1 |
-| cargo:ctor@0.8.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/ctor/0.8.0/download | 352d39c2f7bef1d6ad73db6f5160efcaed66d94ef8c6c573a8410c00bf909a98 |
+| cargo:cssparser@0.37.0 | MPL-2.0 | https://crates.io/api/v1/crates/cssparser/0.37.0/download | 8c9cdaae01d5ed7882b04d795e7f752f46ff52d2fa3b50a20d28c464510bba98 |
+| cargo:cssparser@0.38.0 | MPL-2.0 | https://crates.io/api/v1/crates/cssparser/0.38.0/download | 11119743ad110e8c1bdccd930d7f5c30c99e5fc76a7b63ec9807e84eef0c5f59 |
+| cargo:ctor@1.0.14 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/ctor/1.0.14/download | ea691ed9f36489d087419b8b2ba3ef27d89621380b4178c73e2445a379e4e0f4 |
 | cargo:darling_core@0.23.0 | MIT | https://crates.io/api/v1/crates/darling_core/0.23.0/download | 9865a50f7c335f53564bb694ef660825eb8610e0a53d3e11bf1b0d3df31e03b0 |
 | cargo:darling_macro@0.23.0 | MIT | https://crates.io/api/v1/crates/darling_macro/0.23.0/download | ac3984ec7bd6cfa798e62b4a642426a5be0e68f9401cfc2a01e3fa9ea2fcdb8d |
 | cargo:darling@0.23.0 | MIT | https://crates.io/api/v1/crates/darling/0.23.0/download | 25ae13da2f202d56bd7f91c25fba009e7717a1e4a1cc98a76d844b65ae912e9d |
@@ -120,7 +123,6 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:dbus@0.9.11 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/dbus/0.9.11/download | b942602992bb7acfd1f51c49811c58a610ef9181b6e66f3e519d79b540a3bf73 |
 | cargo:der-parser@10.0.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/der-parser/10.0.0/download | 07da5016415d5a3c4dd39b11ed26f915f52fc4e0dc197d87908bc916e51bc1a6 |
 | cargo:deranged@0.5.8 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/deranged/0.5.8/download | 7cd812cc2bc1d69d4764bd80df88b4317eaef9e773c75226407d9bc0876b211c |
-| cargo:derive_arbitrary@1.4.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/derive_arbitrary/1.4.2/download | 1e567bd82dcff979e4b03460c307b3cdc9e96fde3d73bed1496d2bc75d9dd62a |
 | cargo:derive_more-impl@2.1.1 | MIT | https://crates.io/api/v1/crates/derive_more-impl/2.1.1/download | 799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb |
 | cargo:derive_more@2.1.1 | MIT | https://crates.io/api/v1/crates/derive_more/2.1.1/download | d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134 |
 | cargo:digest@0.10.7 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/digest/0.10.7/download | 9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292 |
@@ -130,18 +132,18 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:dirs-sys@0.5.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/dirs-sys/0.5.0/download | e01a3366d27ee9890022452ee61b2b63a67e6f13f58900b651ff5665f0bb1fab |
 | cargo:dirs@4.0.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/dirs/4.0.0/download | ca3aa72a6f96ea37bbc5aa912f6788242832f75369bdfdadcb0e38423f100059 |
 | cargo:dirs@5.0.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/dirs/5.0.1/download | 44c45a9d03d6676652bcb5e724c7e988de1acad23a711b5217ab9cbecbec2225 |
-| cargo:dirs@6.0.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/dirs/6.0.0/download | c3e8aa94d75141228480295a7d0e7feb620b1a5ad9f12bc40be62411e38cce4e |
+| cargo:dirs@7.0.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/dirs/7.0.0/download | 8d57d423b3c82e89b9a24ca3091fee61f456a26edbd28d26c65906f4bc1dcd8f |
 | cargo:dispatch2@0.3.1 | Zlib OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/dispatch2/0.3.1/download | 1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38 |
 | cargo:displaydoc@0.2.5 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/displaydoc/0.2.5/download | 97369cbbc041bc366949bc74d34658d6cda5621039731c6310521892a3a20ae0 |
 | cargo:dlopen2_derive@0.4.3 | MIT | https://crates.io/api/v1/crates/dlopen2_derive/0.4.3/download | 0fbbb781877580993a8707ec48672673ec7b81eeba04cfd2310bd28c08e47c8f |
 | cargo:dlopen2@0.8.2 | MIT | https://crates.io/api/v1/crates/dlopen2/0.8.2/download | 5e2c5bd4158e66d1e215c49b837e11d62f3267b30c92f1d171c4d3105e3dc4d4 |
 | cargo:dom_query@0.27.0 | MIT | https://crates.io/api/v1/crates/dom_query/0.27.0/download | 521e380c0c8afb8d9a1e83a1822ee03556fc3e3e7dbc1fd30be14e37f9cb3f89 |
+| cargo:dom_query@0.28.0 | MIT | https://crates.io/api/v1/crates/dom_query/0.28.0/download | fac5fca71e65e94cc718a6e2af65d6e0f9c6027751c2aa562fbb5087fda639bc |
+| cargo:dom_query@0.30.0 | MIT | https://crates.io/api/v1/crates/dom_query/0.30.0/download | b35b4f772a1a8b88e5545a67c2d3a62a93d4edccc5a68f2145fe52e39c96d275 |
 | cargo:downcast-rs@1.2.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/downcast-rs/1.2.1/download | 75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2 |
 | cargo:dpi@0.1.2 | Apache-2.0 AND MIT | https://crates.io/api/v1/crates/dpi/0.1.2/download | d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76 |
 | cargo:dtoa-short@0.3.5 | MPL-2.0 | https://crates.io/api/v1/crates/dtoa-short/0.3.5/download | cd1511a7b6a56299bd043a9c167a6d2bfb37bf84a6dfceaba651168adfb43c87 |
 | cargo:dtoa@1.0.11 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/dtoa/1.0.11/download | 4c3cf4824e2d5f025c7b531afcb2325364084a16806f6d47fbc1f5fbd9960590 |
-| cargo:dtor-proc-macro@0.0.6 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/dtor-proc-macro/0.0.6/download | f678cf4a922c215c63e0de95eb1ff08a958a81d47e485cf9da1e27bf6305cfa5 |
-| cargo:dtor@0.3.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/dtor/0.3.0/download | f1057d6c64987086ff8ed0fd3fbf377a6b7d205cc7715868cd401705f715cbe4 |
 | cargo:dunce@1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 | https://crates.io/api/v1/crates/dunce/1.0.5/download | 92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813 |
 | cargo:dyn-clone@1.0.20 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/dyn-clone/1.0.20/download | d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555 |
 | cargo:earshot@1.2.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/earshot/1.2.1/download | 86b09710f15e995d175f80aa9101f37cd2bc12bb45593e7eac1809ab99acd1ab |
@@ -172,7 +174,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:foreign-types-macros@0.2.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/foreign-types-macros/0.2.3/download | 1a5c6c585bc94aaf2c7b51dd4c2ba22680844aba4c687be581871a6f518c5742 |
 | cargo:foreign-types-shared@0.3.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/foreign-types-shared/0.3.1/download | aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b |
 | cargo:foreign-types@0.5.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/foreign-types/0.5.0/download | d737d9aa519fb7b749cbc3b962edcf310a8dd1f4b67c91c4f83975dbdd17d965 |
-| cargo:form_urlencoded@1.2.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/form_urlencoded/1.2.2/download | cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf |
+| cargo:form_urlencoded@1.2.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/form_urlencoded/1.2.3/download | afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e |
 | cargo:fs_extra@1.3.0 | MIT | https://crates.io/api/v1/crates/fs_extra/1.3.0/download | 42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c |
 | cargo:fs2@0.4.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/fs2/0.4.3/download | 9564fc758e15025b46aa6643b1b77d047d1a56a1aea6e01002ac0c7026876213 |
 | cargo:fsevent-sys@4.1.0 | MIT | https://crates.io/api/v1/crates/fsevent-sys/4.1.0/download | 76ee7a02da4d231650c7cea31349b889be2f45ddb3ef3032d2ec8185f6313fd2 |
@@ -210,15 +212,16 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:gtk3-macros@0.18.2 | MIT | https://crates.io/api/v1/crates/gtk3-macros/0.18.2/download | 52ff3c5b21f14f0736fed6dcfc0bfb4225ebf5725f3c0209edeec181e4d73e9d |
 | cargo:half@2.7.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/half/2.7.1/download | 6ea2d84b969582b4b1864a92dc5d27cd2b77b622a8d79306834f1be5ba20d84b |
 | cargo:hashbrown@0.12.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/hashbrown/0.12.3/download | 8a9ee70c43aaf417c914396645a0fa852624801b24ebb7ae78fe8272889ac888 |
-| cargo:hashbrown@0.14.5 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/hashbrown/0.14.5/download | e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1 |
 | cargo:hashbrown@0.15.5 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/hashbrown/0.15.5/download | 9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1 |
 | cargo:hashbrown@0.17.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/hashbrown/0.17.1/download | ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a |
-| cargo:hashlink@0.9.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/hashlink/0.9.1/download | 6ba4ff7128dee98c7dc9794b6a411377e1404dba1c97deb8d1a55297bd25d8af |
+| cargo:hashlink@0.12.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/hashlink/0.12.2/download | a596f1b20ed2cc5ecac41a164aaebc7258057060f06c0cf7a2ba3991ee7990fb |
 | cargo:heck@0.4.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/heck/0.4.1/download | 95505c38b4572b2d910cecb0281560f54b440a19336cbbcb27bf6ce6adc6f5a8 |
 | cargo:heck@0.5.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/heck/0.5.0/download | 2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea |
 | cargo:hermit-abi@0.5.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/hermit-abi/0.5.2/download | fc0fef456e4baa96da950455cd02c081ca953b141298e41db3fc7e36b1da849c |
 | cargo:hex@0.4.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/hex/0.4.3/download | 7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70 |
 | cargo:html5ever@0.38.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/html5ever/0.38.0/download | 1054432bae2f14e0061e33d23402fbaa67a921d319d56adc6bcf887ddad1cbc2 |
+| cargo:html5ever@0.39.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/html5ever/0.39.0/download | 46a1761807faccc9a19e86944bbf40610014066306f96edcdedc2fb714bcb7b8 |
+| cargo:html5ever@0.40.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/html5ever/0.40.1/download | 456a1a377e608e555d22ddab27ac0114bc7a7b4199078108e34c2aeae6c9b130 |
 | cargo:http-body-util@0.1.3 | MIT | https://crates.io/api/v1/crates/http-body-util/0.1.3/download | b021d93e26becf5dc7e1b75b1bed1fd93124b374ceb73f43d4d4eafec896a64a |
 | cargo:http-body@1.0.1 | MIT | https://crates.io/api/v1/crates/http-body/1.0.1/download | 1efedce1fb8e6913f23e0c92de8e62cd5b772a67e7b3946df930a62566c93184 |
 | cargo:http@1.4.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/http/1.4.0/download | e3ba2a386d7f85a81f119ad7498ebe444d2e22c2af0b86b069416ace48b3311a |
@@ -230,7 +233,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:hyper@1.9.0 | MIT | https://crates.io/api/v1/crates/hyper/1.9.0/download | 6299f016b246a94207e63da54dbe807655bf9e00044f73ded42c3ac5305fbcca |
 | cargo:iana-time-zone-haiku@0.1.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/iana-time-zone-haiku/0.1.2/download | f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f |
 | cargo:iana-time-zone@0.1.65 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/iana-time-zone/0.1.65/download | e31bc9ad994ba00e440a8aa5c9ef0ec67d5cb5e5cb0cc7f8b744a35b389cc470 |
-| cargo:ico@0.5.0 | MIT | https://crates.io/api/v1/crates/ico/0.5.0/download | 3e795dff5605e0f04bff85ca41b51a96b83e80b281e96231bcaaf1ac35103371 |
+| cargo:ico@0.6.0 | MIT | https://crates.io/api/v1/crates/ico/0.6.0/download | d75e94d66081e4d8dcd098bd8dc5254800fea14a26389b298410158d834de167 |
 | cargo:icu_collections@2.2.0 | Unicode-3.0 | https://crates.io/api/v1/crates/icu_collections/2.2.0/download | 2984d1cd16c883d7935b9e07e44071dca8d917fd52ecc02c04d5fa0b5a3f191c |
 | cargo:icu_locale_core@2.2.0 | Unicode-3.0 | https://crates.io/api/v1/crates/icu_locale_core/2.2.0/download | 92219b62b3e2b4d88ac5119f8904c10f8f61bf7e95b640d25ba3075e6cac2c29 |
 | cargo:icu_normalizer_data@2.2.0 | Unicode-3.0 | https://crates.io/api/v1/crates/icu_normalizer_data/2.2.0/download | da3be0ae77ea334f4da67c12f149704f19f81d1adf7c51cf482943e84a2bad38 |
@@ -245,7 +248,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:ignore@0.4.31 | Unlicense OR MIT | https://crates.io/api/v1/crates/ignore/0.4.31/download | 7f8a7b8211e695a1d0cd91cace480d4d0bd57667ab10277cc412c5f7f4884f83 |
 | cargo:indexmap@1.9.3 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/indexmap/1.9.3/download | bd070e393353796e801d209ad339e89596eb4c8d430d18ede6a1cced8fafbd99 |
 | cargo:indexmap@2.14.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/indexmap/2.14.0/download | d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9 |
-| cargo:infer@0.19.0 | MIT | https://crates.io/api/v1/crates/infer/0.19.0/download | a588916bfdfd92e71cacef98a63d9b1f0d74d6599980d11894290e7ddefffcf7 |
+| cargo:infer@0.22.0 | MIT | https://crates.io/api/v1/crates/infer/0.22.0/download | f4200d433cbd5178df7797c9c2e75b348b728e39631cf14520d1e2fc424201f4 |
 | cargo:inotify-sys@0.1.8 | ISC | https://crates.io/api/v1/crates/inotify-sys/0.1.8/download | c033f80b2c113cdf91ab7a33faa9cbc014726dcad99880c8609af2a370edf37d |
 | cargo:inotify@0.11.4 | ISC | https://crates.io/api/v1/crates/inotify/0.11.4/download | 153be1941a183ec9ccd095ddbe17a8b8d435ef6c76e9e02451b933c3999af2c8 |
 | cargo:ioctl-rs@0.1.6 | MIT | https://crates.io/api/v1/crates/ioctl-rs/0.1.6/download | f7970510895cee30b3e9128319f2cefd4bde883a39f38baa279567ba3a7eb97d |
@@ -265,9 +268,9 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:jni@0.22.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/jni/0.22.4/download | 5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498 |
 | cargo:jobserver@0.1.34 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/jobserver/0.1.34/download | 9afb3de4395d6b3e67a780b6de64b51c978ecf11cb9a462c66be7d4ca9039d33 |
 | cargo:js-sys@0.3.99 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/js-sys/0.3.99/download | 142bc4740e452c1e57ade0cbc129f139c9093e354346f0872ef985f4f5cf5f11 |
-| cargo:json-patch@3.0.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/json-patch/3.0.1/download | 863726d7afb6bc2590eeff7135d923545e5e964f004c2ccf8716c25e70a86f08 |
-| cargo:jsonptr@0.6.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/jsonptr/0.6.3/download | 5dea2b27dd239b2556ed7a25ba842fe47fd602e7fc7433c2a8d6106d4d9edd70 |
-| cargo:keyboard-types@0.7.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/keyboard-types/0.7.0/download | b750dcadc39a09dbadd74e118f6dd6598df77fa01df0cfcdc52c28dece74528a |
+| cargo:json-patch@4.2.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/json-patch/4.2.0/download | 7421438de105a0827e44fadd05377727847d717c80ce29a229f85fd04c427b72 |
+| cargo:jsonptr@0.7.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/jsonptr/0.7.1/download | a5a3cc660ba5d72bce0b3bb295bf20847ccbb40fd423f3f05b61273672e561fe |
+| cargo:keyboard-types@0.8.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/keyboard-types/0.8.3/download | 0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d |
 | cargo:keyring@3.6.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/keyring/3.6.3/download | eebcc3aff044e5944a8fbaf69eb277d11986064cba30c468730e8b9909fb551c |
 | cargo:kqueue-sys@1.1.2 | MIT | https://crates.io/api/v1/crates/kqueue-sys/1.1.2/download | 07293a4e297ac234359b510362495713f75ea345d5307140414f20c69ffeb087 |
 | cargo:kqueue@1.2.0 | MIT | https://crates.io/api/v1/crates/kqueue/1.2.0/download | 273c0752728918e0ac4976f2b275b6fefb9ecd400585dec929419f3844cd87b5 |
@@ -281,8 +284,9 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:libloading@0.7.4 | ISC | https://crates.io/api/v1/crates/libloading/0.7.4/download | b67380fd3b2fbe7527a606e18729d21c6f3951633d0500574c4dc22d2d638b9f |
 | cargo:libloading@0.8.9 | ISC | https://crates.io/api/v1/crates/libloading/0.8.9/download | d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55 |
 | cargo:libredox@0.1.16 | MIT | https://crates.io/api/v1/crates/libredox/0.1.16/download | e02f3bb43d335493c96bf3fd3a321600bf6bd07ed34bc64118e9293bdffea46c |
-| cargo:libsqlite3-sys@0.30.1 | MIT | https://crates.io/api/v1/crates/libsqlite3-sys/0.30.1/download | 2e99fb7a497b1e3339bc746195567ed8d3e24945ecd636e3619d20b9de9e9149 |
-| cargo:libz-sys@1.1.28 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/libz-sys/1.1.28/download | fc3a226e576f50782b3305c5ccf458698f92798987f551c6a02efe8276721e22 |
+| cargo:libsqlite3-sys@0.39.1 | MIT | https://crates.io/api/v1/crates/libsqlite3-sys/0.39.1/download | 14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3 |
+| cargo:libz-sys@1.1.33 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/libz-sys/1.1.33/download | fee3f59f4321dab0c78d828942e7aa09d0bd8ad6e78a501977e6bf3d02938045 |
+| cargo:link-section@0.19.4 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/link-section/0.19.4/download | 4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c |
 | cargo:linux-raw-sys@0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/linux-raw-sys/0.12.1/download | 32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53 |
 | cargo:litemap@0.8.2 | Unicode-3.0 | https://crates.io/api/v1/crates/litemap/0.8.2/download | 92daf443525c4cce67b150400bc2316076100ce0b3686209eb8cf3c31612e6f0 |
 | cargo:lock_api@0.4.14 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/lock_api/0.4.14/download | 224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965 |
@@ -292,6 +296,8 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:mach2@0.5.0 | BSD-2-Clause OR MIT OR Apache-2.0 | https://crates.io/api/v1/crates/mach2/0.5.0/download | 6a1b95cd5421ec55b445b5ae102f5ea0e768de1f82bd3001e11f426c269c3aea |
 | cargo:mailparse@0.18.0 | 0BSD | https://crates.io/api/v1/crates/mailparse/0.18.0/download | 068d4f5d1083883b9e626051dc5bdaa321f5be01093e61ade3ee3ab44dafeadd |
 | cargo:markup5ever@0.38.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/markup5ever/0.38.0/download | 8983d30f2915feeaaab2d6babdd6bc7e9ed1a00b66b5e6d74df19aa9c0e91862 |
+| cargo:markup5ever@0.39.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/markup5ever/0.39.0/download | 7122d987ec5f704ee56f6e5b41a7d93722e9aae27ae07cafa4036c4d3f9757de |
+| cargo:markup5ever@0.40.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/markup5ever/0.40.0/download | 0ab3dc68ac4a0f5719e560136778c1ee716e296030d75dbd4484e37e39e3a842 |
 | cargo:matchit@0.8.4 | MIT AND BSD-3-Clause | https://crates.io/api/v1/crates/matchit/0.8.4/download | 47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3 |
 | cargo:memchr@2.8.0 | Unlicense OR MIT | https://crates.io/api/v1/crates/memchr/2.8.0/download | f8ca58f447f06ed17d5fc4043ce1b10dd205e060fb3ce5b979b8ed8e59ff3f79 |
 | cargo:memoffset@0.6.5 | MIT | https://crates.io/api/v1/crates/memoffset/0.6.5/download | 5aa361d4faea93603064a027415f07bd8e1d5c88c9fbf68bf56a285428fd79ce |
@@ -301,16 +307,17 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:mimir-meeting-detect@0.1.0 | MIT | first-party |  |
 | cargo:mimir@0.4.1 | NOASSERTION | first-party |  |
 | cargo:minimal-lexical@0.2.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/minimal-lexical/0.2.1/download | 68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a |
-| cargo:minisign-verify@0.2.5 | MIT | https://crates.io/api/v1/crates/minisign-verify/0.2.5/download | 22f9645cb765ea72b8111f36c522475d2daa0d22c957a9826437e97534bc4e9e |
+| cargo:minisign-verify@0.3.0 | MIT | https://crates.io/api/v1/crates/minisign-verify/0.3.0/download | 871285dc19d8d0ebe0eef3d0e99a205f2a71363b122632cbbfa4a6c370a960ce |
 | cargo:miniz_oxide@0.8.9 | MIT OR Zlib OR Apache-2.0 | https://crates.io/api/v1/crates/miniz_oxide/0.8.9/download | 1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316 |
 | cargo:mio@1.2.0 | MIT | https://crates.io/api/v1/crates/mio/1.2.0/download | 50b7e5b27aa02a74bac8c3f23f448f8d87ff11f92d3aac1a6ed369ee08cc56c1 |
-| cargo:muda@0.19.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/muda/0.19.2/download | 47a2e3dff89cd322c66647942668faee0a2b1f88ea6cbb4d374b4a8d7e92528c |
+| cargo:muda@0.20.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/muda/0.20.0/download | cca139e57da4383727f189e43e66e84fa372347027fc996f9f1a007ec0a37996 |
 | cargo:multiversion_no_op@1.0.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/multiversion_no_op/1.0.0/download | 743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d |
 | cargo:ndk-context@0.1.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ndk-context/0.1.1/download | 27b02d87554356db9e9a873add8782d4ea6e3e58ea071a9adb9a2e8ddb884a8b |
 | cargo:ndk-sys@0.6.0+11769913 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ndk-sys/0.6.0%2B11769913/download | ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873 |
 | cargo:ndk@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ndk/0.9.0/download | c3f42e7bbe13d351b6bead8286a43aac9534b82bd3cc43e47037f012ebfd62d4 |
 | cargo:new_debug_unreachable@1.0.6 | MIT | https://crates.io/api/v1/crates/new_debug_unreachable/1.0.6/download | 650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086 |
 | cargo:nix@0.25.1 | MIT | https://crates.io/api/v1/crates/nix/0.25.1/download | f346ff70e7dbfd675fe90590b92d59ef2de15a8779ae305ebcbfd3f0caf59be4 |
+| cargo:nix@0.31.3 | MIT | https://crates.io/api/v1/crates/nix/0.31.3/download | cf20d2fde8ff38632c426f1165ed7436270b44f199fc55284c38276f9db47c3d |
 | cargo:nom@7.1.3 | MIT | https://crates.io/api/v1/crates/nom/7.1.3/download | d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a |
 | cargo:notify-rust@4.18.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/notify-rust/4.18.0/download | c5b4c1b4f2aa9f25f63a7a49d3dd0ed567b3670da15330a66b29434be899b891 |
 | cargo:notify-types@2.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/notify-types/2.1.0/download | 42b8cfee0e339a0337359f3c88165702ac6e600dc01c0cc9579a92d62b08477a |
@@ -363,22 +370,26 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:pem@3.0.6 | MIT | https://crates.io/api/v1/crates/pem/3.0.6/download | 1d30c53c26bc5b31a98cd02d20f25a7c8567146caf63ed593a9d87b2775291be |
 | cargo:percent-encoding@2.3.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/percent-encoding/2.3.2/download | 9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220 |
 | cargo:phf_codegen@0.13.1 | MIT | https://crates.io/api/v1/crates/phf_codegen/0.13.1/download | 49aa7f9d80421bca176ca8dbfebe668cc7a2684708594ec9f3c0db0805d5d6e1 |
+| cargo:phf_codegen@0.14.0 | MIT | https://crates.io/api/v1/crates/phf_codegen/0.14.0/download | 41b585a510fb76fdebead6897982ef2a03a21d8e6cbcca904999742a4afc6ffe |
 | cargo:phf_generator@0.11.3 | MIT | https://crates.io/api/v1/crates/phf_generator/0.11.3/download | 3c80231409c20246a13fddb31776fb942c38553c51e871f8cbd687a4cfb5843d |
 | cargo:phf_generator@0.13.1 | MIT | https://crates.io/api/v1/crates/phf_generator/0.13.1/download | 135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737 |
+| cargo:phf_generator@0.14.0 | MIT | https://crates.io/api/v1/crates/phf_generator/0.14.0/download | aeb62e0959d5a1bebc965f4d15d9e2b7cea002b6b0f5ba8cde6cc26738467100 |
 | cargo:phf_macros@0.11.3 | MIT | https://crates.io/api/v1/crates/phf_macros/0.11.3/download | f84ac04429c13a7ff43785d75ad27569f2951ce0ffd30a3321230db2fc727216 |
 | cargo:phf_macros@0.13.1 | MIT | https://crates.io/api/v1/crates/phf_macros/0.13.1/download | 812f032b54b1e759ccd5f8b6677695d5268c588701effba24601f6932f8269ef |
+| cargo:phf_macros@0.14.0 | MIT | https://crates.io/api/v1/crates/phf_macros/0.14.0/download | 5fa8d0ca26d424d27630da600c6624696e7dec8bf7b3b492b383c5dc49e5e085 |
 | cargo:phf_shared@0.11.3 | MIT | https://crates.io/api/v1/crates/phf_shared/0.11.3/download | 67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5 |
 | cargo:phf_shared@0.12.1 | MIT | https://crates.io/api/v1/crates/phf_shared/0.12.1/download | 06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981 |
 | cargo:phf_shared@0.13.1 | MIT | https://crates.io/api/v1/crates/phf_shared/0.13.1/download | e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266 |
+| cargo:phf_shared@0.14.0 | MIT | https://crates.io/api/v1/crates/phf_shared/0.14.0/download | c6fd9027e2d9319be6349febd1db4e8d02aa544921200c9b777720ac34a3aa89 |
 | cargo:phf@0.11.3 | MIT | https://crates.io/api/v1/crates/phf/0.11.3/download | 1fd6780a80ae0c52cc120a26a1a42c1ae51b247a253e4e06113d23d2c2edd078 |
 | cargo:phf@0.12.1 | MIT | https://crates.io/api/v1/crates/phf/0.12.1/download | 913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7 |
 | cargo:phf@0.13.1 | MIT | https://crates.io/api/v1/crates/phf/0.13.1/download | c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf |
+| cargo:phf@0.14.0 | MIT | https://crates.io/api/v1/crates/phf/0.14.0/download | 010378780309880b08997fae13be7834dba947d36393bd372f2b1556deb2a2f6 |
 | cargo:pin-project-lite@0.2.17 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/pin-project-lite/0.2.17/download | a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd |
 | cargo:pin-utils@0.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/pin-utils/0.1.0/download | 8b870d8c151b6f2fb93e84a13146138f05d02ed11c7e7c54f8826aaaf7c9f184 |
 | cargo:piper@0.2.5 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/piper/0.2.5/download | c835479a4443ded371d6c535cbfd8d31ad92c5d23ae9770a61bc155e4992a3c1 |
 | cargo:pkg-config@0.3.33 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/pkg-config/0.3.33/download | 19f132c84eca552bf34cab8ec81f1c1dcc229b811638f9d283dceabe58c5569e |
 | cargo:plist@1.10.0 | MIT | https://crates.io/api/v1/crates/plist/1.10.0/download | 7da1d65da6dd5d1e44199ac0f58712d241c0f439f80adea8924d832384087f85 |
-| cargo:png@0.17.16 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/png/0.17.16/download | 82151a2fc869e011c153adc57cf2789ccb8d9906ce52c0b39a6b5697749d7526 |
 | cargo:png@0.18.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/png/0.18.1/download | 60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61 |
 | cargo:polling@3.11.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/polling/3.11.0/download | 5d0e4f59085d47d8241c88ead0f274e8a0cb551f3625263c05eb8dd897c34218 |
 | cargo:portable-atomic-util@0.2.7 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/portable-atomic-util/0.2.7/download | c2a106d1259c23fac8e543272398ae0e3c0b8d33c88ed73d0cc71b0f1d902618 |
@@ -396,11 +407,11 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:proc-macro-error@1.0.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/proc-macro-error/1.0.4/download | da25490ff9892aab3fcf7c36f08cfb902dd3e71ca0f9f9517bea02a73a5ce38c |
 | cargo:proc-macro2@1.0.106 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/proc-macro2/1.0.106/download | 8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934 |
 | cargo:proptest@1.11.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/proptest/1.11.0/download | 4b45fcc2344c680f5025fe57779faef368840d0bd1f42f216291f0dc4ace4744 |
-| cargo:pulldown-cmark@0.13.4 | MIT | https://crates.io/api/v1/crates/pulldown-cmark/0.13.4/download | e9f068eba8e7071c5f9511831b44f32c740d5adf574e990f946ddb53db2f314e |
+| cargo:pulldown-cmark@0.13.6 | MIT | https://crates.io/api/v1/crates/pulldown-cmark/0.13.6/download | 3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b |
 | cargo:quick-error@1.2.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quick-error/1.2.3/download | a1d01941d82fa2ab50be1e79e6714289dd7cde78eba4c074bc5a4374f650dfe0 |
 | cargo:quick-xml@0.41.0 | MIT | https://crates.io/api/v1/crates/quick-xml/0.41.0/download | e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1 |
-| cargo:quinn-proto@0.11.15 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quinn-proto/0.11.15/download | 4fcb935c5bec503c2f0e306bdd3e58bb9029dcb14fa8d9ac76e3a5256ac0763e |
-| cargo:quinn-udp@0.5.14 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quinn-udp/0.5.14/download | addec6a0dcad8a8d96a771f815f0eaf55f9d1805756410b39f5fa81332574cbd |
+| cargo:quinn-proto@0.11.19 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quinn-proto/0.11.19/download | 0e750cca55fe4f0439a15d0bb529da9651e79993e8e72c61a899a36d462befbe |
+| cargo:quinn-udp@0.5.16 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quinn-udp/0.5.16/download | af66907df18639dcf4db56ca65490cabc4b27a97dbadd96f2926cca73298f016 |
 | cargo:quinn@0.11.9 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quinn/0.11.9/download | b9e20a958963c291dc322d98411f541009df2ced7b5a4f2bd52337638cfccf20 |
 | cargo:quote@1.0.45 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/quote/1.0.45/download | 41f2619966050689382d2b44f664f4bc593e129785a36d6ee376ddf37259b924 |
 | cargo:quoted_printable@0.5.2 | 0BSD | https://crates.io/api/v1/crates/quoted_printable/0.5.2/download | 478e0585659a122aa407eb7e3c0e1fa51b1d8a870038bd29f0cf4a8551eea972 |
@@ -410,6 +421,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:rand_core@0.10.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rand_core/0.10.1/download | 63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69 |
 | cargo:rand_core@0.6.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rand_core/0.6.4/download | ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c |
 | cargo:rand_core@0.9.5 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rand_core/0.9.5/download | 76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c |
+| cargo:rand_pcg@0.10.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rand_pcg/0.10.3/download | eb95882a1e14462c69aea9984bb261293ccfe6022ef8de0eda18bd5afb0052df |
 | cargo:rand_xorshift@0.4.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rand_xorshift/0.4.0/download | 513962919efc330f829edb2535844d1b912b0fbe2ca165d613e4e8788bb05a5a |
 | cargo:rand@0.10.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rand/0.10.2/download | c7f5fa3a058cd35567ef9bfa5e75732bee0f9e4c55fa90477bef2dfcdbc4be80 |
 | cargo:rand@0.8.7 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rand/0.8.7/download | 22f6172bdec972074665ed81ed53b71da00bfc44b65a753cfde883ec4c702a1a |
@@ -429,7 +441,8 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:rfd@0.16.0 | MIT | https://crates.io/api/v1/crates/rfd/0.16.0/download | a15ad77d9e70a92437d8f74c35d99b4e4691128df018833e99f90bcd36152672 |
 | cargo:ring@0.17.14 | Apache-2.0 AND ISC | https://crates.io/api/v1/crates/ring/0.17.14/download | a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7 |
 | cargo:ringbuf@0.5.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ringbuf/0.5.2/download | 0b123165531e325df9079f56c036f2da4103a5d5abfef9e2fda4b9c34d1ef7aa |
-| cargo:rusqlite@0.32.1 | MIT | https://crates.io/api/v1/crates/rusqlite/0.32.1/download | 7753b721174eb8ff87a9a0e799e2d7bc3749323e773db92e0984debb00019d6e |
+| cargo:rsqlite-vfs@0.2.0 | MIT | https://crates.io/api/v1/crates/rsqlite-vfs/0.2.0/download | 353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7 |
+| cargo:rusqlite@0.41.1 | MIT | https://crates.io/api/v1/crates/rusqlite/0.41.1/download | da9bba6f3506135e120a6586df05be18b48d18896600646a4bec8f993d91a594 |
 | cargo:rustc_version@0.4.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rustc_version/0.4.1/download | cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92 |
 | cargo:rustc-hash@2.1.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/rustc-hash/2.1.2/download | 94300abf3f1ae2e2b8ffb7b58043de3d399c73fa6f4b73826402a5c457614dbe |
 | cargo:rusticata-macros@4.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rusticata-macros/4.1.0/download | faf0c4a6ece9950b9abdb62b1cfcf2a68b3b67a10ba445b3bb85be2a293d0632 |
@@ -438,8 +451,8 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:rustls-pki-types@1.14.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rustls-pki-types/1.14.1/download | 30a7197ae7eb376e574fe940d068c30fe0462554a3ddbe4eca7838e049c937a9 |
 | cargo:rustls-platform-verifier-android@0.1.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rustls-platform-verifier-android/0.1.1/download | f87165f0995f63a9fbeea62b64d10b4d9d8e78ec6d7d51fb2125fda7bb36788f |
 | cargo:rustls-platform-verifier@0.7.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rustls-platform-verifier/0.7.0/download | 26d1e2536ce4f35f4846aa13bff16bd0ff40157cdb14cc056c7b14ba41233ba0 |
-| cargo:rustls-webpki@0.103.15 | ISC | https://crates.io/api/v1/crates/rustls-webpki/0.103.15/download | f3c3cf1d8b1e7d4927e2d154c3fcb02979afb9939629c62cd9048d4f07b60ac2 |
-| cargo:rustls@0.23.45 | Apache-2.0 OR ISC OR MIT | https://crates.io/api/v1/crates/rustls/0.23.45/download | 0d41d731c7d2f962d1ccc364cec258de3c0e93b38c2fb3ba97ac74513048d634 |
+| cargo:rustls-webpki@0.103.17 | ISC | https://crates.io/api/v1/crates/rustls-webpki/0.103.17/download | e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5 |
+| cargo:rustls@0.23.48 | Apache-2.0 OR ISC OR MIT | https://crates.io/api/v1/crates/rustls/0.23.48/download | 86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8 |
 | cargo:rustversion@1.0.22 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rustversion/1.0.22/download | b39cdef0fa800fc44525c84ccb54a029961a8215f9619753635a9c0d2538d46d |
 | cargo:rusty-fork@0.3.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rusty-fork/0.3.1/download | cc6bf79ff24e648f6da1f8d1f011e9cac26491b619e6b9280f2b47f1774e6ee2 |
 | cargo:ryu@1.0.23 | Apache-2.0 OR BSL-1.0 | https://crates.io/api/v1/crates/ryu/1.0.23/download | 9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f |
@@ -454,6 +467,8 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:security-framework@2.11.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/security-framework/2.11.1/download | 897b2245f0b511c87893af39b033e5ca9cce68824c4d7e7630b5a1d339658d02 |
 | cargo:security-framework@3.7.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/security-framework/3.7.0/download | b7f4bc775c73d9a02cde8bf7b2ec4c9d12743edf609006c7facc23998404cd1d |
 | cargo:selectors@0.36.1 | MPL-2.0 | https://crates.io/api/v1/crates/selectors/0.36.1/download | c5d9c0c92a92d33f08817311cf3f2c29a3538a8240e94a6a3c622ce652d7e00c |
+| cargo:selectors@0.38.0 | MPL-2.0 | https://crates.io/api/v1/crates/selectors/0.38.0/download | 8adfa1c298912827b8a28b223b3b874357397ae706e6190acd9bf28cee99114d |
+| cargo:selectors@0.41.0 | MPL-2.0 | https://crates.io/api/v1/crates/selectors/0.41.0/download | 8322aebea94a6cc288ff884e8a49bdbceef60206c400c6c46d22e62fc4fd91a6 |
 | cargo:semver@1.0.28 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/semver/1.0.28/download | 8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd |
 | cargo:serde_core@1.0.228 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_core/1.0.228/download | 41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad |
 | cargo:serde_derive_internals@0.29.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_derive_internals/0.29.1/download | 18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711 |
@@ -476,8 +491,10 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:serialize-to-javascript-impl@0.1.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serialize-to-javascript-impl/0.1.2/download | 772ee033c0916d670af7860b6e1ef7d658a4629a6d0b4c8c3e67f09b3765b75d |
 | cargo:serialize-to-javascript@0.1.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serialize-to-javascript/0.1.2/download | 04f3666a07a197cdb77cdf306c32be9b7f598d7060d50cfd4d5aa04bfd92f6c5 |
 | cargo:servo_arc@0.4.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/servo_arc/0.4.3/download | 170fb83ab34de17dc69aa7c67482b22218ddb85da56546f9bd6b929e32a05930 |
+| cargo:servo_arc@0.5.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/servo_arc/0.5.0/download | b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198 |
 | cargo:sha1@0.11.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/sha1/0.11.0/download | aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214 |
 | cargo:sha2@0.10.9 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/sha2/0.10.9/download | a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283 |
+| cargo:sha2@0.11.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/sha2/0.11.3/download | 820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c |
 | cargo:shared_library@0.1.9 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/shared_library/0.1.9/download | 5a9e7e0f2bfae24d8a5b5a66c5b257a83c7412304311512a0c054cd5e619da11 |
 | cargo:shell-words@1.1.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/shell-words/1.1.1/download | dc6fe69c597f9c37bfeeeeeb33da3530379845f10be461a66d16d03eca2ded77 |
 | cargo:shlex@1.3.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/shlex/1.3.0/download | 0fda2ff0d084019ba4d7c6f371c95d8fd75ce3524c3cb8fb653a3023f6323e64 |
@@ -492,24 +509,31 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:softbuffer@0.4.8 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/softbuffer/0.4.8/download | aac18da81ebbf05109ab275b157c22a653bb3c12cf884450179942f81bcbf6c3 |
 | cargo:soup3-sys@0.5.0 | MIT | https://crates.io/api/v1/crates/soup3-sys/0.5.0/download | 7ebe8950a680a12f24f15ebe1bf70db7af98ad242d9db43596ad3108aab86c27 |
 | cargo:soup3@0.5.0 | MIT | https://crates.io/api/v1/crates/soup3/0.5.0/download | 471f924a40f31251afc77450e781cb26d55c0b650842efafc9c6cbd2f7cc4f9f |
+| cargo:sqlite-wasm-rs@0.6.3 | MIT | https://crates.io/api/v1/crates/sqlite-wasm-rs/0.6.3/download | a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867 |
 | cargo:stable_deref_trait@1.2.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/stable_deref_trait/1.2.1/download | 6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596 |
+| cargo:static_vcruntime@3.0.0 | MIT OR Apache-2.0 OR Zlib | https://crates.io/api/v1/crates/static_vcruntime/3.0.0/download | ff7589a1859b09232522bb9edf076ca7fcf14ded96685d3fa629db73023ffbb7 |
+| cargo:string_cache_codegen@0.11.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/string_cache_codegen/0.11.2/download | 928dcdf75e47626b3617a976ec205d9f057584c371c1f23b782129268d0e6edc |
 | cargo:string_cache_codegen@0.6.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/string_cache_codegen/0.6.1/download | 585635e46db231059f76c5849798146164652513eb9e8ab2685939dd90f29b69 |
+| cargo:string_cache@0.11.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/string_cache/0.11.0/download | ffa8a5dbe8b3f0bbe29d4c3225daafaeead63afdc1b65fc4c01a1384166038e6 |
 | cargo:string_cache@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/string_cache/0.9.0/download | a18596f8c785a729f2819c0f6a7eae6ebeebdfffbfe4214ae6b087f690e31901 |
 | cargo:strsim@0.11.1 | MIT | https://crates.io/api/v1/crates/strsim/0.11.1/download | 7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f |
 | cargo:subtle@2.6.1 | BSD-3-Clause | https://crates.io/api/v1/crates/subtle/2.6.1/download | 13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292 |
-| cargo:swift-rs@1.0.7 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/swift-rs/1.0.7/download | 4057c98e2e852d51fdcfca832aac7b571f6b351ad159f9eda5db1655f8d0c4d7 |
+| cargo:swift-rs@1.0.9 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/swift-rs/1.0.9/download | cefd87076fd385308ee4aff597256c902f1fbb4d031de1558efc12f8ffefadd9 |
 | cargo:syn@1.0.109 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/syn/1.0.109/download | 72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237 |
 | cargo:syn@2.0.117 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/syn/2.0.117/download | e665b8803e7b1d2a727f4023456bbbbe74da67099c585258af0ad9c5013b9b99 |
+| cargo:syn@3.0.10 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/syn/3.0.10/download | 4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79 |
 | cargo:sync_wrapper@1.0.2 | Apache-2.0 | https://crates.io/api/v1/crates/sync_wrapper/1.0.2/download | 0bf256ce5efdfa370213c1dabab5935a12e49f2c58d15e9eac2870d3b4f27263 |
 | cargo:synstructure@0.13.2 | MIT | https://crates.io/api/v1/crates/synstructure/0.13.2/download | 728a70f3dbaf5bab7f0c4b1ac8d7ae5ea60a4b5549c8a5914361c99147a709d2 |
+| cargo:system-configuration-sys@0.6.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/system-configuration-sys/0.6.0/download | 8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4 |
+| cargo:system-configuration@0.7.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/system-configuration/0.7.0/download | a13f3d0daba03132c0aa9767f98351b3488edc2c100cda2d2ec2b04f3d8d3c8b |
 | cargo:system-deps@6.2.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/system-deps/6.2.2/download | a3e535eb8dded36d55ec13eddacd30dec501792ff23a0b1682c38601b8cf2349 |
-| cargo:tao-macros@0.1.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tao-macros/0.1.3/download | f4e16beb8b2ac17db28eab8bca40e62dbfbb34c0fcdc6d9826b11b7b5d047dfd |
-| cargo:tao@0.35.3 | Apache-2.0 | https://crates.io/api/v1/crates/tao/0.35.3/download | d1c93047acf68669466a34690ac58cca7010bd1b201e1ec86f1fd0a75d3dd4a9 |
+| cargo:tao-macros@0.1.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tao-macros/0.1.4/download | 5f7eeb6d99155545da6150a1795945f16ac9c178deb2a5f2e74d776107bd5849 |
+| cargo:tao@0.37.3 | Apache-2.0 | https://crates.io/api/v1/crates/tao/0.37.3/download | 02ca9c0ce2a2fd70dc4ef4449ca5e8d30e6fa0db111cd8008594602a06a68371 |
 | cargo:tar@0.4.46 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tar/0.4.46/download | 3f6221d9a6003c78398e3b239969f352578258df48c8eb051caadae0015bc840 |
 | cargo:target-lexicon@0.12.16 | Apache-2.0 WITH LLVM-exception | https://crates.io/api/v1/crates/target-lexicon/0.12.16/download | 61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1 |
-| cargo:tauri-build@2.6.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-build/2.6.2/download | 4aa1f9055fc23919a54e4e125052bed16ed04aef0487086e758fe01a67b451c7 |
-| cargo:tauri-codegen@2.6.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-codegen/2.6.2/download | e4a0319528a025a38c4078e7dae2c446f4e63620ddb0659a643ede1cb38f90e9 |
-| cargo:tauri-macros@2.6.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-macros/2.6.2/download | ae6cb4e3896c21d2f6da5b31251d2faea0153bba56ed0e970f918115dbee4924 |
+| cargo:tauri-build@2.7.6 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-build/2.7.6/download | 73d80784e874fa117b9b00a6680cf2f9b8a51bbd14406bea980cf8f328b00646 |
+| cargo:tauri-codegen@2.7.6 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-codegen/2.7.6/download | c5dc6caab4da5646f57648f39b794bae118f0dd4a4305eeb8c892966171f4852 |
+| cargo:tauri-macros@2.7.6 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-macros/2.7.6/download | 2831c5da8603a96b1efc0b650c2cb6decc69b6cda257d815fe70c7f5be53818e |
 | cargo:tauri-plugin-autostart@2.5.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin-autostart/2.5.1/download | 459383cebc193cdd03d1ba4acc40f2c408a7abce419d64bdcd2d745bc2886f70 |
 | cargo:tauri-plugin-dialog@2.7.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin-dialog/2.7.1/download | 65981abb771e74e571a38196c3baa11c459379164791eba0e67abc1a5fac9884 |
 | cargo:tauri-plugin-fs@2.5.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin-fs/2.5.1/download | b7ecc274121aca0c036a2b42d1cbe83d368d348f54e0bb8a735c2b1548e8f371 |
@@ -517,21 +541,21 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:tauri-plugin-opener@2.5.4 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin-opener/2.5.4/download | 17e1bea14edce6b793a04e2417e3fd924b9bc4faae83cdee7d714156cceeed29 |
 | cargo:tauri-plugin-process@2.3.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin-process/2.3.1/download | d55511a7bf6cd70c8767b02c97bf8134fa434daf3926cfc1be0a0f94132d165a |
 | cargo:tauri-plugin-single-instance@2.4.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin-single-instance/2.4.2/download | 5c8f29386f5e9fdc699182388a33ee80a56de436d91b67459e86afef426282af |
-| cargo:tauri-plugin-updater@2.10.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin-updater/2.10.1/download | 806d9dac662c2e4594ff03c647a552f2c9bd544e7d0f683ec58f872f952ce4af |
-| cargo:tauri-plugin@2.6.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin/2.6.2/download | e126abc9e84e35cdfd01596140a73a1850cdb0df0a23acf0185776c30b469a6e |
-| cargo:tauri-runtime-wry@2.11.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-runtime-wry/2.11.2/download | b83849ee63ecb27a8e8d0fe51915ca215076914aca43f96db1179f0f415f6cd9 |
-| cargo:tauri-runtime@2.11.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-runtime/2.11.2/download | 48222d7116c8807eaa6fe2f372e023fae125084e61e6eca6d70b7961cdf129ef |
-| cargo:tauri-utils@2.9.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-utils/2.9.2/download | 092379df9a707631978e6c56b1bc2401d387f01e2d4a3c123360d167bbb9aa95 |
+| cargo:tauri-plugin-updater@2.14.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin-updater/2.14.1/download | d957abbcb3f9f6c76d22a3a0f012f30880640d0bccb5634d2b12a9937e4c872b |
+| cargo:tauri-plugin@2.7.4 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-plugin/2.7.4/download | 6c18076d9b04211cb4899387aab97497e8edd0d02cd21710623afcdde27145d1 |
+| cargo:tauri-runtime-wry@2.12.5 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-runtime-wry/2.12.5/download | b8c14a025255cc9816d401635035075b09b6cc9973b7b8fd7b8fcb8753f30f92 |
+| cargo:tauri-runtime@2.12.4 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-runtime/2.12.4/download | 60c2b14bd5265b63993cdc34ad526fb836e0fd0cf64a4634a895db0784844d5e |
+| cargo:tauri-utils@2.10.4 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri-utils/2.10.4/download | 28d1d33d4453c5df0bf1672dbc7ada69d8ed74f56a4316d964a4aa73d4ecd3ad |
 | cargo:tauri-winres@0.3.6 | MIT | https://crates.io/api/v1/crates/tauri-winres/0.3.6/download | cc65d45c68858bfe420dd29e834b5d15dbecf8a07a8a16cf4d532c7b1f69d4b6 |
 | cargo:tauri-winrt-notification@0.7.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tauri-winrt-notification/0.7.3/download | 9ed071c670382e85fc2f48ae706492d8c338f4f89bf72520d32f8abfe880aade |
-| cargo:tauri@2.11.2 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri/2.11.2/download | 437404997acf375d85f1177afa7e11bb971f274ed6a7b83a2a3e339015f4cc28 |
+| cargo:tauri@2.12.7 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/tauri/2.12.7/download | 30fbfbb9dc9a2697b0e96d909ddc295fb18d2d82a58ed542ab8d9eba2edbe6da |
 | cargo:tempfile@3.27.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tempfile/3.27.0/download | 32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd |
 | cargo:tendril@0.5.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tendril/0.5.0/download | c4790fc369d5a530f4b544b094e31388b9b3a37c0f4652ade4505945f5660d24 |
 | cargo:termios@0.2.2 | MIT | https://crates.io/api/v1/crates/termios/0.2.2/download | d5d9cf598a6d7ce700a4e6a9199da127e6819a61e64b68609683cc9a01b5683a |
 | cargo:thiserror-impl@1.0.69 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/thiserror-impl/1.0.69/download | 4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1 |
-| cargo:thiserror-impl@2.0.18 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/thiserror-impl/2.0.18/download | ebc4ee7f67670e9b64d05fa4253e753e016c6c95ff35b89b7941d6b856dec1d5 |
+| cargo:thiserror-impl@2.0.21 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/thiserror-impl/2.0.21/download | fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524 |
 | cargo:thiserror@1.0.69 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/thiserror/1.0.69/download | b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52 |
-| cargo:thiserror@2.0.18 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/thiserror/2.0.18/download | 4288b5bcbc7920c07a1149a35cf9590a2aa808e0bc1eafaade0b80947865fbc4 |
+| cargo:thiserror@2.0.21 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/thiserror/2.0.21/download | 09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e |
 | cargo:time-core@0.1.8 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/time-core/0.1.8/download | 7694e1cfe791f8d31026952abf09c69ca6f6fa4e1a1229e18988f06a04a12dca |
 | cargo:time-macros@0.2.27 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/time-macros/0.2.27/download | 2e70e4c5a0e0a8a4823ad65dfe1a6930e4f4d756dcd9dd7939022b5e8c501215 |
 | cargo:time@0.3.47 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/time/0.3.47/download | 743bd48c283afc0388f9b8827b976905fb217ad9e647fae3a379a9283c4def2c |
@@ -544,7 +568,6 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:tokio-util@0.7.18 | MIT | https://crates.io/api/v1/crates/tokio-util/0.7.18/download | 9ae9cec805b01e8fc3fd2fe289f89149a9b66dd16786abd8b19cfa7b48cb0098 |
 | cargo:tokio@1.52.3 | MIT | https://crates.io/api/v1/crates/tokio/1.52.3/download | 8fc7f01b389ac15039e4dc9531aa973a135d7a4135281b12d7c1bc79fd57fffe |
 | cargo:toml_datetime@0.6.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml_datetime/0.6.3/download | 7cda73e2f1397b1262d6dfdcef8aafae14d1de7748d66822d3bfeeb6d03e5e4b |
-| cargo:toml_datetime@0.7.5+spec-1.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml_datetime/0.7.5%2Bspec-1.1.0/download | 92e1cfed4a3038bc5a127e35a2d360f145e1f4b971b551a2ba5fd7aedf7e1347 |
 | cargo:toml_datetime@1.1.1+spec-1.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml_datetime/1.1.1%2Bspec-1.1.0/download | 3165f65f62e28e0115a00b2ebdd37eb6f3b641855f9d636d3cd4103767159ad7 |
 | cargo:toml_edit@0.19.15 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml_edit/0.19.15/download | 1b5bb770da30e5cbfde35a2d7b9b8a2c4b8ef89548a7a6aeab5c9a576e3e7421 |
 | cargo:toml_edit@0.20.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml_edit/0.20.2/download | 396e4d48bbb2b7554c944bde63101b5ae446cff6ec4a24227428f15eb72ef338 |
@@ -552,7 +575,6 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:toml_parser@1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml_parser/1.1.2%2Bspec-1.1.0/download | a2abe9b86193656635d2411dc43050282ca48aa31c2451210f4202550afb7526 |
 | cargo:toml_writer@1.1.1+spec-1.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml_writer/1.1.1%2Bspec-1.1.0/download | 756daf9b1013ebe47a8776667b466417e2d4c5679d441c26230efd9ef78692db |
 | cargo:toml@0.8.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml/0.8.2/download | 185d8ab0dfbb35cf1399a6344d8484209c088f75f8f68230da55d48d95d43e3d |
-| cargo:toml@0.9.12+spec-1.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml/0.9.12%2Bspec-1.1.0/download | cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863 |
 | cargo:toml@1.1.2+spec-1.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/toml/1.1.2%2Bspec-1.1.0/download | 81f3d15e84cbcd896376e6730314d59fb5a87f31e4b038454184435cd57defee |
 | cargo:tower-http@0.6.11 | MIT | https://crates.io/api/v1/crates/tower-http/0.6.11/download | 4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840 |
 | cargo:tower-layer@0.3.3 | MIT | https://crates.io/api/v1/crates/tower-layer/0.3.3/download | 121c2a6cda46980bb0fcd1647ffaf6cd3fc79a013de288782836f6df9c48780e |
@@ -562,18 +584,14 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:tracing-core@0.1.36 | MIT | https://crates.io/api/v1/crates/tracing-core/0.1.36/download | db97caf9d906fbde555dd62fa95ddba9eecfd14cb388e4f491a66d74cd5fb79a |
 | cargo:tracing@0.1.44 | MIT | https://crates.io/api/v1/crates/tracing/0.1.44/download | 63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100 |
 | cargo:trash@5.2.6 | MIT | https://crates.io/api/v1/crates/trash/5.2.6/download | 7602e0c7d66ec2d92a8c917219fbc7894039efa2063b9064260110828a356f46 |
-| cargo:tray-icon@0.23.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tray-icon/0.23.1/download | 15edbb0d80583e85ee8df283410038e17314df5cba30da2087a54a85216c0773 |
+| cargo:tray-icon@0.25.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tray-icon/0.25.1/download | b2b9c52859a94554803ccd4a24b98f74148ebc73b90676d783f3490b1bff9d72 |
 | cargo:try-lock@0.2.5 | MIT | https://crates.io/api/v1/crates/try-lock/0.2.5/download | e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b |
 | cargo:tungstenite@0.30.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/tungstenite/0.30.0/download | e48ac77174b19c110a50ab2128b24215ac9cb40e0e12e093fb602d175c569d22 |
+| cargo:typed-path@0.13.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/typed-path/0.13.0/download | 9ce898823d8cd0f028662d2f349694b1af0a5cc9be83f1d213a00d3147445e1e |
 | cargo:typeid@1.0.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/typeid/1.0.3/download | bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c |
 | cargo:typenum@1.20.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/typenum/1.20.0/download | 40ce102ab67701b8526c123c1bab5cbe42d7040ccfd0f64af1a385808d2f43de |
 | cargo:uds_windows@1.2.1 | MIT | https://crates.io/api/v1/crates/uds_windows/1.2.1/download | f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e |
 | cargo:unarray@0.1.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unarray/0.1.4/download | eaea85b334db583fe3274d12b4cd1880032beab409c0d774be044d4480ab9a94 |
-| cargo:unic-char-property@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unic-char-property/0.9.0/download | a8c57a407d9b6fa02b4795eb81c5b6652060a15a7903ea981f3d723e6c0be221 |
-| cargo:unic-char-range@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unic-char-range/0.9.0/download | 0398022d5f700414f6b899e10b8348231abf9173fa93144cbc1a43b9793c1fbc |
-| cargo:unic-common@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unic-common/0.9.0/download | 80d7ff825a6a654ee85a63e80f92f054f904f21e7d12da4e22f9834a4aaa35bc |
-| cargo:unic-ucd-ident@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unic-ucd-ident/0.9.0/download | e230a37c0381caa9219d67cf063aa3a375ffed5bf541a452db16e744bdab6987 |
-| cargo:unic-ucd-version@0.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unic-ucd-version/0.9.0/download | 96bd2f2237fe450fcd0a1d2f5f4e91711124f7857ba2e964247776ebeeb7b0c4 |
 | cargo:unicase@2.9.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unicase/2.9.0/download | dbc4bc3a9f746d862c45cb89d705aa10f187bb96c76001afab07a0d35ce60142 |
 | cargo:unicode-ident@1.0.24 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://crates.io/api/v1/crates/unicode-ident/1.0.24/download | e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75 |
 | cargo:unicode-normalization@0.1.25 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unicode-normalization/0.1.25/download | 5fd4f6878c9cb28d874b009da9e8d183b5abc80117c40bbd187a1fde336be6e8 |
@@ -581,9 +599,9 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:unicode-xid@0.2.6 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/unicode-xid/0.2.6/download | ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853 |
 | cargo:unsafe-libyaml@0.2.11 | MIT | https://crates.io/api/v1/crates/unsafe-libyaml/0.2.11/download | 673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861 |
 | cargo:untrusted@0.9.0 | ISC | https://crates.io/api/v1/crates/untrusted/0.9.0/download | 8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1 |
-| cargo:url@2.5.8 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/url/2.5.8/download | ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed |
+| cargo:url@2.5.9 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/url/2.5.9/download | f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a |
 | cargo:urlencoding@2.1.3 | MIT | https://crates.io/api/v1/crates/urlencoding/2.1.3/download | daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da |
-| cargo:urlpattern@0.3.0 | MIT | https://crates.io/api/v1/crates/urlpattern/0.3.0/download | 70acd30e3aa1450bc2eece896ce2ad0d178e9c079493819301573dae3c37ba6d |
+| cargo:urlpattern@0.6.0 | MIT | https://crates.io/api/v1/crates/urlpattern/0.6.0/download | df16f50ef4cc145211879a3867ba757076b25dfee812040dcb0658bd9ae7904b |
 | cargo:utf-8@0.7.6 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/utf-8/0.7.6/download | 09cc8ee72d2a9becf2f2febe0205bbed8fc6615b7cb429ad062dc7b7ddd036a9 |
 | cargo:utf8_iter@1.0.4 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/utf8_iter/1.0.4/download | b6c140620e7ffbb22c2dee59cafe6084a59b5ffc27a8859a5f0d494b5d52b6be |
 | cargo:uuid@1.23.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/uuid/1.23.1/download | ddd74a9687298c6858e9b88ec8935ec45d22e8fd5e6394fa1bd4e99a87789c76 |
@@ -609,22 +627,23 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:wasm-streams@0.5.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/wasm-streams/0.5.0/download | 9d1ec4f6517c9e11ae630e200b2b65d193279042e28edd4a2cda233e46670bbb |
 | cargo:wasmparser@0.244.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/wasmparser/0.244.0/download | 47b807c72e1bac69382b3a6fb3dbe8ea4c0ed87ff5629b8685ae6b9a611028fe |
 | cargo:web_atoms@0.2.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/web_atoms/0.2.4/download | d7cff6eef815df1834fd250e3a2ff436044d82a9f1bc1980ca1dbdf07effc538 |
+| cargo:web_atoms@0.3.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/web_atoms/0.3.0/download | 7572660c8890448ba236b7376f27e389c6a7e1c70195622faced601f855c0ada |
 | cargo:web-sys@0.3.99 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/web-sys/0.3.99/download | 6d621441cfc37b84979402712047321980c178f299193a3589d05b99e8763436 |
 | cargo:web-time@1.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/web-time/1.1.0/download | 5a6580f308b1fad9207618087a65c04e7a10bc77e02c8e84e9b00dd4b12fa0bb |
 | cargo:webkit2gtk-sys@2.0.2 | MIT | https://crates.io/api/v1/crates/webkit2gtk-sys/2.0.2/download | 916a5f65c2ef0dfe12fff695960a2ec3d4565359fdbb2e9943c974e06c734ea5 |
 | cargo:webkit2gtk@2.0.2 | MIT | https://crates.io/api/v1/crates/webkit2gtk/2.0.2/download | a1027150013530fb2eaf806408df88461ae4815a45c541c8975e61d6f2fc4793 |
-| cargo:webpki-root-certs@1.0.9 | CDLA-Permissive-2.0 | https://crates.io/api/v1/crates/webpki-root-certs/1.0.9/download | b96554aa2acc8ccdb7e1c9a58a7a68dd5d13bccc69cd124cb09406db612a1c9b |
-| cargo:webpki-roots@1.0.7 | CDLA-Permissive-2.0 | https://crates.io/api/v1/crates/webpki-roots/1.0.7/download | 52f5ee44c96cf55f1b349600768e3ece3a8f26010c05265ab73f945bb1a2eb9d |
+| cargo:webpki-root-certs@1.0.12 | CDLA-Permissive-2.0 | https://crates.io/api/v1/crates/webpki-root-certs/1.0.12/download | 293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585 |
+| cargo:webpki-roots@1.0.12 | CDLA-Permissive-2.0 | https://crates.io/api/v1/crates/webpki-roots/1.0.12/download | 7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297 |
 | cargo:webview2-com-macros@0.8.1 | MIT | https://crates.io/api/v1/crates/webview2-com-macros/0.8.1/download | 67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54 |
-| cargo:webview2-com-sys@0.38.2 | MIT | https://crates.io/api/v1/crates/webview2-com-sys/0.38.2/download | 381336cfffd772377d291702245447a5251a2ffa5bad679c99e61bc48bacbf9c |
-| cargo:webview2-com@0.38.2 | MIT | https://crates.io/api/v1/crates/webview2-com/0.38.2/download | 7130243a7a5b33c54a444e54842e6a9e133de08b5ad7b5861cd8ed9a6a5bc96a |
+| cargo:webview2-com-sys@0.39.1 | MIT | https://crates.io/api/v1/crates/webview2-com-sys/0.39.1/download | b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb |
+| cargo:webview2-com@0.39.1 | MIT | https://crates.io/api/v1/crates/webview2-com/0.39.1/download | 3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6 |
 | cargo:whisper-rs-sys@0.15.0 | Unlicense | https://crates.io/api/v1/crates/whisper-rs-sys/0.15.0/download | 6986c0fe081241d391f09b9a071fbcbb59720c3563628c3c829057cf69f2a56f |
 | cargo:whisper-rs@0.16.0 | Unlicense | https://crates.io/api/v1/crates/whisper-rs/0.16.0/download | 2088172d00f936c348d6a72f488dc2660ab3f507263a195df308a3c2383229f6 |
 | cargo:winapi-i686-pc-windows-gnu@0.4.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/winapi-i686-pc-windows-gnu/0.4.0/download | ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6 |
 | cargo:winapi-util@0.1.11 | Unlicense OR MIT | https://crates.io/api/v1/crates/winapi-util/0.1.11/download | c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22 |
 | cargo:winapi-x86_64-pc-windows-gnu@0.4.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/winapi-x86_64-pc-windows-gnu/0.4.0/download | 712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f |
 | cargo:winapi@0.3.9 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/winapi/0.3.9/download | 5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419 |
-| cargo:window-vibrancy@0.6.0 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/window-vibrancy/0.6.0/download | d9bec5a31f3f9362f2258fd0e9c9dd61a9ca432e7306cc78c444258f0dce9a9c |
+| cargo:window-vibrancy@0.8.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/window-vibrancy/0.8.1/download | 111e51caca442cafd9bab396628ac4d814880eaea4e63dfd76a12e9f342b5580 |
 | cargo:windows_aarch64_gnullvm@0.42.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows_aarch64_gnullvm/0.42.2/download | 597a5118570b68bc08d8d59125332c54f1ba9d9adeedeef5b99b02ba2b0698f8 |
 | cargo:windows_aarch64_gnullvm@0.48.5 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows_aarch64_gnullvm/0.48.5/download | 2b38e32f0abccf9987a4e3079dfb67dcd799fb61361e53e2882c3cbaf0d905d8 |
 | cargo:windows_aarch64_gnullvm@0.52.6 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows_aarch64_gnullvm/0.52.6/download | 32a4622180e7a0ec044bb555404c800bc9fd9ec262ec147edd5989ccd0c02cd3 |
@@ -656,10 +675,12 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:windows_x86_64_msvc@0.52.6 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows_x86_64_msvc/0.52.6/download | 589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec |
 | cargo:windows_x86_64_msvc@0.53.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows_x86_64_msvc/0.53.1/download | d6bbff5f0aada427a1e5a6da5f1f98158182f26556f345ac9e04d36d0ebed650 |
 | cargo:windows-collections@0.2.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-collections/0.2.0/download | 3beeceb5e5cfd9eb1d76b381630e82c4241ccd0d27f1a39ed41b2760b255c5e8 |
+| cargo:windows-collections@0.3.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-collections/0.3.2/download | 23b2d95af1a8a14a3c7367e1ed4fc9c20e0a26e79551b1454d72583c97cc6610 |
 | cargo:windows-core@0.56.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-core/0.56.0/download | 4698e52ed2d08f8658ab0c39512a7c00ee5fe2688c65f8c0a4f06750d729f2a6 |
 | cargo:windows-core@0.61.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-core/0.61.2/download | c0fdd3ddb90610c7638aa2b3a3ab2904fb9e5cdbecc643ddb3647212781c4ae3 |
 | cargo:windows-core@0.62.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-core/0.62.2/download | b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb |
 | cargo:windows-future@0.2.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-future/0.2.1/download | fc6a41e98427b19fe4b73c550f060b59fa592d7d686537eebf9385621bfbad8e |
+| cargo:windows-future@0.3.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-future/0.3.2/download | e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb |
 | cargo:windows-implement@0.56.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-implement/0.56.0/download | f6fc35f58ecd95a9b71c4f2329b911016e6bec66b3f2e6a4aad86bd2e99e2f9b |
 | cargo:windows-implement@0.60.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-implement/0.60.2/download | 053e2e040ab57b9dc951b72c264860db7eb3b0200ba345b4e4c3b14f67855ddf |
 | cargo:windows-interface@0.56.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-interface/0.56.0/download | 08990546bf4edef8f431fa6326e032865f27138718c587dc21bc0265bbcb57cc |
@@ -667,6 +688,8 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:windows-link@0.1.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-link/0.1.3/download | 5e6ad25900d524eaabdbbb96d20b4311e1e7ae1699af4fb28c17ae66c80d798a |
 | cargo:windows-link@0.2.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-link/0.2.1/download | f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5 |
 | cargo:windows-numerics@0.2.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-numerics/0.2.0/download | 9150af68066c4c5c07ddc0ce30421554771e528bde427614c61038bc2c92c2b1 |
+| cargo:windows-numerics@0.3.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-numerics/0.3.1/download | 6e2e40844ac143cdb44aead537bbf727de9b044e107a0f1220392177d15b0f26 |
+| cargo:windows-registry@0.6.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-registry/0.6.1/download | 02752bf7fbdcce7f2a27a742f798510f3e5ad88dbe84871e5168e2120c3d5720 |
 | cargo:windows-result@0.1.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-result/0.1.2/download | 5e383302e8ec8515204254685643de10811af0ed97ea37210dc26fb0032647f8 |
 | cargo:windows-result@0.3.4 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-result/0.3.4/download | 56f42bd332cc6c8eac5af113fc0c1fd6a8fd2aa08a0119358686e5160d0586c6 |
 | cargo:windows-result@0.4.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-result/0.4.1/download | 7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5 |
@@ -683,9 +706,11 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:windows-targets@0.52.6 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-targets/0.52.6/download | 9b724f72796e036ab90c1021d4780d4d3d648aca59e491e6b98e725b84e99973 |
 | cargo:windows-targets@0.53.5 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-targets/0.53.5/download | 4945f9f551b88e0d65f3db0bc25c33b8acea4d9e41163edf90dcd0b19f9069f3 |
 | cargo:windows-threading@0.1.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-threading/0.1.0/download | b66463ad2e0ea3bbf808b7f1d371311c80e115c0b71d60efc142cafbcfb057a6 |
+| cargo:windows-threading@0.2.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-threading/0.2.1/download | 3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37 |
 | cargo:windows-version@0.1.7 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows-version/0.1.7/download | e4060a1da109b9d0326b7262c8e12c84df67cc0dbc9e33cf49e01ccc2eb63631 |
 | cargo:windows@0.56.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows/0.56.0/download | 1de69df01bdf1ead2f4ac895dc77c9351aefff65b2f3db429a343f9cbf05e132 |
 | cargo:windows@0.61.3 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows/0.61.3/download | 9babd3a767a4c1aef6900409f85f5d53ce2544ccdfaa86dad48c91782c6d6893 |
+| cargo:windows@0.62.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/windows/0.62.2/download | 527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580 |
 | cargo:winnow@0.5.40 | MIT | https://crates.io/api/v1/crates/winnow/0.5.40/download | f593a95398737aeed53e489c785df13f3618e41dbcd6718c6addbf1395aa6876 |
 | cargo:winnow@0.7.15 | MIT | https://crates.io/api/v1/crates/winnow/0.7.15/download | df79d97927682d2fd8adb29682d1140b343be4ac0f08fd68b7765d9c059d3945 |
 | cargo:winnow@1.0.3 | MIT | https://crates.io/api/v1/crates/winnow/1.0.3/download | 0592e1c9d151f854e6fd382574c3a0855250e1d9b2f99d9281c6e6391af352f1 |
@@ -699,7 +724,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:wit-component@0.244.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/wit-component/0.244.0/download | 9d66ea20e9553b30172b5e831994e35fbde2d165325bec84fc43dbf6f4eb9cb2 |
 | cargo:wit-parser@0.244.0 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/wit-parser/0.244.0/download | ecc8ac4bc1dc3381b7f59c34f00b67e18f910c2c0f50015669dde7def656a736 |
 | cargo:writeable@0.6.3 | Unicode-3.0 | https://crates.io/api/v1/crates/writeable/0.6.3/download | 1ffae5123b2d3fc086436f8834ae3ab053a283cfac8fe0a0b8eaae044768a4c4 |
-| cargo:wry@0.55.1 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/wry/0.55.1/download | 186f9871daa55fd9c016578b810d149de58367113db7fb72b462d2323ce19514 |
+| cargo:wry@0.57.4 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/wry/0.57.4/download | 2c7bdc0b007462dd8a6cdb598e131e6899efa7eec16afdab4ee94b33f344c705 |
 | cargo:x11-dl@2.21.0 | MIT | https://crates.io/api/v1/crates/x11-dl/2.21.0/download | 38735924fedd5314a6e548792904ed8c6de6636285cb9fec04d5b1db85c1516f |
 | cargo:x11@2.21.0 | MIT | https://crates.io/api/v1/crates/x11/2.21.0/download | 502da5464ccd04011667b11c435cb992822c2c0dbde1770c988480d312a0db2e |
 | cargo:x509-parser@0.18.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/x509-parser/0.18.1/download | d43b0f71ce057da06bc0851b23ee24f3f86190b07203dd8f567d0b706a185202 |
@@ -718,7 +743,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:zerotrie@0.2.4 | Unicode-3.0 | https://crates.io/api/v1/crates/zerotrie/0.2.4/download | 0f9152d31db0792fa83f70fb2f83148effb5c1f5b8c7686c3459e361d9bc20bf |
 | cargo:zerovec-derive@0.11.3 | Unicode-3.0 | https://crates.io/api/v1/crates/zerovec-derive/0.11.3/download | 625dc425cab0dca6dc3c3319506e6593dcb08a9f387ea3b284dbd52a92c40555 |
 | cargo:zerovec@0.11.6 | Unicode-3.0 | https://crates.io/api/v1/crates/zerovec/0.11.6/download | 90f911cbc359ab6af17377d242225f4d75119aec87ea711a880987b18cd7b239 |
-| cargo:zip@4.6.1 | MIT | https://crates.io/api/v1/crates/zip/4.6.1/download | caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1 |
+| cargo:zip@9.4.1 | MIT | https://crates.io/api/v1/crates/zip/9.4.1/download | 23f17fbc870bfac28c6228aed7d6e6df352e26bf7015c4313727e16a7a01ce5e |
 | cargo:zmij@1.0.21 | MIT | https://crates.io/api/v1/crates/zmij/1.0.21/download | b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa |
 | cargo:zvariant_derive@5.11.0 | MIT | https://crates.io/api/v1/crates/zvariant_derive/5.11.0/download | c7d5b780599bbde114e39d9a0799577fad1ced5105d38515745f7b3099d8ceda |
 | cargo:zvariant_utils@3.3.1 | MIT | https://crates.io/api/v1/crates/zvariant_utils/3.3.1/download | 6d464f5733ffa07a3164d656f18533caace9d0638596721355d73256a410d691 |
@@ -1054,7 +1079,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | npm:wrap-ansi@7.0.0 | MIT | https://registry.npmjs.org/wrap-ansi/-/wrap-ansi-7.0.0.tgz | 6151888f691a98b493c70e8db198e80717d2c2c9f4c9c75eb26738a7e436d5ce733ee675a65f8d7f155dc4fb5d1ef98d54e43a5d2606e0052dcadfc58bb0f5e9 |
 | npm:wrap-ansi@8.1.0 | MIT | https://registry.npmjs.org/wrap-ansi/-/wrap-ansi-8.1.0.tgz | b22ed0588eb350cab9e9b11216f6a0b66ccc7463ada317d1f927b3d753286df73bb66f9591472493d6d6d9479f7d319551b3a4b31992c34000da0b3c83bd4d09 |
 | npm:ws@8.21.1 | MIT | https://registry.npmjs.org/ws/-/ws-8.21.1.tgz | fb43539d6efb7c537f0e3422ea4fd2abf62f9384a06a3c3bbab5bc57e6ac8d79d1803b3d8321a475bec4ce07e10388285ec44864a136f1fcc85c11c4ce1ba25b |
-| npm:zod@4.4.3 | MIT | https://registry.npmjs.org/zod/-/zod-4.4.3.tgz | cad10d163209165d94c1882575eda37215b61f09b818914b0e249759d4eb25004837d15cca9ee7e0387124489634024c575fc1a967d6fe4920ef55037072724d |
+| npm:zod@4.6.7 | MIT | https://registry.npmjs.org/zod/-/zod-4.6.7.tgz | 83c5b60f6914e9af2e9ed734e777d7d6e5412b333bcaa0315bfdf3c24f37fba472176f9228eb95f9cd30043854c335753da19aa66647fab99c5333dffb7086c2 |
 | vendor:anarlog@08aad83f0c5cef1317d74a31519ae3190d726504 | MIT | https://github.com/fastrepl/anarlog/tree/08aad83f0c5cef1317d74a31519ae3190d726504 |  |
 | vendor:commit-mono@1.143 | OFL-1.1 | https://raw.githubusercontent.com/eigilnikolajsen/commit-mono/d407cd2bf8e01ca1db70544052fbbb9606406c3b/src/fonts/fontlab/CommitMonoV143-VF.woff2 | f342ca6c3f2597e6c0fcd84b3f3ed64d3ce5bdb6d0af19d190d645a558b1cf29 |
 | vendor:whisper.cpp@1.8.3 | MIT | https://github.com/ggerganov/whisper.cpp/tree/v1.8.3 |  |

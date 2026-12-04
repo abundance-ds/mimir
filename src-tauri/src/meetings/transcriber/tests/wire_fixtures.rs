@@ -1,5 +1,4 @@
 fn generated_tls_configs(host: &str) -> (ServerConfig, ClientConfig) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
     let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
     ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let ca = CertifiedIssuer::self_signed(ca_params, KeyPair::generate().unwrap()).unwrap();

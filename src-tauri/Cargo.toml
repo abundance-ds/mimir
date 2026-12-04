@@ -73,7 +73,7 @@ regex = "1"
 pulldown-cmark = { version = "0.13", default-features = false }
 unicode-normalization = "0.1"
 earshot = "1.2.1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
 mimir-meeting-audio = { path = "crates/mimir-meeting-audio" }
 mimir-meeting-detect = { path = "crates/mimir-meeting-detect" }
 

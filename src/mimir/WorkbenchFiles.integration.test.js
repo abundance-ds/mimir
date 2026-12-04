@@ -44,7 +44,7 @@ describe('Files keyboard focus through Workbench', () => {
     setActivePinia(pinia)
     entries = ['a.md', 'b.md', 'c.md'].map(entry)
     io.read.mockReset().mockImplementation(async path => `Text of ${path}\nA needle here\n`)
-    const storage = new Map([['mimir:editor:settings:v1', JSON.stringify({ mimirWorkspaceFolder: '/work' })]])
+    const storage = new Map([['mimir:editor:settings:v1', JSON.stringify({ mimirWorkspaceFolder: '/work', identitySetupComplete: true })]])
     vi.stubGlobal('localStorage', {
       getItem: key => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, String(value)),
@@ -223,6 +223,7 @@ describe('Files keyboard focus through Workbench', () => {
     expect(document.activeElement).toBe(row('archive.zip').element)
     await key('ArrowDown', { metaKey: true })
     await flushPromises()
+    await vi.dynamicImportSettled()
     expect(document.activeElement).toBe(wrapper.get('[data-external-file-preview] [data-preview-open-native]').element)
     expect(useFileStore().currentFile.preview).toBe(false)
   })

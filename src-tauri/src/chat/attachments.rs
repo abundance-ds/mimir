@@ -10,9 +10,9 @@ fn validate_attachment_path_component(value: &str, label: &str) -> Result<String
     if trimmed.is_empty()
         || trimmed.contains(':')
         || trimmed.contains("..")
-        || trimmed
-            .chars()
-            .any(|character| matches!(character, '/' | '\\' | '\0') || std::path::is_separator(character))
+        || trimmed.chars().any(|character| {
+            matches!(character, '/' | '\\' | '\0') || std::path::is_separator(character)
+        })
     {
         return Err(format!("Invalid {label}."));
     }
@@ -282,7 +282,16 @@ mod attachment_tests {
         assert!(valid.starts_with(&canonical_root));
         assert_eq!(valid.file_name().unwrap(), "report.pdf");
 
-        for bad_id in ["..", ".", "../escape", "..\\escape", "a/b", "a\\b", "id\0x", "C:evil"] {
+        for bad_id in [
+            "..",
+            ".",
+            "../escape",
+            "..\\escape",
+            "a/b",
+            "a\\b",
+            "id\0x",
+            "C:evil",
+        ] {
             assert!(
                 resolve_attachment_cache_path(&config_path, bad_id, "report.pdf").is_err(),
                 "expected attachment id {bad_id:?} to fail"

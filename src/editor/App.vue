@@ -163,6 +163,7 @@
             :file="currentFile"
             :source-mode="svgSourceMode"
             :prepare-open="preparePreviewOpen"
+            @ready="focusPendingPreview"
             @source-mode="setSvgSourceMode"
             @refresh="externalFileSync.refreshChangedPaths({ paths: [currentFile.path] })"
             @view-change="currentFile.previewView = { ...currentFile.previewView, ...$event }"
@@ -1204,6 +1205,23 @@ function prepareWorkspaceSwitch() {
   }
 }
 
+let pendingPreviewFocus = null
+
+function focusPendingPreview() {
+  const request = pendingPreviewFocus
+  if (!request) return
+  if (currentFile.value?.id !== request.id || document.activeElement !== request.from
+    || !isResourcePreview.value || visibleDiffActive.value || gitReviewVisible.value) {
+    pendingPreviewFocus = null
+    return
+  }
+  const control = editorShellRef.value?.querySelector('.image-viewport, [data-pdf-preview-viewport], [data-external-file-preview] [data-preview-open-native]')
+  if (control) {
+    pendingPreviewFocus = null
+    control.focus({ preventScroll: true })
+  }
+}
+
 function restoreEditorFocus() {
   void nextTick(() => {
     if (htmlPreviewVisible.value) {
@@ -1213,7 +1231,8 @@ function restoreEditorFocus() {
     } else if (scratchpadHistoryVisible.value) {
       editorShellRef.value?.querySelector('[data-scratchpad-history]')?.focus({ preventScroll: true })
     } else if (isResourcePreview.value && !visibleDiffActive.value && !gitReviewVisible.value) {
-      editorShellRef.value?.querySelector('.image-viewport, [data-pdf-preview-viewport], [data-external-file-preview] [data-preview-open-native]')?.focus({ preventScroll: true })
+      pendingPreviewFocus = { id: currentFile.value.id, from: document.activeElement }
+      focusPendingPreview()
     } else editorSurfaceRef.value?.focus?.()
   })
 }

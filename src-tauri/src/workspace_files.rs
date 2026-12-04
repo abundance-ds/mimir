@@ -344,8 +344,7 @@ fn rename_entry(root: &Path, path: &str, new_name: &str) -> Result<WorkspaceEntr
     if destination == source {
         return entry_for_path(&root, &source);
     }
-    if fs::symlink_metadata(&destination).is_ok()
-        && !is_case_only_same_entry(&source, &destination)
+    if fs::symlink_metadata(&destination).is_ok() && !is_case_only_same_entry(&source, &destination)
     {
         return Err(format!(
             "{} already exists.",
@@ -887,7 +886,12 @@ fn text_readable(path: &Path) -> bool {
         return false;
     };
     let mut buffer = Vec::new();
-    if file.take(PROBE_BYTES as u64).read_to_end(&mut buffer).is_err() || buffer.contains(&0) {
+    if file
+        .take(PROBE_BYTES as u64)
+        .read_to_end(&mut buffer)
+        .is_err()
+        || buffer.contains(&0)
+    {
         return false;
     }
     match std::str::from_utf8(&buffer) {

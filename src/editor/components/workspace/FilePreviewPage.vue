@@ -13,6 +13,7 @@
     v-else-if="file?.kind === 'pdf'"
     :path="file.path"
     :revision="file.previewRevision || 0"
+    @vue:mounted="emit('ready')"
     :action-error="actionError"
     @open-native="openNative"
   />
@@ -101,9 +102,12 @@ const props = defineProps({
   prepareOpen: { type: Function, default: async () => {} },
 })
 
-const emit = defineEmits(['sourceMode', 'viewChange', 'refresh'])
+const emit = defineEmits(['sourceMode', 'viewChange', 'refresh', 'ready'])
 const refreshOnFocus = () => emit('refresh')
-onMounted(() => window.addEventListener('focus', refreshOnFocus))
+onMounted(() => {
+  window.addEventListener('focus', refreshOnFocus)
+  emit('ready')
+})
 onUnmounted(() => window.removeEventListener('focus', refreshOnFocus))
 const actionError = ref('')
 const opening = ref(false)

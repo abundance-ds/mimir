@@ -2,7 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import mimirTools from '../../bin/pi-mimir-extension.ts'
 
-// Pi supplies TypeBox when it loads the extension.
+// Pi supplies these editor and schema modules when loading the extension.
+vi.mock('@mariozechner/pi-coding-agent', () => ({ CustomEditor: class {} }))
+vi.mock('@mariozechner/pi-tui', () => ({ Editor: class {}, SelectList: class {}, getKeybindings: vi.fn(), truncateToWidth: vi.fn() }))
 vi.mock('@sinclair/typebox', () => ({ Type: { Unsafe: schema => schema } }))
 
 describe('Pi /clear command', () => {

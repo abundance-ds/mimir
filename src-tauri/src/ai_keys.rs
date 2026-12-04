@@ -441,9 +441,8 @@ DUPLICATE=second
         assert_eq!(resolved, ("env-secret-value".into(), "env".into()));
 
         std::env::remove_var(TEST_ENV);
-        let error =
-            resolve_api_key_with_keyring(&provider, |_| Err("keychain is locked".into()))
-                .unwrap_err();
+        let error = resolve_api_key_with_keyring(&provider, |_| Err("keychain is locked".into()))
+            .unwrap_err();
         assert_eq!(error, "keychain is locked");
     }
 }

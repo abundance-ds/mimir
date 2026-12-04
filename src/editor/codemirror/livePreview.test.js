@@ -4,6 +4,7 @@ import { EditorView, keymap } from '@codemirror/view'
 import { defaultKeymap, history, undo } from '@codemirror/commands'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { Strikethrough } from '@lezer/markdown'
+import { tags } from '@lezer/highlight'
 import { syntaxHighlighting, syntaxTree, ensureSyntaxTree } from '@codemirror/language'
 import { livePreviewExtension, _buildDecorations, _parseMarkdownTable, _resolveImagePath } from './livePreview.js'
 import { markdownLinkOpen } from './markdownLinks.js'
@@ -534,7 +535,6 @@ describe('livePreview', () => {
       const parent = document.createElement('div')
       document.body.appendChild(parent)
       document.documentElement.style.setProperty('--editor-heading-1', 'rgb(18, 52, 86)')
-      document.documentElement.style.setProperty('--color-ink', 'rgb(220, 220, 220)')
 
       const state = EditorState.create({
         doc: '## Heading',
@@ -550,11 +550,11 @@ describe('livePreview', () => {
       const heading = view.dom.querySelector('.cm-lp-heading-mark + span')
 
       expect(getComputedStyle(marker).color).toBe('rgb(18, 52, 86)')
-      expect(getComputedStyle(heading).color).toBe('rgb(220, 220, 220)')
+      expect(heading.classList.contains(editorHighlightStyle.style([tags.heading2]))).toBe(true)
+      expect(heading.closest('.cm-lp-heading-mark')).toBeNull()
       view.destroy()
       parent.remove()
       document.documentElement.style.removeProperty('--editor-heading-1')
-      document.documentElement.style.removeProperty('--color-ink')
     })
   })
 

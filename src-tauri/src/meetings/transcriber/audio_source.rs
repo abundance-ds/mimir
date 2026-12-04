@@ -123,11 +123,8 @@ impl PersistedAudioSource {
         }
         let microphone =
             self.authorized_channel_chunks("microphone", first_sequence, maximum_chunks)?;
-        let system = self.authorized_optional_channel_chunks(
-            "system",
-            first_sequence,
-            maximum_chunks,
-        )?;
+        let system =
+            self.authorized_optional_channel_chunks("system", first_sequence, maximum_chunks)?;
         let has_system_channel = system.is_some();
         let system = system.unwrap_or_default();
         let mut result = Vec::new();

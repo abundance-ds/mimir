@@ -351,6 +351,8 @@ describe('ScribeApp', () => {
   })
 
   it('retries a failed initial load and resumes automatic list updates', async () => {
+    const unsubscribe = vi.fn()
+    vi.mocked(listenToMeetingEvents).mockResolvedValueOnce(unsubscribe)
     vi.mocked(loadMeetingSnapshot).mockRejectedValueOnce(new Error('Cannot load meetings'))
     const wrapper = mount(ScribeApp, { props: { active: true } })
     await flushPromises()
@@ -363,9 +365,10 @@ describe('ScribeApp', () => {
     expect(wrapper.find('[data-scribe-load-error]').exists()).toBe(false)
     expect(wrapper.find('[data-scribe-error]').exists()).toBe(false)
     expect(wrapper.text()).toContain('No unfiled meetings')
-    expect(listenToMeetingEvents).toHaveBeenCalledTimes(1)
+    expect(unsubscribe).toHaveBeenCalledTimes(1)
+    expect(listenToMeetingEvents).toHaveBeenCalledTimes(2)
 
-    const onEvent = vi.mocked(listenToMeetingEvents).mock.calls[0][0]
+    const onEvent = vi.mocked(listenToMeetingEvents).mock.lastCall[0]
     vi.mocked(loadMeetingSnapshot).mockResolvedValueOnce(snapshot({
       revision: 2, meetings: [meeting()],
     }))

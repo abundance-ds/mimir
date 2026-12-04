@@ -1386,7 +1386,10 @@ fn pi_model_catalog_cache() -> &'static Mutex<Option<PiModelCatalog>> {
 }
 
 pub fn parse_pi_models_output(stdout: &str) -> PiModelCatalog {
-    let mut lines = stdout.lines().map(str::trim).filter(|line| !line.is_empty());
+    let mut lines = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
     let mut found_header = false;
     let mut first_line = None;
 
@@ -1395,14 +1398,18 @@ pub fn parse_pi_models_output(stdout: &str) -> PiModelCatalog {
             first_line = Some(line);
         }
         let columns: Vec<&str> = line.split_whitespace().collect();
-        if columns == ["provider", "model", "context", "max-out", "thinking", "images"] {
+        if columns
+            == [
+                "provider", "model", "context", "max-out", "thinking", "images",
+            ]
+        {
             found_header = true;
             break;
         }
     }
 
     if !found_header {
-        let diagnostic = first_line.map(| _| {
+        let diagnostic = first_line.map(|_| {
             "No authenticated Pi models found. Run `pi` and `/login`, or type a model ID.".into()
         });
         return PiModelCatalog {

@@ -23,18 +23,10 @@ task scope.
   Automated tests cover backlog recovery and corrections; browser checks use
   deterministic replies. See [Tracker verification](tracker.md#verification).
 
-- Rust lint: `cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -D warnings`
-  fails on a needless borrow in `graph_identity.rs::update_manifest`
-  at the `write_bytes_atomic` call. Remove the redundant path borrow.
-
 - Identity: verify first-open setup, Settings, shared organisation sync, and
   Scribe participant defaults in the rebuilt macOS app. Native tests and
   browser keyboard/layout checks pass, but do not establish WKWebView behavior.
   The contract is in [Graph identity](business-graph.md#you-and-organisation).
-
-- Rust formatting: `cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check`
-  reports existing formatting differences in
-  `src-tauri/src/launchers.rs::parse_pi_models_output`.
 
 - Pi integration and packaging (deferred): retain the existing integration.
   Do not expand it, extract or publish a package, or bundle a Pi runtime until
@@ -64,19 +56,6 @@ task scope.
   must arrive without another click, including during status and background
   session updates. The browser check is in [testing.md](testing.md); the
   mounted-surface constraint belongs to [Activities](activities.md#workspace-projection).
-
-- Dependency audit: `bun audit --prod` reports the existing `zod@4.4.3`
-  collection-allocation vulnerability (GHSA-mrhx-c7xc-m3w5). `cargo audit`
-  reports 23 vulnerabilities in the unchanged Rust lockfile, including
-  `libsqlite3-sys`, `libz-sys`, `pulldown-cmark`, `quinn-proto`, `quinn-udp`,
-  `rustls`, and `zip`. These dependencies were not added by terminal images.
-  Update the affected dependency paths and repeat the
-  [dependency checks](building.md#dependencies-and-licenses) before release.
-
-- Full renderer suite: Files integration has nine failures, Graph integration
-  has one close-confirmation failure, and the Pi extension test cannot resolve
-  `@mariozechner/pi-coding-agent`. These are outside the passing terminal image
-  checks. The separate Live Preview failure is listed below.
 
 - Terminal images: installed-app launch/resume and app-restart checks remain
   open. The real Pi/browser, native WebView, PTY, and database checks cover the
@@ -116,10 +95,6 @@ task scope.
   resize, and drag selection. Browser checks
   use the real xterm and installed Pi full-screen renderer; they do not establish
   WKWebView behavior. Contracts are in [activities.md](activities.md#terminal-links).
-
-- Editor preview test: `livePreview.test.js` → `keeps the accent on the nested
-  marker span` fails in isolation and in the full suite. The heading's computed
-  color is empty instead of `rgb(220, 220, 220)`; browser behavior needs checking.
 
 - Release 0.4.1: CI, published-file digests, source manifest, update feed,
   macOS signature, and notarization checks passed. Installed-app launch,

@@ -67,8 +67,13 @@ pub(super) async fn supervise_connection(
 
 enum SessionOutcome {
     Shutdown,
-    Disconnected { was_connected: bool },
-    TransientError { message: String, was_connected: bool },
+    Disconnected {
+        was_connected: bool,
+    },
+    TransientError {
+        message: String,
+        was_connected: bool,
+    },
     FatalError(String),
 }
 
@@ -304,7 +309,9 @@ mod connection_tests {
                 } else if count == 2 {
                     // Become healthy via RPL_WELCOME, then drop: attempt must reset to 0 -> 1s backoff.
                     let _ = ws
-                        .send(WebSocketMessage::Text(":server 001 waqr :Welcome\r\n".into()))
+                        .send(WebSocketMessage::Text(
+                            ":server 001 waqr :Welcome\r\n".into(),
+                        ))
                         .await;
                     tokio::time::sleep(Duration::from_millis(50)).await;
                     let _ = ws.close(None).await;

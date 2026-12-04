@@ -180,7 +180,7 @@ fn update_manifest(root: &Path, request: &OrganisationUpdate) -> Result<(), Stri
         }
     }
     let raw = toml::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
-    write_bytes_atomic(&root.join("mimir-team.toml"), raw.as_bytes()).map_err(|e| e.to_string())
+    write_bytes_atomic(root.join("mimir-team.toml"), raw.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

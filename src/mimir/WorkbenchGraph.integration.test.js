@@ -61,7 +61,7 @@ describe('Graph Details through Workbench', () => {
   beforeEach(() => {
     pinia = createPinia()
     setActivePinia(pinia)
-    const storage = new Map([['mimir:editor:settings:v1', JSON.stringify({ mimirWorkspaceFolder: workspace })]])
+    const storage = new Map([['mimir:editor:settings:v1', JSON.stringify({ mimirWorkspaceFolder: workspace, identitySetupComplete: true })]])
     vi.stubGlobal('localStorage', {
       getItem: key => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, String(value)),

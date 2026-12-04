@@ -174,7 +174,10 @@ pub struct DirEntry {
 }
 
 #[tauri::command]
-async fn read_text_file(path: String, known_stamp: Option<String>) -> Result<ReadTextResponse, String> {
+async fn read_text_file(
+    path: String,
+    known_stamp: Option<String>,
+) -> Result<ReadTextResponse, String> {
     tauri::async_runtime::spawn_blocking(move || document_files::read_text(path, known_stamp))
         .await
         .map_err(|err| format!("File read task failed: {err}"))?
@@ -762,7 +765,10 @@ fn begin_apply_proposal(store: &mut ProposalStore, id: &str) -> Result<BeginAppl
         .ok_or_else(|| format!("Unknown proposal: {}", id))?;
     let status = proposal_status(&proposal);
     if status != "pending" {
-        return Err(format!("Proposal {} is not pending (status: {})", id, status));
+        return Err(format!(
+            "Proposal {} is not pending (status: {})",
+            id, status
+        ));
     }
     match find_editor_owner(store, &proposal) {
         Ok(owner) => {
@@ -1738,7 +1744,13 @@ mod proposal_persistence_tests {
             .unwrap();
         }
 
-        for id in ["p-applying", "p-accepted", "p-rejected", "p-conflict", "p-failed"] {
+        for id in [
+            "p-applying",
+            "p-accepted",
+            "p-rejected",
+            "p-conflict",
+            "p-failed",
+        ] {
             let err = match begin_apply_proposal(&mut store, id) {
                 Ok(_) => panic!("expected {id} to be rejected"),
                 Err(error) => error,

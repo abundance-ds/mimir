@@ -130,6 +130,7 @@ describe('Editor lifecycle controllers', () => {
     })
     expect(commands.mimirReviewProposal({
       id: 'proposal:1',
+      path: '/w/a.md',
       targetText: 'world',
       replacement: 'Mimir',
     })).toEqual({

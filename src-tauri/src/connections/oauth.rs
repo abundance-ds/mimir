@@ -54,18 +54,18 @@ impl OauthLoopback {
                 .saturating_duration_since(tokio::time::Instant::now())
                 .min(Duration::from_secs(5));
             let mut request = vec![0u8; 8192];
-            let length =
-                match tokio::time::timeout(read_remaining, stream.read(&mut request)).await {
-                    Ok(Ok(0)) => {
-                        // Browser speculative preconnect closed without sending a request.
-                        continue;
-                    }
-                    Ok(Ok(length)) => length,
-                    Ok(Err(_)) | Err(_) => {
-                        // Ignore stalled or reset auxiliary connections and keep listening.
-                        continue;
-                    }
-                };
+            let length = match tokio::time::timeout(read_remaining, stream.read(&mut request)).await
+            {
+                Ok(Ok(0)) => {
+                    // Browser speculative preconnect closed without sending a request.
+                    continue;
+                }
+                Ok(Ok(length)) => length,
+                Ok(Err(_)) | Err(_) => {
+                    // Ignore stalled or reset auxiliary connections and keep listening.
+                    continue;
+                }
+            };
             let request = String::from_utf8_lossy(&request[..length]);
             let Some(target) = request
                 .lines()
@@ -271,7 +271,10 @@ mod tests {
             String::from_utf8(cb_resp[..count].to_vec()).unwrap()
         };
 
-        let (result, page) = tokio::join!(oauth.receive_code_with_timeout(Duration::from_secs(5)), client);
+        let (result, page) = tokio::join!(
+            oauth.receive_code_with_timeout(Duration::from_secs(5)),
+            client
+        );
         assert_eq!(result.unwrap(), "real-code");
         assert!(page.contains("200 OK"));
     }

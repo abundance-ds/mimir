@@ -2982,7 +2982,8 @@ mod tests {
             fs::write(graph_dir.join(name), content).unwrap();
         }
 
-        let source_root = GraphSourceRoot::new("project:test", GraphScopeKind::Project, root_dir.path());
+        let source_root =
+            GraphSourceRoot::new("project:test", GraphScopeKind::Project, root_dir.path());
         let mut nodes = Vec::new();
         let mut diagnostics = Vec::new();
         load_directory(

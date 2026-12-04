@@ -209,8 +209,15 @@ impl GraphNode {
                 .get("teamMember")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-            repositories: self.properties.get("repositories").and_then(Value::as_array)
-                .into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+            repositories: self
+                .properties
+                .get("repositories")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
             deliverables: self
                 .properties
                 .get("deliverables")

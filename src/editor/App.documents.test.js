@@ -204,7 +204,7 @@ describe('document lifecycle with the real editor', () => {
     }
     await open('/work/AGENTS.md')
     expect(header.props('agentsDefaultAction')).toBe('Reset to default')
-    wrapper.vm.mimirReviewProposal({ id: 'agents-review', targetText: 'Text', replacement: 'Updated' })
+    wrapper.vm.mimirReviewProposal({ id: 'agents-review', path: '/work/AGENTS.md', targetText: 'Text', replacement: 'Updated' })
     await flushPromises()
     expect(header.props('agentsDefaultAction')).toBe('')
   })
@@ -370,7 +370,7 @@ describe('document lifecycle with the real editor', () => {
     const { files, wrapper, surface, open } = await setup()
     await open('/work/a.md')
     const x = files.currentFile
-    wrapper.vm.mimirReviewProposal({ id: 'comments-review', targetText: original, replacement: proposed })
+    wrapper.vm.mimirReviewProposal({ id: 'comments-review', path: '/work/a.md', targetText: original, replacement: proposed })
     await flushPromises()
     await wrapper.setProps({ workspacePath: '/other', workspacePaths: ['/work', '/other'] })
     await open('/other/b.md')
@@ -400,7 +400,7 @@ describe('document lifecycle with the real editor', () => {
     io.read.mockResolvedValue(original)
     const { wrapper, open, files } = await setup()
     await open('/work/a.md')
-    wrapper.vm.mimirReviewProposal({ id: 'draft-review', targetText: 'old', replacement: 'new' })
+    wrapper.vm.mimirReviewProposal({ id: 'draft-review', path: '/work/a.md', targetText: 'old', replacement: 'new' })
     await flushPromises()
     await wrapper.find('.review-discussion-bar button').trigger('click')
     await wrapper.find('.review-thread-heading').trigger('click')
@@ -470,7 +470,7 @@ describe('document lifecycle with the real editor', () => {
     const { files, wrapper, open } = await setup()
     await open('/work/a.md')
     const file = files.currentFile
-    wrapper.vm.mimirReviewProposal({ id: 'p1', targetText: original, replacement: proposed })
+    wrapper.vm.mimirReviewProposal({ id: 'p1', path: '/work/a.md', targetText: original, replacement: proposed })
     await flushPromises()
     const diff = useDiffStore()
     const view = EditorView.findFromDOM(wrapper.get('.diff-view .cm-editor').element)
@@ -503,7 +503,7 @@ describe('document lifecycle with the real editor', () => {
     const { files, wrapper, surface, open } = await setup()
     await open('/work/a.md')
     const file = files.currentFile
-    wrapper.vm.mimirReviewProposal({ id: 'p1', targetText: original, replacement: proposed })
+    wrapper.vm.mimirReviewProposal({ id: 'p1', path: '/work/a.md', targetText: original, replacement: proposed })
     const diff = useDiffStore()
     diff.setLayout(layout)
     await flushPromises()
@@ -534,7 +534,7 @@ describe('document lifecycle with the real editor', () => {
     await open('/work/a.md')
     const file = files.currentFile
     const original = file.content
-    wrapper.vm.mimirReviewProposal({ id: 'p1', targetText: original, replacement: 'Proposed' })
+    wrapper.vm.mimirReviewProposal({ id: 'p1', path: '/work/a.md', targetText: original, replacement: 'Proposed' })
     await flushPromises()
     invoke.mockClear()
     await wrapper.findComponent(DiffBar).findAll('button').find(button => button.text() === label).trigger('click')

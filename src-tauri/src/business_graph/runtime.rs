@@ -95,7 +95,11 @@ impl GraphRuntime {
         let mut roots = global_roots()?;
         let event_root = if let Some(path) = project_root {
             let path = canonical_directory(path, "project graph root")?;
-            roots.push(GraphSourceRoot::new(project_scope_id(&path), GraphScopeKind::Project, path.clone()));
+            roots.push(GraphSourceRoot::new(
+                project_scope_id(&path),
+                GraphScopeKind::Project,
+                path.clone(),
+            ));
             deduplicate_roots(&mut roots);
             path
         } else {
@@ -113,16 +117,32 @@ impl GraphRuntime {
     /// Mount Private and Team before first-open identity setup, without changing
     /// the selected workspace. Also picks up a newly connected Team.
     pub(crate) fn ensure_identity_scopes(&self, app: &AppHandle) -> Result<(), String> {
-        let _mutation = self.mutation_gate.lock().map_err(|error| error.to_string())?;
-        let current = self.roots.read().map_err(|error| error.to_string())?.clone();
+        let _mutation = self
+            .mutation_gate
+            .lock()
+            .map_err(|error| error.to_string())?;
+        let current = self
+            .roots
+            .read()
+            .map_err(|error| error.to_string())?
+            .clone();
         let mut roots = global_roots()?;
-        roots.extend(current.iter().filter(|root| root.scope_kind == GraphScopeKind::Project).cloned());
+        roots.extend(
+            current
+                .iter()
+                .filter(|root| root.scope_kind == GraphScopeKind::Project)
+                .cloned(),
+        );
         deduplicate_roots(&mut roots);
-        if roots == current { return Ok(()); }
+        if roots == current {
+            return Ok(());
+        }
         let initial_events = if current.is_empty() {
             let path = graph_event_path(&roots[0].root)?;
             Some((load_graph_events(&path)?, path))
-        } else { None };
+        } else {
+            None
+        };
         self.mount_roots_locked(app, roots)?;
         if let Some((events, path)) = initial_events {
             *self.events.lock().map_err(|error| error.to_string())? = events;
@@ -131,7 +151,11 @@ impl GraphRuntime {
         Ok(())
     }
 
-    fn mount_roots_locked(&self, app: &AppHandle, roots: Vec<GraphSourceRoot>) -> Result<GraphOpenResult, String> {
+    fn mount_roots_locked(
+        &self,
+        app: &AppHandle,
+        roots: Vec<GraphSourceRoot>,
+    ) -> Result<GraphOpenResult, String> {
         let generation = self.root_generation.load(Ordering::Acquire).wrapping_add(1);
         // Register before scanning so a disk edit cannot fall between them.
         let watchers = watch_roots(app.clone(), &roots, generation)?;
@@ -942,12 +966,20 @@ impl GraphRuntime {
 
 fn global_roots() -> Result<Vec<GraphSourceRoot>, String> {
     let private = private_root()?;
-    fs::create_dir_all(&private).map_err(|error| format!("Could not create private graph root: {error}"))?;
-    let mut roots = vec![GraphSourceRoot::new("private:local", GraphScopeKind::Private,
-        canonical_directory(private, "private graph root")?)];
+    fs::create_dir_all(&private)
+        .map_err(|error| format!("Could not create private graph root: {error}"))?;
+    let mut roots = vec![GraphSourceRoot::new(
+        "private:local",
+        GraphScopeKind::Private,
+        canonical_directory(private, "private graph root")?,
+    )];
     if let Some(team) = crate::managed_git::team_scope_root()? {
         if let Some(team) = optional_directory(team, "team graph root")? {
-            roots.push(GraphSourceRoot::new("team:main", GraphScopeKind::Team, team));
+            roots.push(GraphSourceRoot::new(
+                "team:main",
+                GraphScopeKind::Team,
+                team,
+            ));
         }
     }
     Ok(roots)
@@ -1213,7 +1245,10 @@ pub async fn graph_source_save(
 }
 
 #[tauri::command]
-pub async fn graph_open(app: AppHandle, project_root: Option<String>) -> Result<GraphOpenResult, String> {
+pub async fn graph_open(
+    app: AppHandle,
+    project_root: Option<String>,
+) -> Result<GraphOpenResult, String> {
     let worker_app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let runtime = worker_app.state::<GraphRuntime>();
