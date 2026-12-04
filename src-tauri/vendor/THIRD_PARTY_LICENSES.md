@@ -5,7 +5,7 @@ Generated from `src-tauri/Cargo.lock`, `bun.lock`, and the reviewed
 Regenerate it together with `SBOM.spdx.json` using
 `bun run supply-chain:generate`.
 
-Inventory: 734 Cargo packages, 326 npm packages, and 9 reviewed embedded/downloadable assets.
+Inventory: 734 Cargo packages, 327 npm packages, and 9 reviewed embedded/downloadable assets.
 
 A license expression is accepted only when the policy contains a permitted
 choice. Unknown identifiers and expressions with no permitted choice fail the
@@ -898,6 +898,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | npm:@tailwindcss/oxide@4.3.0 | MIT | https://registry.npmjs.org/@tailwindcss/oxide/-/oxide-4.3.0.tgz | 17b1d918178df48d3f02eb894b93f0703f316b2c79ae2e468636140c111561491ec7203f822c1b0cd8d156bc527b31374f6e74394d8aff0a7f96d5b1dd439e7e |
 | npm:@tailwindcss/vite@4.3.0 | MIT | https://registry.npmjs.org/@tailwindcss/vite/-/vite-4.3.0.tgz | b7a2773ab07915cd04c6e868868b87d1f59418c60be8f4cb856f84ef3224fe975b9c90116430b08c1ce7167921e729d19c8452238623b531f4b7a5128c9212af |
 | npm:@tauri-apps/api@2.11.0 | Apache-2.0 OR MIT | https://registry.npmjs.org/@tauri-apps/api/-/api-2.11.0.tgz | ec28a760e0e1932f6598edb7c479d416fd17b78ddf6ed58ccb165c2dc44194591c8172ae122ac1bc7a66b49f3d60c87278672adb45ae738ec56b85e3ca78b2c0 |
+| npm:@tauri-apps/api@2.12.5 | Apache-2.0 OR MIT | https://registry.npmjs.org/@tauri-apps/api/-/api-2.12.5.tgz | 1bd40832de5fcc40fe692e108552b7c351d62caa4b2301ff327a42afdcf5ba01841e74b63919aaacb91cd2e00b3a344ae2a5c9cbee188b0f0b0e5fca89c0b51e |
 | npm:@tauri-apps/cli-darwin-arm64@2.11.1 | Apache-2.0 OR MIT | https://registry.npmjs.org/@tauri-apps/cli-darwin-arm64/-/cli-darwin-arm64-2.11.1.tgz | e9e10a3015ec40f0ae335126beb8d3dbe681bb1590b8574a756f29ccdb8d42da6ae399c41290650f982bf2951e032394d4340a96415a11cfcc3c1c5bfcf7e3b6 |
 | npm:@tauri-apps/cli-darwin-x64@2.11.1 | Apache-2.0 OR MIT | https://registry.npmjs.org/@tauri-apps/cli-darwin-x64/-/cli-darwin-x64-2.11.1.tgz | 2d050eedec5f4568d600b3617ada61e60b96a4c787a61469a2438b9343886d34c4c5a37024d16edc8e2f6fe08233fe06fd01a865eff95e291938974d1053f58a |
 | npm:@tauri-apps/cli-linux-arm-gnueabihf@2.11.1 | Apache-2.0 OR MIT | https://registry.npmjs.org/@tauri-apps/cli-linux-arm-gnueabihf/-/cli-linux-arm-gnueabihf-2.11.1.tgz | e62fdac2204245184e506f328e7d1f3075c8583e44cfc7849392edbcec7242b2ae26445a643be76c88d96c4d7cddb940c24a00e3137768efe9ac98aab1c974d9 |
@@ -914,7 +915,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | npm:@tauri-apps/plugin-notification@2.3.3 | MIT OR Apache-2.0 | https://registry.npmjs.org/@tauri-apps/plugin-notification/-/plugin-notification-2.3.3.tgz | 670f991f5f1125be351b836b7c7808ba87c98b29aeb2a37eabc7c6508215eefc821fee6c4a7e5ca2a46ffcc581f6a113b14b3deef994d38e6aececac78257742 |
 | npm:@tauri-apps/plugin-opener@2.5.4 | MIT OR Apache-2.0 | https://registry.npmjs.org/@tauri-apps/plugin-opener/-/plugin-opener-2.5.4.tgz | d479cf91bf809a03b6f4705ace6e2e3cb281fabef3cdc4c15b57747f2629d6e3fe8f0b69a2234318a30ccf3e7c485a78f67388af1744dda509b53e7b95f3bd09 |
 | npm:@tauri-apps/plugin-process@2.3.1 | MIT OR Apache-2.0 | https://registry.npmjs.org/@tauri-apps/plugin-process/-/plugin-process-2.3.1.tgz | 9c26b87c655a0cbfc1f5a8b4dd5c8f3a37c01d11d2073e6fe85fce6ec07bdebfdd0373071e166d95d68330873457fa67530f5e873af68841be5e4484c82d0924 |
-| npm:@tauri-apps/plugin-updater@2.10.1 | MIT OR Apache-2.0 | https://registry.npmjs.org/@tauri-apps/plugin-updater/-/plugin-updater-2.10.1.tgz | 34560c83eb563993c977313f3e9163daa7eac005b0352de45eb6f5b66d609c127d998cd9e160d1af0cbcb9dcd6a009df1821cbb9e3cd2d8d565423479e1dde44 |
+| npm:@tauri-apps/plugin-updater@2.14.1 | MIT OR Apache-2.0 | https://registry.npmjs.org/@tauri-apps/plugin-updater/-/plugin-updater-2.14.1.tgz | 1ebee79419b5c13eb16f0ce367f4b7e9850b6b3bbc30d963e6fbcec0c978edf5c8ec74dae418e5d4f6c31305476994c02b3135559b14cb7e54aa76eb43199843 |
 | npm:@types/chai@5.2.3 | MIT | https://registry.npmjs.org/@types/chai/-/chai-5.2.3.tgz | 330e79f28780f5f15bbfae7fcb8987b570ecf5b3e714c6402ff8f174f154a4e1c72175fdd667201076d2e4b6a1afea7064547c03b19095e456788e9c1850b650 |
 | npm:@types/deep-eql@4.0.2 | MIT | https://registry.npmjs.org/@types/deep-eql/-/deep-eql-4.0.2.tgz | 73d87d75554c8a030f7386f04ef0b9771aada8967040f78fb168cf96948e9e88dba2bea91aa764e78d657c0ec0a8542be6907505176ad23b98f5d6fcd41c3217 |
 | npm:@types/estree@1.0.8 | MIT | https://registry.npmjs.org/@types/estree/-/estree-1.0.8.tgz | 7561f31dad96a845c8fced44f4e8eba1c313289976992ac4a258752289abbfa53e26e3706875ec5f1f5b2eee601bb05458520dd2c90840943f2f5ac87b1e17eb |
