@@ -60,7 +60,7 @@ try:
 except (RuntimeError, sp.TimeoutExpired) as e:
     ui_errors.append(str(e))
 try:
-    keys('keystroke "p" using command down\ndelay 0.5\nkeystroke "0"\ndelay 2')
+    keys('keystroke "p" using command down\ndelay 0.5\nkeystroke "0" using command down\ndelay 2')
     command = 'echo terminal-verified > ' + str(term_marker)
     sp.run(['pbcopy'], input=command, text=True, check=True)
     keys('keystroke "v" using command down\ndelay 0.3\nkey code 36')
