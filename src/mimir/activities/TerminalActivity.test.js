@@ -1,5 +1,5 @@
-import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 const xterm = vi.hoisted(() => ({
@@ -194,6 +194,13 @@ const agent = {
 let resizeObservers
 let rafCallbacks
 let nextRafId
+
+// Unmount starts a final asynchronous checkpoint. Finish it before the next
+// test resets the shared native mocks.
+enableAutoUnmount(unmount => afterEach(async () => {
+  unmount()
+  await flushPromises()
+}))
 
 beforeEach(() => {
   images.snapshot.mockReset().mockResolvedValue(null)
