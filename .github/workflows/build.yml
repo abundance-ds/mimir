@@ -1,7 +1,14 @@
 name: Installed macOS release check
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Check the signed preflight artifact
+        type: boolean
+        default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   smoke:
     runs-on: macos-15
@@ -13,16 +20,31 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Install public Mimir release
+      - name: Get the signed preflight artifact
+        if: inputs.candidate
+        uses: actions/download-artifact@v4
+        with:
+          name: mimir-macos-arm64
+          path: ${{ runner.temp }}/candidate
+          run-id: 47240645478
+          github-token: ${{ github.token }}
+      - name: Get the public Mimir release
+        if: ${{ !inputs.candidate }}
+        run: curl -fsSL --retry 3 https://github.com/abundance-ds/mimir/releases/download/v0.5.2/Mimir_0.5.2_aarch64.dmg -o "$RUNNER_TEMP/installer.dmg"
+      - name: Install Mimir
+        env:
+          EXPECTED_VERSION: ${{ inputs.candidate && '0.5.1' || '0.5.2' }}
         run: |
           set -eu
-          curl -fsSL --retry 3 https://github.com/abundance-ds/mimir/releases/download/v0.5.2/Mimir_0.5.2_aarch64.dmg -o "$RUNNER_TEMP/installer.dmg"
+          if test "$EXPECTED_VERSION" = 0.5.1; then
+            cp "$RUNNER_TEMP/candidate/Mimir_0.5.1_aarch64.dmg" "$RUNNER_TEMP/installer.dmg"
+          fi
           xcrun stapler validate "$RUNNER_TEMP/installer.dmg"
           hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/installer.dmg"
           ditto "$RUNNER_TEMP/dmg/Mimir.app" /Applications/Mimir.app
           hdiutil detach "$RUNNER_TEMP/dmg"
           codesign --verify --deep --strict /Applications/Mimir.app
           spctl --assess --type execute /Applications/Mimir.app
-          test "$(plutil -extract CFBundleShortVersionString raw /Applications/Mimir.app/Contents/Info.plist)" = 0.5.2
+          test "$(plutil -extract CFBundleShortVersionString raw /Applications/Mimir.app/Contents/Info.plist)" = "$EXPECTED_VERSION"
       - name: Exercise the installed application
         run: python3 scripts/qa-installed.py
