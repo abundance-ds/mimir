@@ -1,10 +1,10 @@
-import { spawnSync } from 'node:child_process'
 import { statSync } from 'node:fs'
 import {
   APPLE_RELEASE_KEYS,
   DEFAULT_ENV_PATH,
   WINDOWS_RELEASE_KEYS,
-  appleSigningName,
+  appleSigningCertificate,
+  installedAppleSigningIdentities,
   loadReleaseEnv,
   requireReleaseKeys,
   requireUpdaterKeys,
@@ -34,11 +34,8 @@ if (env.APPLE_PASSWORD !== env.APPLE_APP_SPECIFIC_PASSWORD) {
 }
 
 if (process.platform === 'darwin') {
-  const name = appleSigningName(env)
-  const identities = spawnSync('security', ['find-identity', '-v', '-p', 'codesigning'], {
-    encoding: 'utf8',
-  })
-  if (identities.status !== 0 || !identities.stdout.includes(name)) {
+  const { fingerprint } = appleSigningCertificate(env)
+  if (!installedAppleSigningIdentities().includes(fingerprint)) {
     throw new Error('the configured Apple signing identity is not available in the login keychain')
   }
 }

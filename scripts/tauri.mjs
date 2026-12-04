@@ -14,7 +14,7 @@ import {
   APPLE_RELEASE_KEYS,
   CONNECTION_RELEASE_KEYS,
   REPOSITORY_ROOT,
-  appleSigningName,
+  configureAppleSigning,
   loadReleaseEnv,
   requireReleaseKeys,
   requireUpdaterKeys,
@@ -138,7 +138,7 @@ async function main() {
         target,
       }),
     }
-    tauriEnv.APPLE_SIGNING_IDENTITY = appleSigningName(env)
+    configureAppleSigning(tauriEnv)
     prepareReleaseOutput(macRelease.layout)
     // Tauri's signing path is sound, but its integrated notarization transport
     // can time out before upload. Package first, then use Apple's notarytool.

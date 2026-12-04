@@ -155,10 +155,7 @@ impl MeetingRuntime {
                 )?
                 .0;
         }
-        if current.status != MeetingStatus::Completed {
-            return Ok(false);
-        }
-        Ok(true)
+        Ok(current.status == MeetingStatus::Completed)
     }
 
     /// Complete an interrupted meeting from a durable transcription retry.

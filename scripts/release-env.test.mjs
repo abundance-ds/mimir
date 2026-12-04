@@ -9,7 +9,8 @@ import {
   APPLE_RELEASE_KEYS,
   CONNECTION_RELEASE_KEYS,
   WINDOWS_RELEASE_KEYS,
-  appleSigningName,
+  appleSigningCertificate,
+  configureAppleSigning,
   loadReleaseEnv,
   loadLocalUpdaterCredentials,
   parseEnv,
@@ -62,9 +63,16 @@ test('uses the certificate common name for Tauri and rejects a different signing
     '-passout', 'pass:test'])
   const env = { APPLE_CERTIFICATE: bundle.toString('base64'), APPLE_CERTIFICATE_PASSWORD: 'test' }
   for (const identity of ['Mimir test signer', certificate.fingerprint.replaceAll(':', '')]) {
-    assert.equal(appleSigningName({ ...env, APPLE_SIGNING_IDENTITY: identity }), 'Mimir test signer')
+    assert.equal(appleSigningCertificate({ ...env, APPLE_SIGNING_IDENTITY: identity }).name, 'Mimir test signer')
   }
-  assert.throws(() => appleSigningName({ ...env, APPLE_SIGNING_IDENTITY: 'unrelated' }), /does not match/)
+  const fingerprint = certificate.fingerprint.replaceAll(':', '')
+  const existing = { ...env, APPLE_SIGNING_IDENTITY: 'Mimir test signer' }
+  configureAppleSigning(existing, `1) ${fingerprint} "Mimir test signer"`)
+  assert.deepEqual(existing, { APPLE_SIGNING_IDENTITY: fingerprint })
+  const fresh = { ...env, APPLE_SIGNING_IDENTITY: fingerprint }
+  configureAppleSigning(fresh, '')
+  assert.deepEqual(fresh, { ...env, APPLE_SIGNING_IDENTITY: 'Mimir test signer' })
+  assert.throws(() => appleSigningCertificate({ ...env, APPLE_SIGNING_IDENTITY: 'unrelated' }), /does not match/)
 })
 
 test('requires only the Google client for release packaging', () => {

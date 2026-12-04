@@ -59,7 +59,7 @@ export function loadReleaseEnv({
 
 // The Tauri bundler compares the configured name with the imported certificate's
 // common name. Operators can still pin the certificate by its SHA-1 fingerprint.
-export function appleSigningName(env) {
+export function appleSigningCertificate(env) {
   const identity = env.APPLE_SIGNING_IDENTITY.trim()
   const decoded = spawnSync('/usr/bin/openssl', [
     'pkcs12', '-clcerts', '-nokeys', '-passin', 'env:APPLE_CERTIFICATE_PASSWORD',
@@ -75,7 +75,27 @@ export function appleSigningName(env) {
   if (!name || (identity !== name && fingerprint(identity) !== fingerprint(certificate.fingerprint))) {
     throw new Error('APPLE_SIGNING_IDENTITY does not match the Apple signing certificate')
   }
-  return name
+  return { name, fingerprint: fingerprint(certificate.fingerprint) }
+}
+
+export function installedAppleSigningIdentities() {
+  const result = spawnSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], {
+    encoding: 'utf8',
+  })
+  return result.status === 0 ? result.stdout : ''
+}
+
+export function configureAppleSigning(env, identities = installedAppleSigningIdentities()) {
+  const certificate = appleSigningCertificate(env)
+  if (identities.includes(certificate.fingerprint)) {
+    // Use the exact installed key when several certificates share a name.
+    env.APPLE_SIGNING_IDENTITY = certificate.fingerprint
+    delete env.APPLE_CERTIFICATE
+    delete env.APPLE_CERTIFICATE_PASSWORD
+  } else {
+    // On a fresh machine Tauri imports the supplied bundle and checks its name.
+    env.APPLE_SIGNING_IDENTITY = certificate.name
+  }
 }
 
 export const APPLE_RELEASE_KEYS = [
