@@ -7,7 +7,11 @@
 <pre id="result">Running terminal image checks…</pre>
 <script type="module">
   import { runTerminalImageChecks } from './terminal-images.js'
-  window.terminalImageChecks = runTerminalImageChecks().then(result => {
+  window.terminalImageChecks = runTerminalImageChecks().then(async result => {
+    if (new URLSearchParams(location.search).has('performance')) {
+      const { runTerminalImagePerformance } = await import('./terminal-image-performance.js')
+      result.performance = await runTerminalImagePerformance()
+    }
     document.querySelector('#result').textContent = JSON.stringify(result)
     window.webkit?.messageHandlers?.result?.postMessage({ ok: true, ...result })
     return result

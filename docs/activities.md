@@ -90,6 +90,15 @@ Do not update the xterm packages independently. SIXEL,
 iTerm images, animation, filesystem transfers, and multiple placements per
 Kitty image ID are not part of this integration.
 
+`terminalImageCache.js` keeps decoded sources separate from immutable placement
+canvases. Placement-only deletion retains sources; upload replacement, removal,
+reset, and disposal invalidate them. Crop and scale use one canvas draw, not
+new `ImageBitmap` copies. A 32 MiB LRU pixel budget covers reusable sources and
+prepared canvases, in addition to the placement store below. Under pressure,
+drop prepared canvases before sources. Never clear a canvas still held by a
+placement in scrollback. This cache trades bounded memory for warm redraws
+without decoding; it is not part of checkpoints.
+
 Every PTY spawn, including resume, reports `TERM_PROGRAM=mimir` and removes
 inherited outer-terminal identity variables. Pi receives `PI_IMAGE_PROTOCOL=kitty`,
 `PI_HYPERLINKS=1`, and `PI_TRUE_COLOR=1`; explicit preset values for these three
@@ -100,7 +109,11 @@ one JSON envelope. Format 1 remains readable. Image encoding occupies the
 ordered terminal queue so output and resize cannot cross the saved sequence.
 An incomplete control sequence, multipart image, or synchronized frame must
 not advance a checkpoint. Native revision/lease checks and atomic tail
-compaction apply to the complete envelope.
+compaction apply to the complete envelope. PNG and upload-base64 encodings use
+a shared 16 MiB encoded-character cache with weak image/Blob keys; unchanged
+pixels and uploads do not need encoding again. The first upload encoding uses
+`FileReader`, not a JavaScript byte-to-string loop. Encoding remains inside the
+ordered capture boundary, and the checkpoint format is unchanged.
 
 Per terminal, encoded uploads are limited to 16 MiB, decoded placements to
 32 MB, individual images to 8 MiB and 8 megapixels, and pending multipart

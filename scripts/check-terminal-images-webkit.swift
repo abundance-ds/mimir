@@ -1,4 +1,4 @@
-// Run with a Vite server: swift scripts/check-terminal-images-webkit.swift [base URL]
+// Run with a Vite server: swift scripts/check-terminal-images-webkit.swift [base URL] [--performance]
 // Uses the macOS WebView engine with the same browser fixture. No user data.
 import AppKit
 import WebKit
@@ -15,8 +15,9 @@ final class ImageCheck: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         window.title = "Mimir terminal image check"
         window.contentView = webView
         window.orderFront(nil)
-        let base = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "http://127.0.0.1:1420"
-        webView.load(URLRequest(url: URL(string: base + "/harness/terminal-images.html")!))
+        let base = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("--") }) ?? "http://127.0.0.1:1420"
+        let query = CommandLine.arguments.contains("--performance") ? "?performance" : ""
+        webView.load(URLRequest(url: URL(string: base + "/harness/terminal-images.html" + query)!))
         DispatchQueue.main.asyncAfter(deadline: .now() + 60) {
             fputs("Terminal image WebKit check timed out.\n", stderr)
             exit(1)
@@ -24,7 +25,10 @@ final class ImageCheck: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let result = message.body as? [String: Any], let ok = result["ok"] as? Bool else { exit(1) }
-        print("Terminal image WebKit checks:", result)
+        if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
+           let json = String(data: data, encoding: .utf8) {
+            print("Terminal image WebKit checks:", json)
+        }
         exit(ok ? 0 : 1)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

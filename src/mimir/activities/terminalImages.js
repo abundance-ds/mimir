@@ -1,4 +1,5 @@
 import { ImageAddon } from '@xterm/addon-image'
+import { createTerminalImageCache, createImageEncodingCache } from './terminalImageCache.js'
 
 export const XTERM_VERSION = '6.1.0-beta.337'
 const MAX_SOURCE_BYTES = 16 * 1024 * 1024
@@ -49,6 +50,8 @@ export function createTerminalImages(terminal) {
   // Rounding a resized bitmap before computing its column count can add a
   // phantom column and scramble every subsequent row (upstream beta).
   const renderer = addon._renderer
+  const bitmaps = createTerminalImageCache({ decode: image => handler._createBitmap(image), pixelLimit: MAX_PIXELS })
+  const encodings = createImageEncodingCache(MAX_SNAPSHOT_BYTES)
   renderer.draw = (spec, tile, col, row, count = 1) => {
     const context = renderer._layers.get(spec.layer)
     const image = spec.orig
@@ -132,6 +135,7 @@ export function createTerminalImages(terminal) {
     const keep = selector === selector.toLowerCase() ? new Map(kitty._images) : null
     const result = deleteCommand(command)
     if (keep) for (const [id, image] of keep) kitty._images.set(id, image)
+    bitmaps.retain(kitty._images.values())
     terminal.refresh(0, terminal.rows - 1)
     return result
   }
@@ -146,6 +150,7 @@ export function createTerminalImages(terminal) {
       bytes -= image.data.size
       kitty.deleteById(oldId)
     }
+    bitmaps.retain(kitty._images.values())
     return storedId
   }
   const finishCommand = handler.end.bind(handler)
@@ -169,7 +174,22 @@ export function createTerminalImages(terminal) {
   // Pi paints image anchors before clearing the rows below them. Apply its
   // cursor-preserving placements at the end of the synchronized frame, so
   // those row clears do not erase the lower image tiles.
-  const display = handler._displayImage.bind(handler)
+  const display = async (image, command) => {
+    try {
+      const { canvas, columns } = await bitmaps.prepare(image, command, renderer.cellSize)
+      if (kitty.getImage(image.id) !== image) return false
+      const buffer = core.buffer
+      const { x, y, ybase } = buffer
+      kitty.addImage(image.id, canvas, true, command.zIndex < 0 ? 'bottom' : 'top', command.zIndex ?? 0)
+      if (command.cursorMovement === 1) {
+        buffer.x = x
+        buffer.y = Math.max(y - (buffer.ybase - ybase), 0)
+      } else {
+        buffer.x = Math.min(x + columns, terminal.cols)
+      }
+      return true
+    } catch { return false }
+  }
   handler._displayImage = (image, command) => {
     if (!synchronized || terminal.buffer.active.type !== 'alternate' || command.cursorMovement !== 1) return display(image, command)
     if (placements.length >= MAX_IMAGES) return Promise.resolve(false)
@@ -207,6 +227,8 @@ export function createTerminalImages(terminal) {
   handler.reset = () => {
     synchronized = false
     placements = []
+    bitmaps.clear()
+    encodings.clear()
     reset()
   }
   // xterm's public reset does not fire the input-handler reset event used
@@ -233,8 +255,9 @@ export function createTerminalImages(terminal) {
       if (images.length >= MAX_IMAGES) break
       const spec = storage._images.get(id)
       if (!spec?.orig) continue
-      const png = canvasData(spec.orig)
+      const png = encodings.get(spec.orig) ?? canvasData(spec.orig)
       if (png.length > budget) continue
+      encodings.set(spec.orig, png)
       budget -= png.length
       images.push({ id, type, png, cell: spec.origCellSize, layer: spec.layer, z: spec.zIndex })
     }
@@ -242,7 +265,8 @@ export function createTerminalImages(terminal) {
     for (const image of [...kitty._images.values()].reverse()) {
       const length = Math.ceil(image.data.size / 3) * 4
       if (length > budget) continue
-      const data = encodeBase64(new Uint8Array(await image.data.arrayBuffer()))
+      const data = encodings.get(image.data) ?? await encodeBlob(image.data)
+      encodings.set(image.data, data)
       budget -= data.length
       uploads.push({ id: image.id, format: image.format, width: image.width, height: image.height, compression: image.compression, data })
     }
@@ -258,7 +282,9 @@ export function createTerminalImages(terminal) {
       if (!ids.has(id)) ids.set(id, ++storage._lastId)
     }
     for (const image of state.uploads) {
-      kitty.storeImage(image.id, { ...image, data: new Blob([decodeBase64(image.data)]) })
+      const data = new Blob([decodeBase64(image.data)])
+      kitty.storeImage(image.id, { ...image, data })
+      encodings.set(data, image.data)
     }
     kitty._nextImageId = state.nextImageId ?? 1
     // The shared store evicts by increasing ID. Insert in that order even
@@ -267,6 +293,7 @@ export function createTerminalImages(terminal) {
       const id = ids.get(image.id)
       if (id === undefined) continue
       const bitmap = await decodePng(image.png)
+      encodings.set(bitmap, image.png)
       storage._evictOldest(bitmap.width * bitmap.height)
       storage._images.set(id, {
         orig: bitmap, actual: bitmap, origCellSize: image.cell, actualCellSize: { ...image.cell },
@@ -302,7 +329,11 @@ export function createTerminalImages(terminal) {
   return {
     snapshot, restore,
     canCheckpoint: () => !synchronized && !handler._pendingTransmissions.size && core._inputHandler._parser.currentState === 0,
-    dispose() { syncStart.dispose(); syncEnd.dispose(); terminal.reset = resetTerminal },
+    dispose() {
+      syncStart.dispose(); syncEnd.dispose()
+      bitmaps.clear(); encodings.clear()
+      terminal.reset = resetTerminal
+    },
   }
 }
 
@@ -316,12 +347,15 @@ function canvasData(image) {
   return data
 }
 
-function encodeBase64(bytes) {
-  let value = ''
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    value += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000))
-  }
-  return btoa(value)
+function encodeBlob(blob) {
+  // Use the browser encoder instead of copying megabytes through Uint8Array,
+  // spread arguments, an intermediate binary string, and btoa on the UI thread.
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1))
+    reader.onerror = () => reject(reader.error || new Error('Could not encode a terminal image.'))
+    reader.readAsDataURL(blob)
+  })
 }
 
 function decodeBase64(value) {

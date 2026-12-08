@@ -48,7 +48,11 @@ With a Vite server running, `swift scripts/check-terminal-images-webkit.swift`
 runs the shared fixture in a separate macOS WebView. An optional base URL is
 the first argument. These checks cover rendering, upload reuse, image recovery,
 renderer changes, and split transmissions; they do not restart the installed
-Mimir application. The owning contract is [Terminal images](activities.md#terminal-images).
+Mimir application. Set `TERMINAL_IMAGE_PERFORMANCE=1` for the browser runner,
+or pass `--performance` to the Swift runner, to include large-image redraw and
+checkpoint timings. Warm operations must not decode images or encode unchanged
+checkpoint data; timing values have no machine-specific pass threshold. The
+owning contract is [Terminal images](activities.md#terminal-images).
 
 Activity focus changes also use `node scripts/check-activity-focus.mjs` with
 the same Chrome/Puppeteer options. It mounts the real Activity host, store,

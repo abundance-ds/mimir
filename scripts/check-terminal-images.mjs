@@ -19,7 +19,7 @@ try {
   const errors = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/harness/terminal-images.html`)
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/harness/terminal-images.html${process.env.TERMINAL_IMAGE_PERFORMANCE ? '?performance' : ''}`)
   const result = await page.evaluate(() => window.terminalImageChecks)
   if (process.env.TERMINAL_IMAGE_SCREENSHOT) await page.evaluate(() => { window.keepTerminalImages = true })
   if (process.env.PI_TUI_MODULE) {
@@ -59,7 +59,7 @@ try {
   }
   assert.deepEqual(errors, [])
   if (process.env.TERMINAL_IMAGE_SCREENSHOT) await page.screenshot({ path: process.env.TERMINAL_IMAGE_SCREENSHOT })
-  console.log('Terminal image browser checks passed:', result)
+  console.log('Terminal image browser checks passed:', JSON.stringify(result, null, 2))
 } finally {
   await browser?.close()
   await server.close()
