@@ -15,6 +15,7 @@ const MIMIR_PACKAGES_SOURCE: &str = include_str!("../../bin/mimir-packages.mjs")
 const PI_EXTENSION_SOURCE: &str = include_str!("../../bin/pi-mimir-extension.ts");
 const PI_GRAPH_SOURCE: &str = include_str!("../../bin/pi-mimir-graph.mjs");
 const PI_GRAPH_EDITOR_SOURCE: &str = include_str!("../../bin/pi-mimir-graph-editor.mjs");
+const PI_FILES_SOURCE: &str = include_str!("../../bin/pi-mimir-files.mjs");
 const MIMIR_CONFIG_SKILL: &str = include_str!("../../skills/mimir-config/SKILL.md");
 const MIMIR_GRAPH_SKILL: &str = include_str!("../../skills/mimir-graph/SKILL.md");
 const MIMIR_GRAPH_REFERENCE: &str = include_str!("../../skills/mimir-graph/references/graph.md");
@@ -208,6 +209,10 @@ fn install_pi_extension_at(path: &Path) -> Result<(), String> {
     write_if_changed(
         &directory.join("pi-mimir-graph-editor.mjs"),
         PI_GRAPH_EDITOR_SOURCE.as_bytes(),
+    )?;
+    write_if_changed(
+        &directory.join("pi-mimir-files.mjs"),
+        PI_FILES_SOURCE.as_bytes(),
     )?;
     write_if_changed(path, PI_EXTENSION_SOURCE.as_bytes())
 }
@@ -471,13 +476,27 @@ mod tests {
             fs::read_to_string(path.parent().unwrap().join("pi-mimir-graph-editor.mjs")).unwrap(),
             PI_GRAPH_EDITOR_SOURCE
         );
-        for source in [PI_EXTENSION_SOURCE, PI_GRAPH_SOURCE, PI_GRAPH_EDITOR_SOURCE] {
+        assert_eq!(
+            fs::read_to_string(path.parent().unwrap().join("pi-mimir-files.mjs")).unwrap(),
+            PI_FILES_SOURCE
+        );
+        for source in [
+            PI_EXTENSION_SOURCE,
+            PI_GRAPH_SOURCE,
+            PI_GRAPH_EDITOR_SOURCE,
+            PI_FILES_SOURCE,
+        ] {
             for import in relative_mjs_imports(source) {
                 assert!(path.parent().unwrap().join(import).is_file());
             }
         }
         fs::write(path.parent().unwrap().join("pi-mimir-graph.mjs"), "stale").unwrap();
+        fs::write(path.parent().unwrap().join("pi-mimir-files.mjs"), "stale").unwrap();
         install_pi_extension_at(&path).unwrap();
+        assert_eq!(
+            fs::read_to_string(path.parent().unwrap().join("pi-mimir-files.mjs")).unwrap(),
+            PI_FILES_SOURCE
+        );
         assert_eq!(
             fs::read_to_string(path.parent().unwrap().join("pi-mimir-graph.mjs")).unwrap(),
             PI_GRAPH_SOURCE

@@ -95,8 +95,9 @@ MIMIR_PI_PACKAGE_DIR=/absolute/path/to/@earendil-works/pi-coding-agent \
   cargo test --manifest-path src-tauri/Cargo.toml --lib pi_graph_completion_uses_native_mcp_data -- --nocapture
 ```
 
-The complementary editor check covers Graph, instruction-file context, and
-native skill completion. It uses native-shaped summary fixtures and a
+The complementary editor check covers Graph, instruction-file context,
+local-file imports at startup and through Pi's real read tool, and native
+skill completion. It uses native-shaped summary fixtures and a
 controlled MCP server for delayed responses and failures. It checks stable
 composer geometry across changing result counts, loading, empty, and error
 states, preserved selection, and stale keyboard/mouse rejection. Pi's `fd`

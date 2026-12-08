@@ -3,6 +3,7 @@ import { Editor, SelectList, getKeybindings, truncateToWidth } from "@mariozechn
 import { Type } from "@sinclair/typebox";
 import { registerGraphReferences, registerInstructionGraphReferences } from "./pi-mimir-graph.mjs";
 import { createGraphEditorClass } from "./pi-mimir-graph-editor.mjs";
+import { registerFileReferences } from "./pi-mimir-files.mjs";
 
 const endpoint = process.env.MIMIR_MCP_URL || "http://127.0.0.1:17532/mcp";
 const instruction = "Read mimir://graph/<id> links directly with mimir_graph_get using that id. Read conditional references only when their condition applies. Discover other tools with `mimir tools`.";
@@ -64,6 +65,7 @@ export default function mimirTools(pi: ExtensionAPI) {
     return editor;
   });
   registerInstructionGraphReferences(pi, callGraphTool);
+  registerFileReferences(pi);
 
   pi.on("before_agent_start", async (event) => {
     if (Array.isArray(event.systemPromptOptions?.promptGuidelines)) {

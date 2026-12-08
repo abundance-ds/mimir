@@ -1,7 +1,10 @@
 # Repository instructions
 
-- Read [README.md](README.md).
-- Consult [docs/_MAP.md](docs/_MAP.md) before editing.
+Read these files before work. Agents with import support load them automatically:
+
+@README.md
+@docs/_MAP.md
+
 - For any UI work, read [docs/design-system.md](docs/design-system.md).
 - Check [docs/gotchas.md](docs/gotchas.md) (constraints) and
   [docs/issues.md](docs/issues.md) (known defects) before changing a subsystem.

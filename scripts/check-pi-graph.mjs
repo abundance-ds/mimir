@@ -15,6 +15,7 @@ const load = relative => import(pathToFileURL(path.join(piRoot, relative)).href)
 const { loadExtensions } = await load('dist/core/extensions/loader.js')
 const { ExtensionRunner } = await load('dist/core/extensions/runner.js')
 const { buildSystemPrompt } = await load('dist/core/system-prompt.js')
+const { createReadTool } = await load('dist/core/tools/read.js')
 const { Editor, CombinedAutocompleteProvider, visibleWidth, setKeybindings } = await load('node_modules/@earendil-works/pi-tui/dist/index.js')
 const { KeybindingsManager } = await load('dist/core/keybindings.js')
 const keybindings = new KeybindingsManager()
@@ -106,12 +107,14 @@ try {
   await copyFile('bin/pi-mimir-extension.ts', entry)
   await copyFile('bin/pi-mimir-graph.mjs', path.join(directory, 'pi-mimir-graph.mjs'))
   await copyFile('bin/pi-mimir-graph-editor.mjs', path.join(directory, 'pi-mimir-graph-editor.mjs'))
+  await copyFile('bin/pi-mimir-files.mjs', path.join(directory, 'pi-mimir-files.mjs'))
   await writeFile(path.join(directory, 'README.md'), '# Synthetic project\n')
   const loaded = await loadExtensions([entry], directory)
   assert.deepEqual(loaded.errors, [])
   assert.equal(loaded.extensions.length, 1)
   extension = loaded.extensions[0]
   loaded.runtime.appendEntry = (customType, data) => entries.push({ type: 'custom', customType, data })
+  loaded.runtime.getAllTools = () => [{ name: 'read', sourceInfo: { path: 'builtin:read' } }]
   const plain = text => text
   const tui = { requestRender() {}, terminal: { columns: 100, rows: 24 } }
   const theme = {
@@ -127,7 +130,7 @@ try {
   ], directory, fd)
   editor.setAutocompleteProvider(provider)
   ctx = {
-    mode: 'tui', hasUI: true,
+    mode: 'tui', hasUI: true, cwd: directory,
     sessionManager: { getBranch: () => entries },
     ui: {
       setEditorComponent(factory) {
@@ -336,7 +339,8 @@ try {
   const errors = []
   runner.onError(error => errors.push(error))
   const contextFiles = [{ path: path.join(directory, 'AGENTS.md'), content: [
-    '# Project', '## Project context', '[Pricing](mimir://graph/pricing)',
+    '# Project', '@README.md', '```md', '@not-an-import.md', '```',
+    '## Project context', '[Pricing](mimir://graph/pricing)',
     '## Organisational context', '[Private](mimir://graph/private-record)',
     '[Sensitive](mimir://graph/sensitive)', '[Sensitive property](mimir://graph/sensitive-property)',
     '[Unavailable](mimir://graph/unavailable)',
@@ -349,6 +353,19 @@ try {
   const effectivePrompt = buildSystemPrompt(prepared.systemPromptOptions)
   assert.equal(prepared.systemPromptOptions.forceSystemPrompt, undefined)
   assert.match(effectivePrompt, /Only this selected record reaches the model/)
+  assert.match(effectivePrompt, /# Synthetic project/)
+  assert.equal(effectivePrompt.split('# Synthetic project').length, 2)
+  assert.ok(!prepared.systemPromptOptions.sections.mimir_file_context.includes('not-an-import.md'))
+
+  await writeFile(contextFiles[0].path, contextFiles[0].content)
+  const readArgs = { path: 'AGENTS.md' }
+  const readResult = await createReadTool(directory).execute('read-imports', readArgs)
+  const patchedRead = await runner.emitToolResult({
+    type: 'tool_result', toolName: 'read', toolCallId: 'read-imports', input: readArgs,
+    ...readResult, isError: false,
+  })
+  assert.deepEqual(patchedRead.content[0], readResult.content[0])
+  assert.match(patchedRead.content[1].text, /# Synthetic project/)
   assert.match(effectivePrompt, /Read mimir:\/\/graph\/<id> links directly with mimir_graph_get/)
   assert.equal(effectivePrompt.includes('Sensitive fixture text'), false)
   const automaticRecords = JSON.parse(prepared.systemPromptOptions.sections.mimir_instruction_graph_context).records
@@ -357,10 +374,13 @@ try {
   assert.equal(requests.slice(startupRequests).some(rpc => rpc.params.arguments.focusId === 'conditional'), false)
   assert.ok(notices.some(notice => /unavailable.*session can continue/.test(notice.text)))
   contextRevision = 'new-revision'
+  await writeFile(path.join(directory, 'README.md'), '# Updated synthetic project\n')
   const refreshed = await runner.emitBeforeAgentStart({ messageType: 'user', prompt: 'Try again.' }, {
     cwd: directory, contextFiles,
   })
   assert.match(buildSystemPrompt(refreshed.systemPromptOptions), /new-revision/)
+  assert.match(buildSystemPrompt(refreshed.systemPromptOptions), /# Updated synthetic project/)
+  assert.ok(!buildSystemPrompt(refreshed.systemPromptOptions).includes('# Synthetic project'))
   assert.deepEqual(errors, [])
 
   failDiscovery = true
@@ -388,7 +408,7 @@ try {
   editor.handleInput('Draft a reply to Anna.')
   assert.equal(editor.getText(), '/skill:writing Draft a reply to Anna.')
   assert.equal(submitted, undefined)
-  console.log('Passed installed Pi completion with stable loading/empty/error geometry, preserved selection, stale keyboard/mouse rejection, coalesced input, direct graph_get, instruction context, and native file/skill completion.')
+  console.log('Passed installed Pi completion with stable loading/empty/error geometry, preserved selection, stale keyboard/mouse rejection, coalesced input, direct graph_get, instruction context, local-file imports at startup and in read results, and native file/skill completion.')
 } finally {
   if (extension && ctx) await emit('session_shutdown', { type: 'session_shutdown' })
   editor?.setText('')

@@ -64,7 +64,8 @@ task scope.
 
 - Pi Graph references: native macOS verification remains open for `@g:`
   stable suggestion geometry, keyboard selection after launch/resume,
-  submitted context, and always-on instruction context. Pi preset controls also need a rebuilt native
+  submitted context, always-on instruction context, and local-file imports
+  at startup and in read results. Pi preset controls also need a rebuilt native
   app check after their browser verification.
   The native contract check uses real Graph handlers, MCP, and the installed
   Pi CLI through a PTY. The editor check covers controlled failure cases.

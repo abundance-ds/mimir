@@ -9,7 +9,7 @@ const MAX_CONTEXT_CHARS = 32_000
 // Preserve offsets while excluding literal examples from completion and injection.
 // This is the small, inline-link subset emitted by this extension, not a second
 // Markdown reference parser for Graph documents.
-function prose(text) {
+export function prose(text) {
   const masked = text.split('')
   const hide = (from, to) => {
     for (let i = from; i < Math.min(to, text.length); i++) if (text[i] !== '\n') masked[i] = ' '

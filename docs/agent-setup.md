@@ -157,6 +157,56 @@ and any redacted context. Full sensitive content requires an explicit
 without preventing the run; other available references still load. The
 ordinary prompt-link submission policy above remains separate.
 
+## Pi local-file imports
+
+The Mimir Pi extension expands explicit `@path` references in Pi-loaded
+instruction files before each agent run. It also appends imports to successful
+text `read` results, including reads called through codemode. It does not
+replace Pi's tools or expand ordinary Markdown links or shell output.
+
+Use normal text, not inline code or a fenced block. For example, put these
+lines directly in `AGENTS.md`:
+
+```markdown
+@README.md
+@docs/_MAP.md
+```
+
+Paths resolve relative to the file that contains the reference, not the
+working directory. Inline references also work. Escape spaces with a backslash,
+for example `@docs/My\ File.md`; quoted paths do not import. Code spans,
+fenced and indented code, HTML comments, emails, and Graph mentions are excluded.
+
+Each expansion permits 2,000 lines per imported file, 8,000 lines and 256 KiB
+of file content in total, 32 distinct path attempts, and four import levels.
+Canonical paths prevent duplicate and cyclic imports. Truncated content and
+skipped imports carry notices; the agent can read omitted content explicitly.
+Only the included portion of an imported file can select further imports.
+Missing, binary, invalid UTF-8, and non-regular files do not stop the run.
+
+Automatic imports stay inside Pi's working directory, with symbolic links
+resolved before the boundary check. External paths require an explicit read.
+A replacement `read` tool disables automatic local imports, including startup
+imports, so an SSH, sandbox, or access-control extension does not cause host
+files to load through this feature. This is not an operating-system sandbox.
+
+For tool results, only reads starting at line 1 expand imports. Later pages
+lack the opening Markdown state needed to distinguish references from code
+examples. Expansion uses the returned text, not a second read of the source,
+so earlier result filters remain effective. Original read text stays unchanged.
+Imports are separate excerpts with source paths, never replacement file bytes.
+
+Pi still owns instruction-file discovery and reload. `--no-context-files`
+disables startup imports. Imported file contents refresh on each run; changes
+to the references in an already-loaded instruction file need `/reload`.
+Import sets and budgets are local to each expansion; there is no session-wide
+cache that could survive a file edit, compaction, or branch switch.
+
+`bin/pi-mimir-files.mjs` owns parsing, bounded reads, and injection. It shares
+the literal-text mask with the Graph reference parser. The native installer
+publishes the module before `~/.mimir/pi/mimir-tools.ts`; no global Pi package
+or user configuration is changed.
+
 ## Project instructions
 
 After a local workspace opens, Mimir creates `AGENTS.md` at its root if the
