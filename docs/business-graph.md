@@ -43,10 +43,12 @@ resolve to several local workspaces; absolute local paths never enter Team.
   Markdown header. Private Projects use the same format in Private storage.
   A link shares the repository name with readers of the record. GitHub owns
   access to the files. Creating a Project creates only its Graph record.
-- Opening a Project from Projects, Home, or either switcher activates Home and
-  the most recently used available linked folder. Without one, Private and
-  Team stay mounted, the native file index closes, and workspace-scoped
-  launches require a folder. The selected folderless Project survives restart.
+- Opening a Project from Projects or Home activates Home and the most recently
+  used available linked folder. Switching to a Project from either switcher
+  activates that folder and restores its last open tab, falling back to Home
+  when none can be restored. Without a linked folder, Private and Team stay
+  mounted, the native file index closes, and workspace-scoped launches require a
+  folder. The selected folderless Project survives restart.
 - A folder can be attached or created from Home. On ordinary folder open,
   a resolvable descriptor identifies the Project. A unique GitHub origin match
   can establish a missing link. Conflicts require a choice. Explicit attachment

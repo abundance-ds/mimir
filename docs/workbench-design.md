@@ -98,9 +98,10 @@ must never replace or disturb the mounted Editor document and review state.
 - Tab identities and order persist in `workbenchLayout.openTabIds`. Native
   session records remain the lifecycle authority. Saved tools are rebuilt
   from the installed catalog with lazy surface mounting.
-- Project switching filters session tabs and remembers selection per project.
-  It never stops other projects' sessions. Global tool tabs retain one
-  identity.
+- Project switching filters session tabs and remembers selection per project,
+  falling back to [Project Home](business-graph.md#project-home) when a linked
+  project has no restorable tab. It never stops other projects' sessions. Global
+  tool tabs retain one identity.
 
 ## Keyboard scope
 

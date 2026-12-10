@@ -8,6 +8,7 @@ import { EditorView } from '@codemirror/view'
 import WorkbenchApp from './WorkbenchApp.vue'
 import { useFileStore } from '../stores/files.js'
 import { useWorkspaceFilesStore } from '../stores/workspaceFiles.js'
+import { useActivitiesStore } from '../stores/activities.js'
 import { useWorkbenchStore } from '../stores/workbench.js'
 import { useProjectHomeStore } from '../stores/projectHome.js'
 import { useBusinessGraphStore } from '../stores/businessGraph.js'
@@ -154,6 +155,121 @@ describe('Graph Details through Workbench', () => {
     expect(wrapper.get('[data-home-project]').text()).toContain('Client review')
     expect(invoke.mock.calls.filter(([cmd]) => cmd === 'project_repository_clone')).toHaveLength(1)
     expect(invoke.mock.calls.some(([cmd]) => cmd === 'project_repository_publish')).toBe(false)
+    delete window.__TAURI_INTERNALS__
+  })
+
+  it('keeps each linked project last open tab across switcher and Go to, and falls back to Home', async () => {
+    window.__TAURI_INTERNALS__ = {}
+    localStorage.setItem('mimir:editor:settings:v1', JSON.stringify({
+      mimirWorkspaceFolder: '/alpha',
+      recentWorkspaceFolders: ['/alpha', '/beta'],
+      identitySetupComplete: true,
+    }))
+    const alphaNode = {
+      id: 'engagement', kind: 'project', title: 'Client review', body: 'Review brief', tags: [], relations: [],
+      properties: {}, provenance: { sourcePath: '/team/graph/engagement.md', scopeId: 'team:main', sourceRevision: 'v1' },
+    }
+    const betaNode = {
+      id: 'planning', kind: 'project', title: 'Planning', body: 'Planning brief', tags: [], relations: [],
+      properties: {}, provenance: { sourcePath: '/team/graph/planning.md', scopeId: 'team:main', sourceRevision: 'v1' },
+    }
+    const alphaRow = { ...alphaNode, scopeId: 'team:main', sourcePath: alphaNode.provenance.sourcePath }
+    const betaRow = { ...betaNode, scopeId: 'team:main', sourcePath: betaNode.provenance.sourcePath }
+    const configs = {
+      '/alpha': { version: 1, id: 'ws-alpha', project: alphaNode.id, graphScope: 'team' },
+      '/beta': { version: 1, id: 'ws-beta', project: betaNode.id, graphScope: 'team' },
+    }
+    const base = vi.mocked(invoke).getMockImplementation()
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'settings_load') return {
+        settings: {
+          editor: {
+            mimirWorkspaceFolder: '/alpha',
+            recentWorkspaceFolders: ['/alpha', '/beta'],
+            identitySetupComplete: true,
+          },
+        },
+      }
+      if (command === 'graph_open') return { scopes: [{ id: 'team:main', kind: 'team', root: '/team' }], graphRevision: 1 }
+      if (command === 'graph_query') return { items: args.query.projectIds?.length ? [] : [alphaRow, betaRow], total: args.query.projectIds?.length ? 0 : 2, graphRevision: 1 }
+      if (command === 'graph_get') return args.id === alphaNode.id ? alphaNode : betaNode
+      if (command === 'workspace_project_paths') return [{ path: args.projectId === alphaNode.id ? '/alpha' : '/beta' }]
+      if (command === 'workspace_config_load') return configs[args.workspace] || null
+      if (command === 'team_repository_status') return { managed: true, root: '/team' }
+      return base(command, args)
+    })
+    wrapper = mount(WorkbenchApp, {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia],
+        stubs: {
+          EmbeddedAppHost: true, SettingsDialog: true, NewTabPage: true, InlineAI: true, GitDiffView: true,
+          TerminalActivity: { props: ['activity', 'active'], template: '<div :data-terminal="activity.id" :data-active="String(active)" />' },
+        },
+      },
+    })
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    const activities = useActivitiesStore()
+    const workbench = useWorkbenchStore()
+    activities.upsert({
+      id: 'terminal:alpha', kind: 'terminal', title: 'Alpha shell', status: 'idle', workspacePath: '/alpha',
+      createdAt: '2026-12-08T10:00:00Z', updatedAt: '2026-12-08T10:00:00Z',
+      retention: 'durable', source: { workspaceScope: 'workspace' }, host: { type: 'pty' }, launch: {},
+    })
+    activities.upsert({
+      id: 'terminal:beta', kind: 'terminal', title: 'Beta shell', status: 'idle', workspacePath: '/beta',
+      createdAt: '2026-12-08T10:00:00Z', updatedAt: '2026-12-08T10:00:00Z',
+      retention: 'durable', source: { workspaceScope: 'workspace' }, host: { type: 'pty' }, launch: {},
+    })
+    workbench.openActivity('terminal:alpha')
+    await flushPromises()
+
+    // First visit to Planning has no last open tab, so Sidebar switcher falls back to Planning Home.
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    const switcherRow = label => [...document.querySelectorAll('[data-project-menu-item]')].find(el => el.textContent.includes(label))
+    switcherRow('Planning').click()
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    expect(useWorkspaceFilesStore().workspacePath).toBe('/beta')
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(wrapper.get('[data-home-project]').text()).toContain('Planning')
+
+    // Select Beta shell, then switch back to Client review via Go to (Cmd+Shift+P): restores Alpha shell.
+    workbench.openActivity('terminal:beta')
+    await flushPromises()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', metaKey: true, shiftKey: true, bubbles: true, cancelable: true }))
+    await vi.dynamicImportSettled()
+    await flushPromises()
+    document.querySelector('[data-quick-open-input]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    await flushPromises()
+    expect(useWorkspaceFilesStore().workspacePath).toBe('/alpha')
+    expect(workbench.activeActivityId).toBe('terminal:alpha')
+
+    // Switch back to Planning via Sidebar switcher: restores Beta shell instead of opening Home.
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    switcherRow('Planning').click()
+    await flushPromises()
+    expect(useWorkspaceFilesStore().workspacePath).toBe('/beta')
+    expect(workbench.activeActivityId).toBe('terminal:beta')
+
+    // Archive Alpha shell and switch back to Client review: falls back to Client review Home.
+    activities.upsert({ ...activities.byId('terminal:alpha'), archivedAt: '2026-12-09T00:00:00Z' })
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    switcherRow('Client review').click()
+    await flushPromises()
+    expect(useWorkspaceFilesStore().workspacePath).toBe('/alpha')
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(wrapper.get('[data-home-project]').text()).toContain('Client review')
+
+    // Clicking Planning inside Graph Projects still opens Planning Home explicitly.
+    await wrapper.get('[data-graph-section="projects"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-project-entry="planning"]').trigger('click')
+    await flushPromises()
+    expect(useWorkspaceFilesStore().workspacePath).toBe('/beta')
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(wrapper.get('[data-home-project]').text()).toContain('Planning')
     delete window.__TAURI_INTERNALS__
   })
 

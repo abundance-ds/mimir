@@ -41,6 +41,11 @@ export function useWorkspaceBootstrap({
   diagnostic,
   coreActivities,
   openCoreActivity,
+  openProjectHome = async ({ shouldActivate = () => true, beforeActivate = () => {} } = {}) => {
+    if (!shouldActivate()) return false
+    beforeActivate()
+    return true
+  },
   isActivityVisible = () => true,
   getFocusOwner,
   prepareEditorWorkspaceSwitch = () => {},
@@ -332,12 +337,31 @@ export function useWorkspaceBootstrap({
     }
   }
 
-  async function openWorkspace(path, { persist = true, activate = true, create = false, project = null, generation = ++openGeneration } = {}) {
+  async function openWorkspace(path, {
+    persist = true,
+    activate = true,
+    create = false,
+    project = null,
+    restoreActivity = true,
+    fallbackToHome = activate,
+    generation = ++openGeneration,
+  } = {}) {
     if (disposed) return false
     const isCurrent = () => !disposed && generation === openGeneration
     const previousPath = workspaceFiles.workspacePath
+    const leavingProjectId = graph.homeProjectId || graph.workspaceProjectId
     const mountIntent = { attempted: false, root: null, status: null }
     let workspaceOpened = false
+    let restoredActivityId = ''
+    let activityAfterSelect = workbench.activeActivityId
+    let fallbackHomeAttempted = false
+    let fallbackHomePromise = null
+    const hasNoActiveTab = () => {
+      const currentTab = workbench.activeActivityId !== activityAfterSelect
+        ? workbench.activeActivityId
+        : restoredActivityId
+      return !currentTab
+    }
     graphTransitionDepth += 1
     try {
       const configuration = await ensureWorkspaceConfiguration(path, { create, project, mountIntent, isCurrent })
@@ -355,7 +379,8 @@ export function useWorkspaceBootstrap({
       }
       await prepareEditorWorkspaceSwitch()
       if (!isCurrent()) return false
-      rememberActiveActivity(workspaceFiles.workspacePath)
+      rememberActiveActivity(workspaceFiles.workspacePath, leavingProjectId)
+      const targetProjectId = String(project?.id || configuration?.project || '').trim()
       const mountedStatus = mountIntent.root === String(path || '').trim() ? mountIntent.status : null
       const selectRoot = () => {
         if (workspaceOpened || !isCurrent() || normalizedWorkspacePath(workspaceFiles.workspacePath) !== normalizedWorkspacePath(path)) return
@@ -374,23 +399,52 @@ export function useWorkspaceBootstrap({
         editorFiles.setWorkspaceScope?.(path, settings.recentWorkspaceFolders)
         diagnostic.value = ''
         const workspaceView = rememberedWorkspaceView(path)
-        const activityId = restorableActivityId(workspaceView)
-        workbench.selectWorkspaceActivity(activityId)
-        restoreWorkspaceDetails(workspaceView, activityId)
-        if (activate) {
-          if (activityId === 'files') openCoreActivity('files')
-          else {
-            focusNarrowPane('activity')
-            workbench.setPaneState('activity', 'expanded')
+        if (restoreActivity) {
+          restoredActivityId = restoreWorkspaceActivity(workspaceView)
+          activityAfterSelect = workbench.activeActivityId
+          if (activate) {
+            if (restoredActivityId === 'files') openCoreActivity('files')
+            else {
+              focusNarrowPane('activity')
+              workbench.setPaneState('activity', 'expanded')
+            }
           }
+          if (fallbackToHome && !restoredActivityId && targetProjectId) {
+            fallbackHomeAttempted = true
+            fallbackHomePromise = activateProjectHome(targetProjectId, {
+              isCurrent,
+              shouldActivate: () => isCurrent() && hasNoActiveTab(),
+            })
+          }
+        } else {
+          restoreWorkspaceDetails(workspaceView, '')
         }
       }
       const [, graphWarning] = await Promise.all([
         workspaceFiles.openWorkspace(path, selectRoot).then(selectRoot),
         mountBusinessGraph(path, { mountedStatus, isCurrent }),
       ])
+      const fallbackHomeOpened = fallbackHomePromise ? await fallbackHomePromise : false
       if (!workspaceOpened || !isCurrent()) return false
       if (graphWarning) diagnostic.value = graphWarning
+      if (
+        fallbackHomeOpened
+        && targetProjectId
+        && (workbench.activeActivityId === 'app:business-graph' || workbench.activeActivityId === activityAfterSelect)
+      ) {
+        // Re-apply after graph.start() so an async BusinessGraphApp chunk still opens Home.
+        graph.homeProjectId = targetProjectId
+        graph.setSection('home')
+      }
+      if (restoreActivity && fallbackToHome && !fallbackHomeAttempted && !graphWarning && hasNoActiveTab()) {
+        const fallbackProjectId = targetProjectId || workspaceHomeProjectId()
+        if (fallbackProjectId) {
+          await activateProjectHome(fallbackProjectId, {
+            isCurrent,
+            shouldActivate: () => isCurrent() && hasNoActiveTab(),
+          })
+        }
+      }
       queueInterruptedAgentsForActiveProject()
       if (window.__TAURI_INTERNALS__) {
         void prepareWorkspaceBackground(path, generation)
@@ -449,12 +503,19 @@ export function useWorkspaceBootstrap({
     }
   }
 
-  function rememberActiveActivity(path) {
+  function workspaceViewKey(path, projectId = '') {
     const workspace = normalizedWorkspacePath(path)
+    if (workspace) return workspace
+    const project = String(projectId || '').trim()
+    return project ? `project:${project}` : ''
+  }
+
+  function rememberActiveActivity(path, projectId = '') {
+    const key = workspaceViewKey(path, projectId)
     const activityId = String(workbench.activeActivityId || '').trim()
-    if (!workspace) return
+    if (!key) return
     const file = editorFiles.currentFile
-    workspaceViewByPath.set(workspace, {
+    workspaceViewByPath.set(key, {
       activityId,
       chatTarget: activityId === 'chats' ? String(chat?.activeTarget || '').trim() : '',
       editorEntry: file?.path
@@ -465,14 +526,23 @@ export function useWorkspaceBootstrap({
     })
   }
 
-  function rememberedWorkspaceView(path) {
-    return workspaceViewByPath.get(normalizedWorkspacePath(path)) || null
+  function rememberedWorkspaceView(path, projectId = '') {
+    const key = workspaceViewKey(path, projectId)
+    return key ? (workspaceViewByPath.get(key) || null) : null
   }
 
   function restorableActivityId(workspaceView) {
     const activityId = workspaceView?.activityId
     if (!activityId) return ''
     try {
+      if (activityId === 'chats' && chat && !chat.config?.enabled) return ''
+      if (
+        initialized.value
+        && Array.isArray(workbench.openTabIds)
+        && !workbench.openTabIds.includes(activityId)
+      ) {
+        return ''
+      }
       const activity = activities.byId(activityId)
       if (
         activity
@@ -486,6 +556,56 @@ export function useWorkspaceBootstrap({
       // Session memory is optional. A bad candidate must not block a workspace switch.
     }
     return ''
+  }
+
+  function restoreWorkspaceActivity(workspaceView) {
+    const activityId = restorableActivityId(workspaceView)
+    if (!activityId) {
+      workbench.selectWorkspaceActivity('')
+      restoreWorkspaceDetails(workspaceView, '')
+      return ''
+    }
+    try {
+      workbench.selectWorkspaceActivity(activityId)
+      restoreWorkspaceDetails(workspaceView, activityId)
+      return activityId
+    } catch {
+      try { workbench.selectWorkspaceActivity('') } catch { /* Fall back to Home when available. */ }
+      restoreWorkspaceDetails(workspaceView, '')
+      return ''
+    }
+  }
+
+  function workspaceHomeProjectId() {
+    const id = String(graph.workspaceProjectId || '').trim()
+    if (!id) return ''
+    if (
+      graph.workspaceProject?.id === id
+      || graph.navigationProjects.some(item => item.id === id)
+    ) {
+      return id
+    }
+    return ''
+  }
+
+  async function activateProjectHome(projectId, {
+    required = false,
+    isCurrent = () => !disposed,
+    shouldActivate = isCurrent,
+  } = {}) {
+    const id = String(projectId || '').trim()
+    if (!id || !shouldActivate()) return false
+    const opened = await openProjectHome({
+      required,
+      shouldActivate,
+      beforeActivate: () => {
+        graph.homeProjectId = id
+        graph.setSection('home')
+      },
+    })
+    if (!isCurrent()) return false
+    if (opened && graph.workspaceProjectId !== id) graph.homeProjectId = id
+    return Boolean(opened)
   }
 
   function restoreWorkspaceDetails(workspaceView, activityId) {
@@ -617,7 +737,7 @@ export function useWorkspaceBootstrap({
     })
   }
 
-  async function selectProject(project) {
+  async function selectProject(project, { openHome = true } = {}) {
     if (!project?.id || disposed) return false
     const generation = ++openGeneration
     const current = () => !disposed && generation === openGeneration
@@ -625,10 +745,19 @@ export function useWorkspaceBootstrap({
     graphTransitionDepth += 1
     try {
       const previous = workspaceFiles.workspacePath
+      const leavingProjectId = graph.homeProjectId || graph.workspaceProjectId
       const scopeId = project.scopeId || project.provenance?.scopeId
       const currentFolder = previous && (graph.workspaceProjectId === project.id || scopeId?.startsWith('project:'))
+      let needsHome = openHome
+      let canFallbackToHome = () => current() && !workbench.activeActivityId
       if (currentFolder && switchingFolder) {
-        if (!await openWorkspace(previous, { activate: false, project, generation })) return false
+        if (!await openWorkspace(previous, {
+          activate: !openHome,
+          project,
+          restoreActivity: !openHome,
+          fallbackToHome: !openHome,
+          generation,
+        })) return false
       } else if (!currentFolder) {
         const folders = (await projectWorkspacePaths(project.id)) || []
         if (!current()) return false
@@ -636,26 +765,84 @@ export function useWorkspaceBootstrap({
         const available = new Set(folders.map(folder => folder.path))
         const path = recent.find(path => available.has(path)) || folders[0]?.path
         if (path) {
-          if (!await openWorkspace(path, { activate: false, project, generation })) return false
-        } else if (previous || switchingFolder || graph.projectRoot) {
-          await prepareEditorWorkspaceSwitch()
-          if (!current()) return false
-          rememberActiveActivity(previous)
-          await workspaceFiles.openWorkspace('')
-          if (!current()) return false
-          settings.set('mimirWorkspaceFolder', '')
-          ensureCoreActivities('')
-          editorFiles.setWorkspaceScope?.('', recent)
-          workbench.selectWorkspaceActivity('')
-          const warning = await mountBusinessGraph('', { isCurrent: current })
-          if (!current()) return false
-          if (warning) throw new Error(warning)
+          if (!await openWorkspace(path, {
+            activate: !openHome,
+            project,
+            restoreActivity: !openHome,
+            fallbackToHome: !openHome,
+            generation,
+          })) return false
+        } else {
+          let restoredActivityId = ''
+          let activityAfterSelect = workbench.activeActivityId
+          const hasNoActiveTab = () => {
+            const currentTab = workbench.activeActivityId !== activityAfterSelect
+              ? workbench.activeActivityId
+              : restoredActivityId
+            return !currentTab
+          }
+          if (previous || switchingFolder || graph.projectRoot) {
+            await prepareEditorWorkspaceSwitch()
+            if (!current()) return false
+            rememberActiveActivity(previous, leavingProjectId)
+            await workspaceFiles.openWorkspace('')
+            if (!current()) return false
+            settings.set('mimirWorkspaceFolder', '')
+            ensureCoreActivities('')
+            editorFiles.setWorkspaceScope?.('', recent)
+            if (openHome) {
+              workbench.selectWorkspaceActivity('')
+            } else {
+              const workspaceView = rememberedWorkspaceView('', project.id)
+              restoredActivityId = restoreWorkspaceActivity(workspaceView)
+              if (restoredActivityId) {
+                if (restoredActivityId === 'files') openCoreActivity('files')
+                else {
+                  focusNarrowPane('activity')
+                  workbench.setPaneState('activity', 'expanded')
+                }
+              }
+            }
+            activityAfterSelect = workbench.activeActivityId
+            const warning = await mountBusinessGraph('', { isCurrent: current })
+            if (!current()) return false
+            if (warning) throw new Error(warning)
+            canFallbackToHome = () => current() && hasNoActiveTab()
+            needsHome = openHome || hasNoActiveTab()
+          } else if (leavingProjectId !== project.id) {
+            rememberActiveActivity('', leavingProjectId)
+            if (!openHome) {
+              const workspaceView = rememberedWorkspaceView('', project.id)
+              restoredActivityId = restoreWorkspaceActivity(workspaceView)
+              if (restoredActivityId) {
+                if (restoredActivityId === 'files') openCoreActivity('files')
+                else {
+                  focusNarrowPane('activity')
+                  workbench.setPaneState('activity', 'expanded')
+                }
+              }
+            }
+            activityAfterSelect = workbench.activeActivityId
+            canFallbackToHome = () => current() && hasNoActiveTab()
+            needsHome = openHome || hasNoActiveTab()
+          } else {
+            needsHome = openHome || !workbench.activeActivityId
+          }
         }
+      } else {
+        needsHome = openHome || !workbench.activeActivityId
       }
       if (!current()) return false
-      graph.homeProjectId = project.id
-      graph.setSection('home')
       settings.set('folderlessProjectId', workspaceFiles.workspacePath ? '' : project.id)
+      if (needsHome) {
+        await activateProjectHome(project.id, {
+          required: openHome,
+          isCurrent: current,
+          shouldActivate: openHome ? current : canFallbackToHome,
+        })
+      } else if (!workspaceFiles.workspacePath || graph.workspaceProjectId !== project.id) {
+        graph.homeProjectId = project.id
+      }
       return true
     } catch (cause) {
       if (current()) diagnostic.value = errorMessage(cause)

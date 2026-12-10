@@ -498,3 +498,218 @@ describe('workspace instruction creation', () => {
     })
   })
 })
+
+describe('project switcher tab restoration and Home fallback', () => {
+  const alphaProject = { id: 'project-alpha', kind: 'project', title: 'Alpha', scopeId: 'team:main' }
+  const betaProject = { id: 'project-beta', kind: 'project', title: 'Beta', scopeId: 'team:main' }
+  const planningProject = { id: 'project-planning', kind: 'project', title: 'Planning', scopeId: 'team:main' }
+  const secondPlanningProject = { id: 'project-planning-2', kind: 'project', title: 'Planning 2', scopeId: 'team:main' }
+  const configsByPath = {
+    '/alpha': { version: 1, id: 'ws-alpha', project: alphaProject.id, graphScope: 'team' },
+    '/beta': { version: 1, id: 'ws-beta', project: betaProject.id, graphScope: 'team' },
+  }
+
+  function setupSwitcher(overrides = {}) {
+    const workbench = useWorkbenchStore()
+    const records = new Map([
+      ['agent:alpha', { id: 'agent:alpha', kind: 'agent', workspacePath: '/alpha' }],
+      ['agent:beta', { id: 'agent:beta', kind: 'agent', workspacePath: '/beta' }],
+      ['chats', { id: 'chats', kind: 'chat', workspacePath: '' }],
+      ['app:scribe', { id: 'app:scribe', kind: 'app', workspacePath: '' }],
+      ['app:business-graph', { id: 'app:business-graph', kind: 'app', workspacePath: '' }],
+    ])
+    const openProjectHome = overrides.openProjectHome || vi.fn(async ({ shouldActivate = () => true, beforeActivate = () => {} } = {}) => {
+      if (!shouldActivate()) return false
+      beforeActivate()
+      workbench.openActivity('app:business-graph')
+      return true
+    })
+    const workspaceFiles = {
+      workspacePath: '/alpha',
+      openWorkspace: vi.fn(async (path, rootReady) => {
+        workspaceFiles.workspacePath = path
+        rootReady?.()
+      }),
+      refresh: vi.fn(async () => ({ added: 0 })),
+    }
+    const activities = {
+      byId: vi.fn(id => records.get(id) || null),
+      visibleActivities: [],
+    }
+    const allProjects = [alphaProject, betaProject, planningProject, secondPlanningProject]
+    graphApi.queryGraph.mockResolvedValue({ items: allProjects, total: allProjects.length, graphRevision: 1 })
+    graphApi.getGraphNode.mockImplementation(async id => allProjects.find(item => item.id === id) || null)
+    config.loadWorkspaceConfig.mockImplementation(async path => configsByPath[path] || null)
+    config.cachedWorkspaceConfig.mockImplementation(path => configsByPath[path] || null)
+    config.projectWorkspacePaths.mockImplementation(async id => {
+      if (id === alphaProject.id) return [{ path: '/alpha' }]
+      if (id === betaProject.id) return [{ path: '/beta' }]
+      return []
+    })
+
+    const result = setup({
+      workbench,
+      workspaceFiles,
+      activities,
+      openProjectHome,
+      isActivityVisible: candidate => !candidate.workspacePath || candidate.workspacePath === workspaceFiles.workspacePath,
+      ...overrides,
+    })
+    return { ...result, workbench, records, activities, openProjectHome }
+  }
+
+  it('restores the last open tab when switching back and forth and falls back to Home when missing', async () => {
+    const { bootstrap, workbench, graph, openProjectHome } = setupSwitcher()
+    await graph.start('/alpha')
+    graph.setSection('work')
+    workbench.openActivity('agent:alpha')
+
+    // First visit to Beta has no remembered tab, so it falls back to Beta Home.
+    expect(await bootstrap.selectProject(betaProject, { openHome: false })).toBe(true)
+    expect(openProjectHome).toHaveBeenCalledTimes(1)
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(graph.section).toBe('home')
+    expect(graph.workspaceProjectId).toBe(betaProject.id)
+
+    // Pick a session tab on Beta and move back to Alpha: Alpha restores agent:alpha without opening Home.
+    workbench.openActivity('agent:beta')
+    graph.setSection('work')
+    openProjectHome.mockClear()
+
+    expect(await bootstrap.selectProject(alphaProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('agent:alpha')
+    expect(openProjectHome).not.toHaveBeenCalled()
+    expect(graph.section).toBe('work')
+    expect(graph.homeProjectId).toBe('')
+
+    // Move back to Beta: Beta restores agent:beta without opening Home.
+    expect(await bootstrap.selectProject(betaProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('agent:beta')
+    expect(openProjectHome).not.toHaveBeenCalled()
+    expect(graph.section).toBe('work')
+  })
+
+  it('falls back to Home when the remembered tab is archived, closed, or fails to restore', async () => {
+    const { bootstrap, workbench, records, activities, graph, openProjectHome } = setupSwitcher()
+    await graph.start('/alpha')
+    workbench.openActivity('agent:alpha')
+
+    expect(await bootstrap.selectProject(betaProject, { openHome: false })).toBe(true)
+    workbench.openActivity('agent:beta')
+    openProjectHome.mockClear()
+
+    // Archived session tab falls back to Home.
+    records.set('agent:alpha', { ...records.get('agent:alpha'), archivedAt: '2026-12-09T00:00:00Z' })
+    expect(await bootstrap.selectProject(alphaProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(graph.section).toBe('home')
+    expect(openProjectHome).toHaveBeenCalledTimes(1)
+
+    // Restore throwing falls back to Home.
+    records.set('agent:alpha', { id: 'agent:alpha', kind: 'agent', workspacePath: '/alpha' })
+    workbench.openActivity('agent:alpha')
+    expect(await bootstrap.selectProject(betaProject, { openHome: false })).toBe(true)
+    openProjectHome.mockClear()
+    activities.byId.mockImplementationOnce(() => { throw new Error('Broken record') })
+    expect(await bootstrap.selectProject(alphaProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(openProjectHome).toHaveBeenCalledTimes(1)
+
+    // Closed tool tab (removed from openTabIds after initialization) falls back to Home.
+    bootstrap.initialized.value = true
+    workbench.openActivity('app:scribe')
+    expect(await bootstrap.selectProject(betaProject, { openHome: false })).toBe(true)
+    workbench.closeTab('app:scribe')
+    openProjectHome.mockClear()
+    expect(await bootstrap.selectProject(alphaProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(openProjectHome).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves an unlinked folder empty when no tab is remembered instead of opening Home', async () => {
+    const { bootstrap, workbench, openProjectHome } = setupSwitcher()
+    config.loadWorkspaceConfig.mockResolvedValueOnce({ version: 1, id: 'ws-plain', project: '', graphScope: 'team' })
+    config.cachedWorkspaceConfig.mockReturnValueOnce({ version: 1, id: 'ws-plain', project: '', graphScope: 'team' })
+    workbench.openActivity('agent:alpha')
+
+    expect(await bootstrap.openWorkspace('/plain')).toBe(true)
+    expect(workbench.activeActivityId).toBe('')
+    expect(openProjectHome).not.toHaveBeenCalled()
+  })
+
+  it('does not replace a tab the user selects while async Home fallback is pending', async () => {
+    let finishPrepare
+    const { bootstrap, workbench, graph, openProjectHome } = setupSwitcher({
+      openProjectHome: vi.fn(({ shouldActivate = () => true, beforeActivate = () => {} } = {}) => (
+        new Promise(resolve => {
+          finishPrepare = () => {
+            if (!shouldActivate()) return resolve(false)
+            beforeActivate()
+            workbench.openActivity('app:business-graph')
+            resolve(true)
+          }
+        })
+      )),
+    })
+    await graph.start('/alpha')
+    graph.setSection('work')
+    workbench.openActivity('agent:alpha')
+
+    const pending = bootstrap.selectProject(betaProject, { openHome: false })
+    await vi.waitFor(() => expect(finishPrepare).toBeTypeOf('function'))
+    workbench.openActivity('agent:beta')
+    finishPrepare()
+    expect(await pending).toBe(true)
+    expect(workbench.activeActivityId).toBe('agent:beta')
+    expect(graph.section).toBe('work')
+    expect(openProjectHome).toHaveBeenCalledTimes(1)
+  })
+
+  it('remembers the last tab for folderless projects and falls back to Home on unvisited ones', async () => {
+    const { bootstrap, workbench, graph, openProjectHome } = setupSwitcher()
+    await graph.start('/alpha')
+    workbench.openActivity('agent:alpha')
+
+    // First visit to folderless Planning falls back to Planning Home.
+    expect(await bootstrap.selectProject(planningProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(graph.homeProjectId).toBe(planningProject.id)
+    expect(graph.section).toBe('home')
+
+    // Switch to Chats on Planning, visit Alpha, then return to Planning: Chats is restored.
+    workbench.openActivity('chats')
+    openProjectHome.mockClear()
+    expect(await bootstrap.selectProject(alphaProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('agent:alpha')
+    expect(openProjectHome).not.toHaveBeenCalled()
+
+    expect(await bootstrap.selectProject(planningProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('chats')
+    expect(graph.homeProjectId).toBe(planningProject.id)
+    expect(openProjectHome).not.toHaveBeenCalled()
+
+    // Switch from folderless Planning to an unvisited folderless project: opens its Home.
+    expect(await bootstrap.selectProject(secondPlanningProject, { openHome: false })).toBe(true)
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(graph.homeProjectId).toBe(secondPlanningProject.id)
+    expect(openProjectHome).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens Home directly without flashing the remembered session when openHome is true', async () => {
+    const { bootstrap, workbench, graph, openProjectHome } = setupSwitcher()
+    await graph.start('/alpha')
+    workbench.openActivity('agent:alpha')
+    expect(await bootstrap.selectProject(betaProject, { openHome: false })).toBe(true)
+    workbench.openActivity('agent:beta')
+    expect(await bootstrap.selectProject(alphaProject, { openHome: false })).toBe(true)
+
+    const selectSpy = vi.spyOn(workbench, 'selectWorkspaceActivity')
+    openProjectHome.mockClear()
+    expect(await bootstrap.selectProject(betaProject, { openHome: true })).toBe(true)
+    expect(selectSpy).not.toHaveBeenCalledWith('agent:beta')
+    expect(openProjectHome).toHaveBeenCalledTimes(1)
+    expect(workbench.activeActivityId).toBe('app:business-graph')
+    expect(graph.section).toBe('home')
+    expect(graph.homeProjectId).toBe(betaProject.id)
+  })
+})

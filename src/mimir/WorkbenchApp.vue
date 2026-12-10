@@ -19,7 +19,7 @@
         :recent-workspaces="switcherProjects"
         :can-create-project="Boolean(navigationGraph.scopes.length)"
         @create-project="createGraphProject"
-        @open-project="openTeamProject"
+        @open-project="switchProject"
         :tools="toolRows.filter(tool => tool.id !== 'core:chats')"
         :active-tool-id="activeToolId"
         :activities="sessionTabs"
@@ -446,7 +446,10 @@ const workspaceBootstrap = useWorkspaceBootstrap({
   diagnostic,
   coreActivities: CORE_ACTIVITIES,
   openCoreActivity,
-  isActivityVisible: activity => activityIsVisibleInCurrentWorkspace(activity),
+  openProjectHome,
+  isActivityVisible: activity => activityIsVisibleInCurrentWorkspace(activity)
+    && (activity.id !== 'chats' || chat.config.enabled)
+    && (activity.source?.appId !== 'tracker' || tracker.enabled),
   getFocusOwner: () => lastWorkbenchFocus.value.owner,
   prepareEditorWorkspaceSwitch: () => editorRef.value?.mimirPrepareWorkspaceSwitch?.(),
   requestWorkspaceSetup,
@@ -674,8 +677,39 @@ async function createGraphProject() {
   await onLaunch('app:business-graph')
 }
 
+async function switchProject(project) {
+  await workspaceBootstrap.selectProject(project, { openHome: false })
+}
+
 async function openTeamProject(project) {
-  if (await workspaceBootstrap.selectProject(project)) await onLaunch('app:business-graph')
+  await workspaceBootstrap.selectProject(project, { openHome: true })
+}
+
+async function openProjectHome({ required = false, shouldActivate = () => true, beforeActivate = () => {} } = {}) {
+  const app = appsCatalog.apps.find(candidate => candidate.id === 'business-graph')
+  if (!app) {
+    if (required && shouldActivate()) {
+      diagnostic.value = "App 'business-graph' is no longer installed. Reload Apps in Settings."
+    }
+    return false
+  }
+  const existing = activities.byId('app:business-graph')
+  if (existing && !createsFreshActivity(app)) {
+    if (!shouldActivate()) return false
+    beforeActivate()
+    selectActivity(existing.id)
+    return true
+  }
+  try {
+    const payload = await appsCatalog.prepareActivity(app, workspaceFiles.workspacePath || '')
+    if (!shouldActivate()) return false
+    beforeActivate()
+    await dispatchAppPayload(payload)
+    return true
+  } catch (cause) {
+    if (shouldActivate()) diagnostic.value = `${app.title} did not open: ${errorMessage(cause)}`
+    return false
+  }
 }
 
 provide(projectNavigationKey, {
@@ -1518,7 +1552,7 @@ watch(currentTabKey, key => {
 async function activateQuickOpenResult(result) {
   if (!result?.type) return
   if (result.type === 'project') {
-    if (result.projectRecord) await openTeamProject(result.projectRecord)
+    if (result.projectRecord) await switchProject(result.projectRecord)
     else await openWorkspace(result.path)
     return
   }
