@@ -175,19 +175,28 @@
 
             <div v-if="scope === 'graph' && graphHasMore" role="status" class="px-3 py-2 text-[11px] text-ink-3">100 matches shown. Refine your search to narrow the results.</div>
             <div
-              v-if="searching"
-              class="grid h-20 place-items-center text-[11px] text-ink-3"
-              role="status"
-            >
-              Searching…
-            </div>
-            <div
-              v-else-if="searchError"
+              v-if="searchError"
               data-quick-open-error
               class="grid h-20 place-items-center px-6 text-center text-[11px] text-rem"
               role="alert"
             >
               {{ searchError }}
+            </div>
+            <div
+              v-else-if="results.length && (searching || indexingFiles)"
+              data-quick-open-status
+              class="border-t border-rule-light px-3 py-1.5 font-mono text-[10px] text-ink-3"
+              role="status"
+            >
+              {{ indexingFiles ? 'Indexing workspace files…' : 'Searching…' }}
+            </div>
+            <div
+              v-else-if="searching || indexingFiles"
+              data-quick-open-status
+              class="grid h-20 place-items-center text-[11px] text-ink-3"
+              role="status"
+            >
+              {{ indexingFiles && !searching ? 'Indexing workspace files…' : 'Searching…' }}
             </div>
             <div
               v-else-if="!results.length"
@@ -269,6 +278,7 @@ import {
 } from '../quickOpenResults.js'
 
 const SEARCH_DEBOUNCE_MS = 130
+const OPTIMISTIC_FILE_LIMIT = 200
 
 const props = defineProps({
   open: { type: Boolean, default: false },
@@ -282,6 +292,7 @@ const props = defineProps({
   newActivity: { type: Array, default: () => [] },
   activities: { type: Array, default: () => [] },
   documents: { type: Array, default: () => [] },
+  recentFiles: { type: Array, default: () => [] },
   recentTabKeys: { type: Array, default: () => [] },
   currentTabKey: { type: String, default: '' },
   history: { type: Array, default: () => [] },
@@ -360,8 +371,71 @@ const scopeLabel = computed(() => ({
   tools: 'Tools',
   chats: 'Chats',
 }[scope.value] || 'All'))
+const indexingFiles = computed(() => Boolean(
+  files.loading
+  && files.workspacePath
+  && (scope.value === 'all' || scope.value === 'files'),
+))
+
+function optimisticFileEntries(term = '') {
+  const indexed = Array.isArray(files.files) ? files.files : []
+  const priorFiltered = term && Array.isArray(files.filteredFiles) ? files.filteredFiles : []
+  const hasExtraSources = Boolean(
+    props.recentFiles.length
+    || priorFiltered.length
+    || files.loading
+    || files.isIndexPartial,
+  )
+  if (!hasExtraSources && indexed.length <= OPTIMISTIC_FILE_LIMIT) return indexed
+  const entries = []
+  const seen = new Set()
+  const add = (entry) => {
+    const key = normalizeQuickPath(entry?.path)
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    entries.push(entry)
+  }
+  for (const entry of priorFiltered) {
+    add(entry)
+  }
+  const root = normalizeQuickPath(files.workspacePath)
+  for (const rawPath of props.recentFiles) {
+    const normalized = normalizeQuickPath(rawPath)
+    if (!normalized || (root && !normalized.startsWith(`${root}/`))) continue
+    const relativePath = root ? normalized.slice(root.length + 1) : normalized
+    const name = relativePath.split('/').at(-1) || normalized
+    add({ path: rawPath, name, relativePath })
+  }
+  const indexedLimit = Math.min(indexed.length, OPTIMISTIC_FILE_LIMIT)
+  for (let index = 0; index < indexedLimit; index += 1) {
+    add(indexed[index])
+  }
+  if (files.loading || entries.length < OPTIMISTIC_FILE_LIMIT) {
+    for (const children of Object.values(files.treeChildren || {})) {
+      for (const child of Array.isArray(children) ? children : []) {
+        if (entries.length >= OPTIMISTIC_FILE_LIMIT) break
+        if (!child?.isDirectory && child?.path) add(child)
+      }
+      if (entries.length >= OPTIMISTIC_FILE_LIMIT) break
+    }
+  }
+  return entries
+}
+
 const results = computed(() => {
   if (!props.open) return []
+  const { scope: activeScope, term } = parsedQuery.value
+  const needsFiles = !inNewActivityView.value && (activeScope === 'all' || activeScope === 'files')
+  let fileEntries = []
+  let filesPreFiltered = false
+  if (needsFiles) {
+    if (term && Array.isArray(files.filteredFiles) && files.filteredQuery === term) {
+      fileEntries = files.filteredFiles
+      filesPreFiltered = true
+    } else {
+      fileEntries = optimisticFileEntries(term)
+    }
+  }
   return buildQuickOpenResults({
     query: query.value,
     tools: props.tools,
@@ -375,7 +449,8 @@ const results = computed(() => {
     recentTabKeys: props.recentTabKeys,
     currentTabKey: props.currentTabKey,
     history: props.history,
-    files: files.visibleFiles,
+    files: fileEntries,
+    filesPreFiltered,
     graphEntries: graphEntries.value,
     historySnippets: historySnippets.value,
     newActivityView: inNewActivityView.value,
@@ -406,10 +481,10 @@ watch(
     historySnippets.value = new Map()
     view.value = props.initialView === 'new-activity' ? 'new-activity' : 'root'
     selectedIndex.value = preferredResultIndex()
-    // Project navigation uses the retained list and does not wait for file search.
-    if (props.initialView !== 'projects') await files.setQuery('')
-    if (!props.open) return
+    // Open and focus on the first frame without waiting for file search.
+    if (props.initialView !== 'projects') void files.setQuery('')
     await nextTick()
+    if (!props.open) return
     input.value?.focus()
     input.value?.setSelectionRange(query.value.length, query.value.length)
   },
@@ -533,7 +608,7 @@ async function leaveNewActivityView() {
   selectedIndex.value = 0
   searchError.value = ''
   historySnippets.value = new Map()
-  await files.setQuery('')
+  void files.setQuery('')
   await nextTick()
   input.value?.focus()
 }
@@ -683,6 +758,10 @@ function cancelPendingSearch() {
 
 function errorMessage(cause) {
   return cause instanceof Error ? cause.message : String(cause || 'Search failed.')
+}
+
+function normalizeQuickPath(value) {
+  return String(value || '').replaceAll('\\', '/').replace(/\/+$/, '')
 }
 
 const icons = {

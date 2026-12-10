@@ -4,6 +4,8 @@ import { createPinia, setActivePinia } from 'pinia'
 vi.mock('../services/fileIndex.js', () => ({
   openWorkspaceIndex: vi.fn(),
   listIndexedFiles: vi.fn(),
+  lookupIndexedPaths: vi.fn(),
+  getLastIndexTotal: vi.fn(),
   filterIndexedFiles: vi.fn(),
   refreshWorkspaceIndex: vi.fn(),
   beginContentSearch: vi.fn(),
@@ -33,6 +35,8 @@ describe('workspace files store', () => {
     vi.resetAllMocks()
     api.openWorkspaceIndex.mockResolvedValue(files)
     api.listIndexedFiles.mockResolvedValue(files)
+    api.lookupIndexedPaths.mockResolvedValue([])
+    api.getLastIndexTotal.mockReturnValue(null)
     api.filterIndexedFiles.mockResolvedValue([{ file: files[1], score: 44 }])
     api.refreshWorkspaceIndex.mockResolvedValue(loadIpcFixture('file_index_refresh'))
     api.beginContentSearch.mockResolvedValue({ requestGeneration: 1, workspaceGeneration: 1 })
@@ -465,5 +469,33 @@ describe('workspace files store', () => {
     } finally {
       delete window.__TAURI_INTERNALS__
     }
+  })
+
+  it('tracks partial snapshots and lazily resolves older paths with caching', async () => {
+    api.getLastIndexTotal.mockReturnValue(500)
+    const older = {
+      path: '/w/archive/older.md',
+      name: 'older.md',
+      relativePath: 'archive/older.md',
+      mtime: 100,
+      size: 12,
+      textReadable: true,
+    }
+    api.lookupIndexedPaths.mockResolvedValueOnce([older])
+
+    const store = useWorkspaceFilesStore()
+    await store.openWorkspace('/w')
+    expect(store.isIndexPartial).toBe(true)
+    expect(store.indexedPaths.has(older.path)).toBe(false)
+
+    await store.ensureEntries([files[0].path, older.path, '/w/missing.md'])
+    expect(api.lookupIndexedPaths).toHaveBeenCalledTimes(1)
+    expect(api.lookupIndexedPaths).toHaveBeenCalledWith([older.path, '/w/missing.md'])
+    expect(store.indexedPaths.has(older.path)).toBe(true)
+    expect(store.resolvedEntries.get('/w/missing.md')).toBeNull()
+
+    // Cached hits and misses return null synchronously without repeat IPC.
+    expect(store.ensureEntries([older.path, '/w/missing.md'])).toBeNull()
+    expect(api.lookupIndexedPaths).toHaveBeenCalledTimes(1)
   })
 })

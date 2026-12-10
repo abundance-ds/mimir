@@ -1,7 +1,7 @@
 use crate::file_index::{
     ContentSearchReport, ContentSearchRequest, ContentSearchToken, FileFilterHit, FileIndexEntry,
     FileIndexError, FileIndexSnapshot, FileMove, IndexRefresh, WorkspaceFileIndex,
-    NOISE_DIRECTORIES,
+    NOISE_DIRECTORIES, RENDERER_RECENT_FILES_LIMIT,
 };
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 use serde::Serialize;
@@ -116,11 +116,26 @@ pub async fn file_index_open(
 #[tauri::command]
 pub async fn file_index_files(
     state: tauri::State<'_, FileIndexState>,
+    limit: Option<usize>,
 ) -> Result<FileIndexSnapshot, String> {
     let index = state.index()?;
-    tauri::async_runtime::spawn_blocking(move || index.files())
+    tauri::async_runtime::spawn_blocking(move || match limit {
+        Some(max) => index.recent_files(max),
+        None => index.files(),
+    })
+    .await
+    .map_err(|error| format!("File index task failed: {error}"))
+}
+
+#[tauri::command]
+pub async fn file_index_lookup_paths(
+    state: tauri::State<'_, FileIndexState>,
+    paths: Vec<String>,
+) -> Result<Vec<FileIndexEntry>, String> {
+    let index = state.index()?;
+    tauri::async_runtime::spawn_blocking(move || index.lookup_paths(&paths))
         .await
-        .map_err(|error| format!("File index task failed: {error}"))
+        .map_err(|error| format!("File index lookup task failed: {error}"))
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -239,11 +254,12 @@ fn workspace_change(
     } else {
         index.refresh_paths(&index_paths)?
     };
-    // Structural index changes send one authoritative snapshot. Browser-only
-    // changes send an empty delta with the affected paths for tree reloads.
+    // Structural index changes send a bounded recent-first snapshot so large
+    // workspaces never serialize every entry over IPC. Browser-only changes
+    // send an empty delta with the affected paths for tree reloads.
     let replace_all = report.added > 0 || report.removed > 0;
     let files = if replace_all {
-        index.files().to_entries()
+        index.recent_files(RENDERER_RECENT_FILES_LIMIT).to_entries()
     } else if index_paths.is_empty() {
         Vec::new()
     } else {
@@ -467,5 +483,22 @@ mod tests {
         assert_eq!(state.index().unwrap().workspace(), second_index.workspace());
         assert!(!should_emit_for_generation(&state.open_generation, gen_one));
         assert!(should_emit_for_generation(&state.open_generation, gen_two));
+    }
+
+    #[test]
+    fn workspace_change_caps_replace_all_payload_to_renderer_limit() {
+        let temp = tempdir().unwrap();
+        for item in 0..(RENDERER_RECENT_FILES_LIMIT + 15) {
+            fs::write(temp.path().join(format!("item-{item:03}.md")), "body").unwrap();
+        }
+        let index = WorkspaceFileIndex::open(temp.path()).unwrap();
+        let added = index.workspace().join("fresh.md");
+        fs::write(&added, "new").unwrap();
+
+        let payload = workspace_change(&index, vec![added]).unwrap();
+        assert!(payload.replace_all);
+        assert_eq!(payload.report.added, 1);
+        assert_eq!(payload.report.total, RENDERER_RECENT_FILES_LIMIT + 16);
+        assert_eq!(payload.files.len(), RENDERER_RECENT_FILES_LIMIT);
     }
 }

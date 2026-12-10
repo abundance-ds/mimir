@@ -296,6 +296,7 @@ async function initialize() {
       onOpenUrl: openTerminalUrl,
       hasGraphNode: id => graph.loadedNodeIds.has(id),
       hasFile: path => indexedPaths.value.has(path),
+      resolveFiles: paths => (workspaceFiles.isIndexPartial ? workspaceFiles.ensureEntries?.(paths) : null),
       decorateLink: linkInteraction.decorateLink,
     }))
     terminal.loadAddon(fitAddon)

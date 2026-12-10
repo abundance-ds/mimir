@@ -48,9 +48,11 @@ Layout and sizing belong to
 
 ## Architecture
 
-- `file_index.rs` owns a recent-first index of regular files for path and
-  bounded content search. A `text_readable` flag marks content-searchable
-  entries; non-text files remain in the index for path search.
+- `file_index.rs` owns the authoritative recent-first index of regular files
+  for path and bounded content search. Scans classify entries by path without
+  reading file contents; `text_readable` marks known text files, known binaries
+  are skipped, and unknown extensions are checked lazily during content search.
+  Non-text files remain in the index for path search.
 - `workspace_files.rs` owns the lazy directory tree, file classification, and
   mutation boundary. The tree includes directories and must not be derived
   from the index.
@@ -59,9 +61,10 @@ Layout and sizing belong to
   ignored by Git. Their contents load on expansion. Search keeps its existing
   directory and ignore-file exclusions. The watcher sends output changes to
   loaded browser folders without rebuilding the index or restarting search.
-- `stores/files.js` owns open tabs and recents. `workspaceFiles.js` owns the
-  index, Quick Open's path filter, loaded tree children, and the queue that
-  keeps each presentation's native content search separate.
+- `stores/files.js` owns open tabs and recents. `workspaceFiles.js` holds a
+  bounded recent-first window of the native index (plus on-demand path lookups
+  for larger workspaces), Quick Open's path filter, loaded tree children, and
+  the queue that keeps each presentation's native content search separate.
 - Project `graph/`, `skills/`, and `agents/` directories are ordinary files in
   this surface. Their special behavior belongs to their own runtimes.
 

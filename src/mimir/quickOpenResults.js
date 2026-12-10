@@ -2,6 +2,12 @@ import { graphKindLabel } from './apps/business-graph/graphEntryMetadata.js'
 
 const DEFAULT_GROUP_LIMIT = 5
 const FILE_SCOPE_LIMIT = 100
+const ACTIVITY_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
 
 const TYPED_SCOPES = {
   'a:': 'activities',
@@ -23,7 +29,7 @@ const LEGACY_SCOPES = {
 export function parseQuickOpenQuery(value) {
   const query = String(value || '')
   const trimmedStart = query.trimStart()
-  const typedPrefix = trimmedStart.slice(0, 2).toLocaleLowerCase()
+  const typedPrefix = trimmedStart.slice(0, 2).toLowerCase()
   const typedScope = TYPED_SCOPES[typedPrefix]
   const legacyScope = LEGACY_SCOPES[trimmedStart[0]]
   const scope = typedScope || legacyScope || 'all'
@@ -48,18 +54,19 @@ export function buildQuickOpenResults({
   currentTabKey = '',
   history = [],
   files = [],
+  filesPreFiltered = false,
   graphEntries = [],
   historySnippets = new Map(),
   newActivityView = false,
   tabPicker = false,
 }) {
   if (newActivityView) {
-    const normalized = String(query || '').trim().toLocaleLowerCase()
+    const normalized = String(query || '').trim().toLowerCase()
     return withOptionIds(matchingRows(newActivity.map(newActivityResult), normalized))
   }
 
   const { scope, term } = parseQuickOpenQuery(query)
-  const normalized = term.toLocaleLowerCase()
+  const normalized = term.toLowerCase()
   const searching = Boolean(normalized)
   const results = []
 
@@ -130,7 +137,7 @@ export function buildQuickOpenResults({
 
   if (scope === 'all' || scope === 'files') {
     const limit = scope === 'files' ? FILE_SCOPE_LIMIT : DEFAULT_GROUP_LIMIT
-    results.push(...matchingRows(files.filter(file => !documents.some(document => document.path && samePath(document.path, file.path))).map(fileResult), normalized).slice(0, limit))
+    results.push(...selectFileResults(files, documents, normalized, limit, filesPreFiltered))
   }
 
   if ((scope === 'all' && searching) || scope === 'chats') {
@@ -174,8 +181,46 @@ function mixedMatches(rows, term) {
   return matchingRows(rows, term).slice(0, DEFAULT_GROUP_LIMIT)
 }
 
+function selectFileResults(files, documents, term, limit, preFiltered) {
+  if (!Array.isArray(files) || !files.length || limit <= 0) return []
+  const openDocumentPaths = new Set()
+  for (const document of documents) {
+    if (document?.path) openDocumentPaths.add(normalizePath(document.path))
+  }
+  if (!term || preFiltered) {
+    const selected = []
+    for (let index = 0; index < files.length && selected.length < limit; index += 1) {
+      const file = files[index]
+      if (!file?.path || openDocumentPaths.has(normalizePath(file.path))) continue
+      selected.push(fileResult(file))
+    }
+    return selected
+  }
+  const matched = []
+  for (let index = 0; index < files.length; index += 1) {
+    const file = files[index]
+    if (!file?.path || openDocumentPaths.has(normalizePath(file.path))) continue
+    const name = String(file.name || '')
+    const relativePath = String(file.relativePath || '')
+    const path = String(file.path || '')
+    if (
+      !name.toLowerCase().includes(term)
+      && !relativePath.toLowerCase().includes(term)
+      && !path.toLowerCase().includes(term)
+    ) {
+      continue
+    }
+    matched.push({ row: fileResult(file), index })
+  }
+  matched.sort((left, right) => (
+    matchRank(left.row, term) - matchRank(right.row, term)
+    || left.index - right.index
+  ))
+  return matched.slice(0, limit).map(({ row }) => row)
+}
+
 function matchRank(row, term) {
-  const title = String(row.title || '').toLocaleLowerCase()
+  const title = String(row.title || '').toLowerCase()
   if (title === term) return 0
   if (title.startsWith(term)) return 1
   if (title.split(/\s+/).some(part => part.startsWith(term))) return 2
@@ -405,7 +450,7 @@ function fileResult(file) {
 function result({ search = [], ...value }) {
   return {
     ...value,
-    searchText: search.filter(Boolean).join(' ').toLocaleLowerCase(),
+    searchText: search.filter(Boolean).join(' ').toLowerCase(),
   }
 }
 
@@ -418,8 +463,8 @@ export function historyDisplayTitle(activity, { includeWorkspace = true } = {}) 
 }
 
 function isGenericProviderTitle(activity) {
-  const title = String(activity?.title || '').trim().toLocaleLowerCase()
-  const provider = activityProvider(activity).toLocaleLowerCase()
+  const title = String(activity?.title || '').trim().toLowerCase()
+  const provider = activityProvider(activity).toLowerCase()
   return !title || title === provider || [
     'codex',
     'claude',
@@ -436,7 +481,7 @@ export function activityProvider(activity) {
     || activity?.source?.launcherId
     || activity?.source?.agentId
     || '',
-  ).toLocaleLowerCase()
+  ).toLowerCase()
   if (source.includes('codex')) return 'Codex'
   if (source.includes('claude')) return 'Claude'
   if (source === 'pi' || source.includes('pi-')) return 'Pi'
@@ -466,12 +511,7 @@ function humanStatus(status) {
 function formatActivityTime(value) {
   const date = new Date(value || '')
   if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date)
+  return ACTIVITY_TIME_FORMATTER.format(date)
 }
 
 function basename(path) {
@@ -484,9 +524,12 @@ function parentPath(path) {
   return normalized.slice(0, Math.max(0, normalized.length - name.length)).replace(/\/$/, '') || '/'
 }
 
+function normalizePath(value) {
+  return String(value || '').replaceAll('\\', '/').replace(/\/+$/, '')
+}
+
 function samePath(left, right) {
-  const normalize = value => String(value || '').replaceAll('\\', '/').replace(/\/+$/, '')
-  return Boolean(left && right) && normalize(left) === normalize(right)
+  return Boolean(left && right) && normalizePath(left) === normalizePath(right)
 }
 
 function joinMeta(...parts) {

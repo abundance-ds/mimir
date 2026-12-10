@@ -115,6 +115,7 @@ export function createTerminalLinkProvider(terminal, {
   onOpenUrl = () => {},
   hasGraphNode = () => false,
   hasFile = () => false,
+  resolveFiles = null,
   decorateLink = link => link,
 } = {}) {
   return {
@@ -127,68 +128,97 @@ export function createTerminalLinkProvider(terminal, {
 
       const groups = wrappedGroupsNear(terminal, lineIndex, FILE_CONTINUATION_LINES - 1)
       const candidates = continuationCandidates(groups)
-      const links = []
-      const isKnownFile = reference => {
-        const path = resolveTerminalFileReference(reference, currentValue(baseDirectory), currentValue(homeDirectory))
-        return path && hasFile(path)
-      }
-
-      // Full continuation candidates have priority over a shorter reference
-      // that happens to be valid on one physical line.
-      for (const candidate of [
-        ...graphContinuationCandidates(groups, hasGraphNode),
-        ...candidates,
-        ...groups.map(candidateFromGroup),
-      ]) {
-        for (const reference of findTerminalGraphReferences(candidate.text)) {
-          addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
-            onOpenUrl(reference.text)
-          })
-        }
-      }
-
-      const fileCandidates = fileContinuationCandidates(groups, isKnownFile)
-      for (const candidate of fileCandidates) {
-        const reference = candidate.reference
-        addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
+      const finish = () => {
+        const links = []
+        const isKnownFile = reference => {
           const path = resolveTerminalFileReference(reference, currentValue(baseDirectory), currentValue(homeDirectory))
-          if (path) onOpenFile({ ...reference, path })
-        })
-      }
-
-      for (const candidate of candidates) {
-        for (const reference of findTerminalWebReferences(candidate.text)) {
-          addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
-            onOpenUrl(reference.url)
-          })
+          return path && hasFile(path)
         }
-        for (const reference of findTerminalFileReferences(candidate.text, isKnownFile)) {
+
+        // Full continuation candidates have priority over a shorter reference
+        // that happens to be valid on one physical line.
+        for (const candidate of [
+          ...graphContinuationCandidates(groups, hasGraphNode),
+          ...candidates,
+          ...groups.map(candidateFromGroup),
+        ]) {
+          for (const reference of findTerminalGraphReferences(candidate.text)) {
+            addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
+              onOpenUrl(reference.text)
+            })
+          }
+        }
+
+        const fileCandidates = fileContinuationCandidates(groups, isKnownFile)
+        for (const candidate of fileCandidates) {
+          const reference = candidate.reference
           addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
-            const path = resolveTerminalFileReference(
-              reference,
-              currentValue(baseDirectory),
-              currentValue(homeDirectory),
-            )
+            const path = resolveTerminalFileReference(reference, currentValue(baseDirectory), currentValue(homeDirectory))
             if (path) onOpenFile({ ...reference, path })
           })
         }
+
+        for (const candidate of candidates) {
+          for (const reference of findTerminalWebReferences(candidate.text)) {
+            addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
+              onOpenUrl(reference.url)
+            })
+          }
+          for (const reference of findTerminalFileReferences(candidate.text, isKnownFile)) {
+            addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
+              const path = resolveTerminalFileReference(
+                reference,
+                currentValue(baseDirectory),
+                currentValue(homeDirectory),
+              )
+              if (path) onOpenFile({ ...reference, path })
+            })
+          }
+        }
+
+        for (const group of groups) {
+          const candidate = candidateFromGroup(group)
+          for (const reference of findTerminalFileReferences(candidate.text, isKnownFile)) {
+            addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
+              const path = resolveTerminalFileReference(
+                reference,
+                currentValue(baseDirectory),
+                currentValue(homeDirectory),
+              )
+              if (path) onOpenFile({ ...reference, path })
+            })
+          }
+        }
+
+        callback(links.length ? links.map(decorateLink) : undefined)
       }
 
-      for (const group of groups) {
-        const candidate = candidateFromGroup(group)
-        for (const reference of findTerminalFileReferences(candidate.text, isKnownFile)) {
-          addReferenceLinks(links, terminal, bufferLineNumber, candidate, reference, () => {
-            const path = resolveTerminalFileReference(
-              reference,
-              currentValue(baseDirectory),
-              currentValue(homeDirectory),
-            )
-            if (path) onOpenFile({ ...reference, path })
-          })
+      if (typeof resolveFiles === 'function') {
+        const candidatePaths = new Set()
+        const base = currentValue(baseDirectory)
+        const home = currentValue(homeDirectory)
+        const record = reference => {
+          const path = resolveTerminalFileReference(reference, base, home)
+          if (path && !hasFile(path)) candidatePaths.add(path)
+          return false
+        }
+        fileContinuationCandidates(groups, record)
+        for (const candidate of candidates) {
+          findTerminalFileReferences(candidate.text, record)
+        }
+        for (const group of groups) {
+          findTerminalFileReferences(group.text, record)
+        }
+        if (candidatePaths.size) {
+          const pending = resolveFiles([...candidatePaths])
+          if (pending && typeof pending.then === 'function') {
+            void pending.then(finish, finish)
+            return
+          }
         }
       }
 
-      callback(links.length ? links.map(decorateLink) : undefined)
+      finish()
     },
   }
 }

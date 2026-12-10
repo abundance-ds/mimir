@@ -1,5 +1,6 @@
 import { computed, ref, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
+import * as fileIndexApi from '../services/fileIndex.js'
 import {
   beginContentSearch,
   cancelContentSearch,
@@ -14,10 +15,22 @@ import { listWorkspaceDirectory } from '../services/workspaceFileOperations.js'
 import { useFileStore } from './files.js'
 import { useSettingsStore } from './settings.js'
 
+const RENDERER_FILE_INDEX_LIMIT = 200
+
+function optionalFileIndexExport(name) {
+  return Object.prototype.hasOwnProperty.call(fileIndexApi, name)
+    ? fileIndexApi[name]
+    : undefined
+}
+
 export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   const workspacePath = ref('')
   const files = shallowRef([])
   const filteredFiles = ref(null)
+  const filteredQuery = ref('')
+  const totalIndexedCount = ref(0)
+  const indexGeneration = ref(0)
+  const resolvedEntries = shallowRef(new Map())
   const query = ref('')
   const selectionIndex = ref(0)
   const loading = ref(false)
@@ -46,7 +59,17 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   let watchGeneration = 0
   let watchApplyQueue = Promise.resolve()
 
-  const indexedPaths = computed(() => new Set(files.value.map(file => file.path)))
+  const isIndexPartial = computed(() => totalIndexedCount.value > files.value.length)
+  const indexedPaths = computed(() => {
+    const set = new Set()
+    for (const file of files.value) {
+      if (file?.path) set.add(file.path)
+    }
+    for (const entry of resolvedEntries.value.values()) {
+      if (entry?.path) set.add(entry.path)
+    }
+    return set
+  })
   const visibleFiles = computed(() => filteredFiles.value ?? files.value)
   const selectedFile = computed(() => visibleFiles.value[selectionIndex.value] || null)
   const breadcrumbs = computed(() => {
@@ -75,8 +98,12 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
       if (rootReady || wsGeneration !== workspaceGeneration) return
       rootReady = true
       files.value = []
+      totalIndexedCount.value = 0
+      indexGeneration.value += 1
+      resolvedEntries.value = new Map()
       workspacePath.value = next
       filteredFiles.value = null
+      filteredQuery.value = ''
       query.value = ''
       selectionIndex.value = 0
       currentDirectory.value = ''
@@ -102,7 +129,15 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
       }
       if (wsGeneration !== workspaceGeneration) return
       selectRoot()
-      files.value = nextFiles
+      const normalizedFiles = Array.isArray(nextFiles) ? nextFiles : []
+      const getLastTotal = optionalFileIndexExport('getLastIndexTotal')
+      const reportedTotal = typeof getLastTotal === 'function' ? getLastTotal() : null
+      files.value = normalizedFiles
+      totalIndexedCount.value = typeof reportedTotal === 'number'
+        ? Math.max(reportedTotal, normalizedFiles.length)
+        : normalizedFiles.length
+      indexGeneration.value += 1
+      resolvedEntries.value = new Map()
       if (!next) return
       const directoryFailure = await rootDirectory
       if (directoryFailure) throw directoryFailure
@@ -245,16 +280,53 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
 
   async function setQuery(value) {
     const nextQuery = String(value || '')
+    const trimmed = nextQuery.trim()
     const generation = ++queryGeneration
     query.value = nextQuery
     selectionIndex.value = 0
-    if (!nextQuery.trim()) {
+    if (!trimmed) {
       filteredFiles.value = null
+      filteredQuery.value = ''
       return
     }
     const hits = await filterIndexedFiles(nextQuery, 250)
     if (generation !== queryGeneration || query.value !== nextQuery) return
     filteredFiles.value = hits.map((hit) => hit.file)
+    filteredQuery.value = trimmed
+  }
+
+  function ensureEntries(paths) {
+    if (!workspacePath.value || !isIndexPartial.value) return null
+    const lookup = optionalFileIndexExport('lookupIndexedPaths')
+    if (typeof lookup !== 'function') return null
+    const known = new Set()
+    for (const file of files.value) {
+      if (file?.path) known.add(normalizeAbsolutePath(file.path))
+    }
+    const missing = []
+    const seen = new Set()
+    for (const raw of Array.isArray(paths) ? paths : []) {
+      const key = normalizeAbsolutePath(raw)
+      if (!key || seen.has(key) || known.has(key) || resolvedEntries.value.has(key)) continue
+      seen.add(key)
+      missing.push(String(raw))
+    }
+    if (!missing.length) return null
+    const wsGeneration = workspaceGeneration
+    const idxGeneration = indexGeneration.value
+    return Promise.resolve(lookup(missing))
+      .then((found) => {
+        if (wsGeneration !== workspaceGeneration || idxGeneration !== indexGeneration.value) return
+        const next = new Map(resolvedEntries.value)
+        for (const raw of missing) {
+          next.set(normalizeAbsolutePath(raw), null)
+        }
+        for (const entry of Array.isArray(found) ? found : []) {
+          if (entry?.path) next.set(normalizeAbsolutePath(entry.path), entry)
+        }
+        resolvedEntries.value = next
+      })
+      .catch(() => {})
   }
 
   function moveSelection(delta) {
@@ -278,11 +350,19 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
       const report = await refreshWorkspaceIndex()
       if (generation !== workspaceGeneration) return null
       if (report.added || report.removed || report.changed) {
-        const nextFiles = await listIndexedFiles()
+        const nextFiles = await listIndexedFiles(RENDERER_FILE_INDEX_LIMIT)
         if (generation !== workspaceGeneration) return null
-        files.value = nextFiles
+        const normalizedFiles = Array.isArray(nextFiles) ? nextFiles : []
+        files.value = normalizedFiles
+        totalIndexedCount.value = typeof report?.total === 'number'
+          ? Math.max(report.total, normalizedFiles.length)
+          : normalizedFiles.length
+        indexGeneration.value += 1
+        resolvedEntries.value = new Map()
         if (query.value) await setQuery(query.value)
         selectionIndex.value = Math.min(selectionIndex.value, Math.max(visibleFiles.value.length - 1, 0))
+      } else if (typeof report?.total === 'number') {
+        totalIndexedCount.value = Math.max(report.total, files.value.length)
       }
       const loadedDirectories = Object.keys(treeChildren.value)
       if (!loadedDirectories.includes(currentDirectory.value)) {
@@ -433,9 +513,17 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
       if (!treeOnly) {
         const updated = hasDelta
           ? mergeIndexChange(files.value, payload)
-          : await listIndexedFiles()
+          : await listIndexedFiles(RENDERER_FILE_INDEX_LIMIT)
         if (generation !== workspaceGeneration) return
-        files.value = updated
+        const normalizedFiles = Array.isArray(updated) ? updated : []
+        files.value = normalizedFiles
+        if (typeof payload?.report?.total === 'number') {
+          totalIndexedCount.value = Math.max(payload.report.total, normalizedFiles.length)
+        } else {
+          totalIndexedCount.value = normalizedFiles.length
+        }
+        indexGeneration.value += 1
+        resolvedEntries.value = new Map()
         if (query.value) await setQuery(query.value)
       }
       const loadedDirectories = Object.keys(treeChildren.value)
@@ -479,6 +567,12 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
   return {
     workspacePath,
     files,
+    filteredFiles,
+    filteredQuery,
+    totalIndexedCount,
+    isIndexPartial,
+    indexGeneration,
+    resolvedEntries,
     indexedPaths,
     query,
     selectionIndex,
@@ -507,6 +601,7 @@ export const useWorkspaceFilesStore = defineStore('workspaceFiles', () => {
     collapseAllDirectories,
     revealTreePath,
     setQuery,
+    ensureEntries,
     moveSelection,
     selectPath,
     refresh,
@@ -545,7 +640,12 @@ export function mergeIndexChange(currentFiles, payload = {}) {
   for (const file of [...retained, ...incoming]) {
     if (file?.path) byPath.set(normalizeAbsolutePath(file.path), file)
   }
-  return sortIndexedFiles([...byPath.values()])
+  const sorted = sortIndexedFiles([...byPath.values()])
+  const total = Number(payload?.report?.total)
+  if (Number.isFinite(total) && total > RENDERER_FILE_INDEX_LIMIT && sorted.length > RENDERER_FILE_INDEX_LIMIT) {
+    return sorted.slice(0, RENDERER_FILE_INDEX_LIMIT)
+  }
+  return sorted
 }
 
 export function affectedTreeDirectories(workspace, changedPaths, loadedDirectories) {
@@ -565,12 +665,13 @@ export function affectedTreeDirectories(workspace, changedPaths, loadedDirectori
 }
 
 function sortIndexedFiles(files) {
-  return [...files].sort((left, right) => (
-    Number(right?.mtime || 0) - Number(left?.mtime || 0)
-    || String(left?.relativePath || left?.path || '').localeCompare(
-      String(right?.relativePath || right?.path || ''),
-    )
-  ))
+  return [...files].sort((left, right) => {
+    const mtimeDelta = Number(right?.mtime || 0) - Number(left?.mtime || 0)
+    if (mtimeDelta) return mtimeDelta
+    const leftPath = String(left?.relativePath || left?.path || '')
+    const rightPath = String(right?.relativePath || right?.path || '')
+    return leftPath < rightPath ? -1 : leftPath > rightPath ? 1 : 0
+  })
 }
 
 function normalizeAbsolutePath(path) {

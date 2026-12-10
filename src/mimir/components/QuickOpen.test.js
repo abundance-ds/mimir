@@ -814,4 +814,64 @@ describe('QuickOpen', () => {
   it('does not render while closed', () => {
     expect(render(false).find('[data-quick-open]').exists()).toBe(false)
   })
+
+  it('focuses immediately on open without waiting for file query reset', async () => {
+    const files = useWorkspaceFilesStore()
+    const reset = vi.spyOn(files, 'setQuery').mockImplementation(() => new Promise(() => {}))
+    const wrapper = render(false, { attachTo: document.body })
+    await wrapper.setProps({ open: true })
+    await wrapper.vm.$nextTick()
+    expect(document.activeElement).toBe(wrapper.get('[data-quick-open-input]').element)
+    reset.mockRestore()
+  })
+
+  it('shows optimistic recent and loaded tree files while the workspace index scans', async () => {
+    const files = useWorkspaceFilesStore()
+    files.files = []
+    files.loading = true
+    files.treeChildren = {
+      '': [
+        { path: '/w/docs', name: 'docs', relativePath: 'docs', isDirectory: true },
+        { path: '/w/README.md', name: 'README.md', relativePath: 'README.md', isDirectory: false },
+      ],
+    }
+    const wrapper = render(true, {
+      props: {
+        recentFiles: ['/w/notes/plan.md', '/other/outside.md'],
+      },
+    })
+    const input = wrapper.get('[data-quick-open-input]')
+    await input.setValue('f:')
+    const fileRows = wrapper.findAll('[data-quick-open-type="file"]').map(row => row.attributes('data-quick-open-key'))
+    expect(fileRows).toEqual(['file:/w/notes/plan.md', 'file:/w/README.md'])
+    expect(wrapper.get('[data-quick-open-status]').text()).toContain('Indexing workspace files')
+  })
+
+  it('keeps prior Rust fuzzy hits visible optimistically while refining a query', async () => {
+    vi.useFakeTimers()
+    try {
+      const filter = vi.mocked(
+        (await import('../../services/fileIndex.js')).filterIndexedFiles,
+      )
+      filter.mockResolvedValue([{
+        file: { path: '/w/deep/foobar.rs', name: 'foobar.rs', relativePath: 'deep/foobar.rs' },
+        score: 90,
+      }])
+      const wrapper = render()
+      const input = wrapper.get('[data-quick-open-input]')
+      await input.setValue('f:foo')
+      await vi.advanceTimersByTimeAsync(140)
+      await flushPromises()
+      expect(wrapper.findAll('[data-quick-open-type="file"]').map(row => row.attributes('data-quick-open-key')))
+        .toEqual(['file:/w/deep/foobar.rs'])
+
+      // Refining the query during the debounce window keeps the matching hit
+      // visible instead of flickering it away until Rust replies.
+      await input.setValue('f:foob')
+      expect(wrapper.findAll('[data-quick-open-type="file"]').map(row => row.attributes('data-quick-open-key')))
+        .toEqual(['file:/w/deep/foobar.rs'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

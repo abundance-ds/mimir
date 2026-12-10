@@ -870,9 +870,40 @@ watch(
   },
   { immediate: true },
 )
-const indexedByPath = computed(() => new Map(
-  files.files.map((entry) => [normalizePath(entry.path), normalizeEntry(entry)]),
-))
+const indexedByPath = computed(() => {
+  const map = new Map()
+  for (const entry of files.files) {
+    map.set(normalizePath(entry.path), normalizeEntry(entry))
+  }
+  for (const [key, entry] of files.resolvedEntries || []) {
+    if (entry && !map.has(key)) map.set(key, normalizeEntry(entry))
+  }
+  return map
+})
+watch(
+  () => {
+    if (!files.isIndexPartial || !files.workspacePath) return []
+    const paths = []
+    if (viewMode.value === 'recent') {
+      for (const path of editorFiles.recentFiles) {
+        if (pathIsInsideWorkspace(path, files.workspacePath)) paths.push(path)
+      }
+    } else if (viewMode.value === 'favorites') {
+      for (const record of favorites.value) {
+        if (!record.isDirectory) paths.push(absolutePath(normalizeRelative(record.relativePath)))
+      }
+    } else if (gitOnly.value || viewMode.value === 'changes') {
+      for (const change of gitChanges.value) {
+        paths.push(absolutePath(normalizeRelative(change.path)))
+      }
+    }
+    return paths
+  },
+  (paths) => {
+    if (paths.length) void files.ensureEntries?.(paths)
+  },
+  { immediate: true },
+)
 // Only the Favorites view resolves entries by relative path; skip the full
 // tree flatten (every loaded directory) for the Project and Recent views.
 const loadedByRelativePath = computed(() => {
@@ -1368,7 +1399,18 @@ function recentRows() {
     .filter(path => pathIsInsideWorkspace(path, files.workspacePath))
     .map((path) => indexedByPath.value.get(normalizePath(path)) || fallbackFileEntry(path))
     .filter((entry) => matchesEntry(entry, needle))
-    .map((entry) => makeRow(entry, 0, { secondary: true, missing: !indexedByPath.value.has(normalizePath(entry.path)) }))
+    .map((entry) => {
+      const key = normalizePath(entry.path)
+      const pendingLookup = Boolean(
+        files.isIndexPartial
+        && !indexedByPath.value.has(key)
+        && !files.resolvedEntries?.has(key),
+      )
+      return makeRow(entry, 0, {
+        secondary: true,
+        missing: !pendingLookup && !indexedByPath.value.has(key),
+      })
+    })
   return sortedRows(rows)
 }
 

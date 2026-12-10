@@ -301,4 +301,42 @@ describe('quick open results', () => {
     expect(buildQuickOpenResults({ query: 'c:', chats }).map(result => result.type))
       .toEqual(['chat', 'chat'])
   })
+
+  it('stops scanning files at the row limit when the query is empty', () => {
+    let accessedAfterLimit = 0
+    const largeFiles = Array.from({ length: 500 }, (_, index) => ({
+      path: `/work/mimir/${index}.md`,
+      relativePath: `${index}.md`,
+      get name() {
+        if (index >= 10) accessedAfterLimit += 1
+        return `${index}.md`
+      },
+    }))
+    const results = buildQuickOpenResults({
+      query: '',
+      files: largeFiles,
+      documents: [{ id: 'open-0', name: '0.md', path: '/work/mimir/0.md' }],
+    })
+    expect(results.filter(row => row.type === 'file').map(row => row.path)).toEqual([
+      '/work/mimir/1.md',
+      '/work/mimir/2.md',
+      '/work/mimir/3.md',
+      '/work/mimir/4.md',
+      '/work/mimir/5.md',
+    ])
+    expect(accessedAfterLimit).toBe(0)
+  })
+
+  it('preserves pre-filtered Rust fuzzy matches while still omitting open documents', () => {
+    const results = buildQuickOpenResults({
+      query: 'f:srcrs',
+      filesPreFiltered: true,
+      documents: [{ id: 'open', name: 'open.rs', path: '/w/src/open.rs' }],
+      files: [
+        { path: '/w/src/open.rs', name: 'open.rs', relativePath: 'src/open.rs' },
+        { path: '/w/src/old.rs', name: 'old.rs', relativePath: 'src/old.rs' },
+      ],
+    })
+    expect(results.filter(row => row.type === 'file').map(row => row.path)).toEqual(['/w/src/old.rs'])
+  })
 })

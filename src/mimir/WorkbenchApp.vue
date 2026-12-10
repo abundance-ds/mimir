@@ -200,13 +200,14 @@
     :initial-view="quickOpenInitialView"
     :preferred-target-id="quickOpenPreferredTargetId"
     :tools="toolRows"
-    :chats="chat.config.enabled ? chat.targets : []"
-    :projects="switcherProjects.filter(row => !row.missing)"
+    :chats="quickOpenChats"
+    :projects="quickOpenProjects"
     :can-create-project="Boolean(navigationGraph.scopes.length)"
     :current-project-path="workspaceFiles.workspacePath"
     :new-activity="newActivityRows"
-    :activities="[...mainTabs, ...unavailableActivities]"
+    :activities="quickOpenActivities"
     :documents="editorRef?.navigationTabs || []"
+    :recent-files="quickOpenRecentFiles"
     :recent-tab-keys="recentTabKeys"
     :current-tab-key="currentTabKey"
     :history="historyActivities"
@@ -653,6 +654,19 @@ const switcherProjects = computed(() => {
   })
   const remaining = [...available.values()].sort((a, b) => a.title.localeCompare(b.title))
   return [...localRows, ...remaining.map(project => rowFor(project))]
+})
+
+const remainingSwitcherProjects = computed(() => switcherProjects.value.filter(row => !row.missing))
+const quickOpenProjects = remainingSwitcherProjects
+const quickOpenChats = computed(() => (chat.config.enabled ? chat.targets : []))
+const quickOpenActivities = computed(() => [...mainTabs.value, ...unavailableActivities.value])
+const quickOpenRecentFiles = computed(() => {
+  const root = normalizedWorkspacePath(workspaceFiles.workspacePath)
+  if (!root) return []
+  return (editorFiles.recentFiles || []).filter((path) => {
+    const normalized = normalizedWorkspacePath(path)
+    return normalized && normalized.startsWith(`${root}/`)
+  })
 })
 
 async function createGraphProject() {

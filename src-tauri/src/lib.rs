@@ -1472,6 +1472,7 @@ pub fn run() {
             file_index_commands::file_index_open,
             file_index_commands::file_index_close,
             file_index_commands::file_index_files,
+            file_index_commands::file_index_lookup_paths,
             file_index_commands::file_index_filter,
             file_index_commands::file_index_refresh,
             file_index_commands::file_index_begin_search,

@@ -463,6 +463,26 @@ describe('terminalLinks', () => {
     expect(links).toHaveLength(1)
     expect(links[0].text).toBe('README.md')
   })
+
+  it('resolves uncached file links asynchronously when resolveFiles returns a promise', async () => {
+    const known = new Set()
+    const resolveFiles = vi.fn(async (paths) => {
+      if (paths.includes('/work/reports/chart.png')) known.add('/work/reports/chart.png')
+    })
+    const terminal = mockTerminal([
+      { text: 'Saved reports/chart.png' },
+    ])
+    const provider = createTerminalLinkProvider(terminal, {
+      baseDirectory: '/work',
+      hasFile: path => known.has(path),
+      resolveFiles,
+    })
+
+    const links = await provide(provider, 1)
+    expect(resolveFiles).toHaveBeenCalledWith(expect.arrayContaining(['/work/reports/chart.png']))
+    expect(links).toHaveLength(1)
+    expect(links[0].text).toBe('reports/chart.png')
+  })
 })
 
 function provide(provider, line) {

@@ -22,6 +22,7 @@ pub const HARD_MAX_CONTENT_RESULTS: usize = 200;
 pub const HARD_MAX_SEARCH_FILES: usize = 5_000;
 pub const HARD_MAX_SEARCH_BYTES: usize = 64 * 1024 * 1024;
 pub const HARD_MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
+pub const RENDERER_RECENT_FILES_LIMIT: usize = 200;
 
 const DEFAULT_FILTER_RESULTS: usize = 100;
 const DEFAULT_CONTENT_RESULTS: usize = 100;
@@ -29,19 +30,26 @@ const DEFAULT_SEARCH_FILES: usize = 2_000;
 const DEFAULT_SEARCH_BYTES: usize = 32 * 1024 * 1024;
 const DEFAULT_FILE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_EXCERPT_CHARS: usize = 300;
+#[cfg(test)]
 const TEXT_PROBE_BYTES: u64 = 8 * 1024;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 pub(crate) const NOISE_DIRECTORIES: &[&str] = &[
+    ".cache",
     ".git",
     ".hg",
-    ".svn",
-    ".cache",
+    ".mypy_cache",
     ".next",
     ".nuxt",
     ".parcel-cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".svn",
+    ".tox",
     ".turbo",
     ".venv",
+    "DerivedData",
+    "Pods",
     "__pycache__",
     "build",
     "coverage",
@@ -49,71 +57,214 @@ pub(crate) const NOISE_DIRECTORIES: &[&str] = &[
     "node_modules",
     "out",
     "target",
+    "venv",
 ];
 
 const NOISE_FILES: &[&str] = &[".DS_Store", "Thumbs.db"];
 
 const BINARY_EXTENSIONS: &[&str] = &[
-    "7z", "a", "avi", "bmp", "class", "db", "dll", "dylib", "eot", "exe", "gif", "gz", "ico",
-    "jar", "jpeg", "jpg", "mkv", "mov", "mp3", "mp4", "o", "otf", "pdf", "png", "rar", "so",
-    "sqlite", "sqlite3", "tar", "tiff", "ttf", "wav", "wasm", "webp", "woff", "woff2", "zip",
+    "7z",
+    "a",
+    "arrow",
+    "avi",
+    "avro",
+    "bin",
+    "bmp",
+    "bz2",
+    "class",
+    "dat",
+    "db",
+    "db-shm",
+    "db-wal",
+    "dll",
+    "dmg",
+    "docx",
+    "dta",
+    "dylib",
+    "egg",
+    "eot",
+    "exe",
+    "feather",
+    "gguf",
+    "gif",
+    "gz",
+    "h5",
+    "hdf5",
+    "ico",
+    "iso",
+    "jar",
+    "jpeg",
+    "jpg",
+    "lz4",
+    "mkv",
+    "mov",
+    "mp3",
+    "mp4",
+    "npy",
+    "npz",
+    "o",
+    "onnx",
+    "orc",
+    "otf",
+    "parquet",
+    "pb",
+    "pdf",
+    "pickle",
+    "pkl",
+    "png",
+    "pptx",
+    "pt",
+    "pth",
+    "pyc",
+    "pyo",
+    "rar",
+    "rdata",
+    "rds",
+    "safetensors",
+    "sav",
+    "so",
+    "sqlite",
+    "sqlite3",
+    "tar",
+    "tflite",
+    "tiff",
+    "ttf",
+    "wav",
+    "wasm",
+    "webp",
+    "whl",
+    "woff",
+    "woff2",
+    "xls",
+    "xlsx",
+    "xz",
+    "zip",
+    "zst",
 ];
 
 const TEXT_EXTENSIONS: &[&str] = &[
+    "astro",
     "bash",
+    "bat",
     "bib",
     "c",
     "cc",
     "cfg",
+    "clj",
+    "cljs",
+    "cmake",
+    "cmd",
     "conf",
     "cpp",
     "css",
     "csv",
+    "dart",
+    "diff",
+    "env",
+    "erl",
+    "ex",
+    "exs",
     "fish",
     "go",
+    "gql",
+    "gradle",
+    "graphql",
+    "groovy",
     "h",
+    "hcl",
     "hpp",
+    "hs",
     "htm",
     "html",
     "ini",
+    "ipynb",
     "java",
+    "jl",
     "js",
     "json",
     "jsonc",
+    "jsonl",
     "jsx",
     "kt",
     "kts",
     "less",
+    "lock",
+    "log",
     "lua",
     "m",
     "markdown",
     "md",
     "mdown",
-    "mkd",
-    "mm",
+    "mdx",
     "mjs",
+    "mk",
+    "mkd",
+    "ml",
+    "mli",
+    "mm",
     "mts",
+    "ndjson",
+    "nix",
+    "patch",
     "php",
     "pl",
+    "prisma",
     "properties",
+    "proto",
+    "ps1",
     "py",
+    "qmd",
     "r",
     "rb",
+    "rmd",
     "rs",
+    "rst",
+    "scala",
     "scss",
     "sh",
     "sql",
+    "svelte",
     "svg",
     "swift",
+    "tex",
+    "tf",
+    "tfvars",
     "toml",
     "ts",
+    "tsv",
     "tsx",
     "txt",
     "vue",
     "xml",
     "yaml",
     "yml",
+    "zig",
     "zsh",
+];
+
+const TEXT_FILENAMES: &[&str] = &[
+    ".dockerignore",
+    ".editorconfig",
+    ".env",
+    ".eslintrc",
+    ".gitattributes",
+    ".gitignore",
+    ".ignore",
+    ".npmrc",
+    ".nvmrc",
+    ".prettierrc",
+    "brewfile",
+    "changelog",
+    "dockerfile",
+    "gemfile",
+    "jenkinsfile",
+    "justfile",
+    "license",
+    "makefile",
+    "procfile",
+    "rakefile",
+    "readme",
+    "vagrantfile",
 ];
 
 #[derive(Debug, Error)]
@@ -254,12 +405,22 @@ pub struct FileMove {
     pub to: String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TextClass {
+    Text,
+    Binary,
+    Unknown,
+}
+
 #[derive(Clone, Debug)]
 struct IndexedFile {
     /// Shared so clones of the working set and public snapshots copy a
     /// pointer, not three heap strings.
     public: Arc<FileIndexEntry>,
     disk_path: PathBuf,
+    name_lower: String,
+    relative_path_lower: String,
+    text_class: TextClass,
     /// Filesystem identity for move pairing across rescans; None when the
     /// platform offers no stable identity.
     identity: Option<(u64, u64)>,
@@ -272,6 +433,8 @@ struct IndexState {
     /// Prebuilt public projection of `files`, refreshed on every mutation so
     /// [`WorkspaceFileIndex::files`] is O(1).
     snapshot: FileIndexSnapshot,
+    /// Normalized display path -> index in `files` for O(1) point lookups.
+    path_index: HashMap<String, usize>,
 }
 
 /// Thread-safe workspace index. Searches clone the small metadata snapshot and
@@ -300,11 +463,13 @@ impl WorkspaceFileIndex {
 
     fn from_root(root: PathBuf, files: Vec<IndexedFile>) -> Self {
         let snapshot = FileIndexSnapshot::of(&files);
+        let path_index = build_path_index(&files);
         Self {
             state: RwLock::new(IndexState {
                 root,
                 files,
                 snapshot,
+                path_index,
             }),
             refresh_lock: Mutex::new(()),
             workspace_generation: AtomicU64::new(1),
@@ -334,6 +499,61 @@ impl WorkspaceFileIndex {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .snapshot
             .clone()
+    }
+
+    /// Returns at most `limit` indexed files in recent-first order.
+    pub fn recent_files(&self, limit: usize) -> FileIndexSnapshot {
+        if limit == 0 {
+            return FileIndexSnapshot::empty();
+        }
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.snapshot.0.len() <= limit {
+            return state.snapshot.clone();
+        }
+        FileIndexSnapshot(Arc::new(
+            state.snapshot.0[..limit].iter().map(Arc::clone).collect(),
+        ))
+    }
+
+    /// Resolves specific paths against the in-memory index in O(paths.len()).
+    pub fn lookup_paths(&self, paths: &[String]) -> Vec<FileIndexEntry> {
+        if paths.is_empty() {
+            return Vec::new();
+        }
+        let state = self
+            .state
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut seen = HashSet::with_capacity(paths.len());
+        let mut entries = Vec::new();
+        for raw in paths {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let key = normalize_lookup_key(trimmed);
+            let index = state.path_index.get(&key).copied().or_else(|| {
+                let candidate = Path::new(trimmed);
+                if candidate.is_absolute() {
+                    let canonical = normalize_changed_path(candidate);
+                    let canonical_key = normalize_lookup_key(&canonical.to_string_lossy());
+                    state.path_index.get(&canonical_key).copied()
+                } else {
+                    let joined = state.root.join(candidate);
+                    let joined_key = normalize_lookup_key(&joined.to_string_lossy());
+                    state.path_index.get(&joined_key).copied()
+                }
+            });
+            if let Some(index) = index {
+                if seen.insert(index) {
+                    entries.push(state.files[index].public.as_ref().clone());
+                }
+            }
+        }
+        entries
     }
 
     /// Returns only indexed files covered by the changed paths.
@@ -392,6 +612,7 @@ impl WorkspaceFileIndex {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let previous = std::mem::take(&mut state.files);
             state.snapshot = FileIndexSnapshot::empty();
+            state.path_index.clear();
             state.root = root.clone();
             previous
         };
@@ -434,10 +655,10 @@ impl WorkspaceFileIndex {
     /// Watcher integration point.
     ///
     /// Call this after debouncing a batch (roughly 50–150 ms is usually right).
-    /// Existing-file edits and deletes are updated without walking the
-    /// workspace. Creates, renames, directory changes, and ignore-rule changes
-    /// rebuild from disk so `.gitignore` semantics and atomic saves remain
-    /// correct.
+    /// Existing-file edits and deletes update in place; new files and changed
+    /// subtrees run a targeted ignore-aware walk so `.gitignore` semantics stay
+    /// exact without rescanning the full workspace. Ignore-rule edits and root
+    /// changes still run a full scan.
     pub fn refresh_paths(
         &self,
         changed_paths: &[PathBuf],
@@ -464,6 +685,9 @@ impl WorkspaceFileIndex {
         let previous_paths: HashSet<_> =
             previous.iter().map(|file| file.disk_path.clone()).collect();
         let mut affected = HashSet::new();
+        let mut new_files = HashSet::new();
+        let mut changed_dirs = HashSet::new();
+        let mut removed_dirs = HashSet::new();
         let mut full_scan = false;
 
         for changed_path in changed_paths {
@@ -486,17 +710,13 @@ impl WorkspaceFileIndex {
 
             match fs::symlink_metadata(&path) {
                 Ok(metadata) if metadata.is_dir() => {
-                    full_scan = true;
-                    break;
+                    changed_dirs.insert(path);
                 }
                 Ok(metadata) if metadata.file_type().is_file() => {
                     if previous_paths.contains(&path) {
                         affected.insert(path);
                     } else {
-                        // A newly created or renamed file must pass through the
-                        // ignore-aware walker before it enters the public index.
-                        full_scan = true;
-                        break;
+                        new_files.insert(path);
                     }
                 }
                 Ok(_) => {
@@ -511,10 +731,7 @@ impl WorkspaceFileIndex {
                         .iter()
                         .any(|file| file.disk_path.starts_with(&path))
                     {
-                        // A missing path with indexed descendants was a
-                        // directory deletion or rename.
-                        full_scan = true;
-                        break;
+                        removed_dirs.insert(path);
                     }
                 }
                 Err(_) => {
@@ -530,12 +747,37 @@ impl WorkspaceFileIndex {
 
         let mut files: Vec<_> = previous
             .iter()
-            .filter(|file| !affected.contains(&file.disk_path))
+            .filter(|file| {
+                !affected.contains(&file.disk_path)
+                    && !changed_dirs
+                        .iter()
+                        .any(|dir| file.disk_path == *dir || file.disk_path.starts_with(dir))
+                    && !removed_dirs
+                        .iter()
+                        .any(|dir| file.disk_path.starts_with(dir))
+            })
             .cloned()
             .collect();
+        let mut present: HashSet<PathBuf> =
+            files.iter().map(|file| file.disk_path.clone()).collect();
         for path in affected {
+            if changed_dirs
+                .iter()
+                .any(|dir| path == *dir || path.starts_with(dir))
+            {
+                continue;
+            }
             if let Some(file) = index_file(&root, &path) {
-                files.push(file);
+                if present.insert(file.disk_path.clone()) {
+                    files.push(file);
+                }
+            }
+        }
+        if !new_files.is_empty() || !changed_dirs.is_empty() {
+            for file in walk_targeted_paths(&root, &new_files, &changed_dirs) {
+                if present.insert(file.disk_path.clone()) {
+                    files.push(file);
+                }
             }
         }
         sort_indexed_files(&mut files);
@@ -559,10 +801,21 @@ impl WorkspaceFileIndex {
             .state
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if query.is_empty() {
+            return state
+                .files
+                .iter()
+                .take(limit)
+                .map(|file| FileFilterHit {
+                    file: file.public.as_ref().clone(),
+                    score: 0,
+                })
+                .collect();
+        }
         let mut best = BinaryHeap::with_capacity(limit + 1);
         for file in &state.files {
             let Some(score) =
-                fuzzy_path_score(&query, &file.public.name, &file.public.relative_path)
+                fuzzy_path_score_lower(&query, &file.name_lower, &file.relative_path_lower)
             else {
                 continue;
             };
@@ -670,12 +923,12 @@ impl WorkspaceFileIndex {
                 report.truncated = true;
                 break;
             }
-            if !file.public.text_readable {
+            if file.text_class == TextClass::Binary {
                 report.skipped_files += 1;
                 continue;
             }
             if let Some(path_query) = path_query.as_deref() {
-                if fuzzy_path_score(path_query, &file.public.name, &file.public.relative_path)
+                if fuzzy_path_score_lower(path_query, &file.name_lower, &file.relative_path_lower)
                     .is_none()
                 {
                     continue;
@@ -699,6 +952,10 @@ impl WorkspaceFileIndex {
                 };
             report.bytes_scanned += bytes.len();
             report.truncated |= file_was_truncated;
+            if file.text_class == TextClass::Unknown && bytes.contains(&0) {
+                report.skipped_files += 1;
+                continue;
+            }
 
             let content = match std::str::from_utf8(&bytes) {
                 Ok(content) => content,
@@ -766,6 +1023,7 @@ impl WorkspaceFileIndex {
         let moves = paired_moves(&previous, &files);
         let total = files.len();
         let snapshot = FileIndexSnapshot::of(&files);
+        let path_index = build_path_index(&files);
         {
             let mut state = self
                 .state
@@ -773,6 +1031,7 @@ impl WorkspaceFileIndex {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             state.files = files;
             state.snapshot = snapshot;
+            state.path_index = path_index;
         }
         let generation = self.invalidate_searches();
         (
@@ -842,7 +1101,23 @@ fn resolve_workspace(path: &Path) -> Result<PathBuf, FileIndexError> {
     })
 }
 
-fn scan_workspace(root: &Path) -> Vec<IndexedFile> {
+struct ThreadBatch<'a> {
+    entries: Vec<IndexedFile>,
+    shared: &'a Mutex<Vec<IndexedFile>>,
+}
+
+impl Drop for ThreadBatch<'_> {
+    fn drop(&mut self) {
+        if !self.entries.is_empty() {
+            self.shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .append(&mut self.entries);
+        }
+    }
+}
+
+fn configure_walk_builder(root: &Path) -> WalkBuilder {
     let mut builder = WalkBuilder::new(root);
     builder
         .hidden(false)
@@ -853,15 +1128,24 @@ fn scan_workspace(root: &Path) -> Vec<IndexedFile> {
         .git_exclude(true)
         // Workspaces need not be initialized Git repositories yet; their
         // `.gitignore` files still express the user's intended file surface.
-        .require_git(false)
-        .filter_entry(include_entry);
+        .require_git(false);
+    builder
+}
 
-    // The parallel walk spreads directory traversal and the per-file metadata
-    // and text probes across threads. Arrival order is nondeterministic, so
-    // the sort below alone establishes the deterministic recent-first order.
+fn scan_workspace(root: &Path) -> Vec<IndexedFile> {
+    let mut builder = configure_walk_builder(root);
+    builder.filter_entry(include_entry);
+
+    // The parallel walk spreads directory traversal and per-file metadata reads
+    // across threads without opening file contents. Each thread buffers locally
+    // and merges once on drop to avoid per-file mutex contention.
     let collected = Mutex::new(Vec::new());
     builder.build_parallel().run(|| {
-        Box::new(|result| {
+        let mut batch = ThreadBatch {
+            entries: Vec::new(),
+            shared: &collected,
+        };
+        Box::new(move |result| {
             let entry = match result {
                 Ok(entry) => entry,
                 Err(_) => return WalkState::Continue,
@@ -879,12 +1163,10 @@ fn scan_workspace(root: &Path) -> Vec<IndexedFile> {
                 return WalkState::Continue;
             }
 
+            let metadata = entry.metadata().ok();
             let disk_path = entry.into_path();
-            if let Some(file) = index_file(root, &disk_path) {
-                collected
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .push(file);
+            if let Some(file) = index_file_with_metadata(root, &disk_path, metadata) {
+                batch.entries.push(file);
             }
             WalkState::Continue
         })
@@ -897,8 +1179,78 @@ fn scan_workspace(root: &Path) -> Vec<IndexedFile> {
     files
 }
 
+fn walk_targeted_paths(
+    root: &Path,
+    new_files: &HashSet<PathBuf>,
+    changed_dirs: &HashSet<PathBuf>,
+) -> Vec<IndexedFile> {
+    let mut ancestor_dirs = HashSet::new();
+    for path in new_files.iter().chain(changed_dirs.iter()) {
+        let mut current = path.parent();
+        while let Some(dir) = current {
+            if dir == root || !dir.starts_with(root) {
+                break;
+            }
+            if !ancestor_dirs.insert(dir.to_path_buf()) {
+                break;
+            }
+            current = dir.parent();
+        }
+    }
+    let files_filter = new_files.clone();
+    let dirs_filter = changed_dirs.clone();
+    let mut builder = configure_walk_builder(root);
+    builder.filter_entry(move |entry| {
+        if entry.depth() == 0 {
+            return true;
+        }
+        if !include_entry(entry) {
+            return false;
+        }
+        let path = entry.path();
+        if entry.file_type().is_some_and(|kind| kind.is_dir()) {
+            ancestor_dirs.contains(path)
+                || dirs_filter
+                    .iter()
+                    .any(|dir| path == dir || path.starts_with(dir))
+        } else {
+            files_filter.contains(path) || dirs_filter.iter().any(|dir| path.starts_with(dir))
+        }
+    });
+
+    let mut indexed = Vec::new();
+    for result in builder.build() {
+        let Ok(entry) = result else {
+            continue;
+        };
+        if entry.depth() == 0 {
+            continue;
+        }
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let metadata = entry.metadata().ok();
+        let disk_path = entry.into_path();
+        if let Some(file) = index_file_with_metadata(root, &disk_path, metadata) {
+            indexed.push(file);
+        }
+    }
+    indexed
+}
+
 fn index_file(root: &Path, disk_path: &Path) -> Option<IndexedFile> {
-    let metadata = fs::symlink_metadata(disk_path).ok()?;
+    index_file_with_metadata(root, disk_path, None)
+}
+
+fn index_file_with_metadata(
+    root: &Path,
+    disk_path: &Path,
+    metadata: Option<fs::Metadata>,
+) -> Option<IndexedFile> {
+    let metadata = match metadata {
+        Some(metadata) => metadata,
+        None => fs::symlink_metadata(disk_path).ok()?,
+    };
     if !metadata.file_type().is_file() {
         return None;
     }
@@ -907,18 +1259,37 @@ fn index_file(root: &Path, disk_path: &Path) -> Option<IndexedFile> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    let relative_path = path_for_display(relative);
+    let name_lower = name.to_lowercase();
+    let relative_path_lower = relative_path.to_lowercase();
+    let text_class = classify_text_path(disk_path);
     Some(IndexedFile {
         public: Arc::new(FileIndexEntry {
             path: disk_path.to_string_lossy().into_owned(),
             name,
-            relative_path: path_for_display(relative),
+            relative_path,
             mtime: modified_millis(metadata.modified().ok()),
             size: metadata.len(),
-            text_readable: is_text_readable(disk_path),
+            text_readable: matches!(text_class, TextClass::Text),
         }),
         disk_path: disk_path.to_path_buf(),
+        name_lower,
+        relative_path_lower,
+        text_class,
         identity: file_identity(&metadata),
     })
+}
+
+fn build_path_index(files: &[IndexedFile]) -> HashMap<String, usize> {
+    let mut map = HashMap::with_capacity(files.len());
+    for (index, file) in files.iter().enumerate() {
+        map.insert(normalize_lookup_key(&file.public.path), index);
+    }
+    map
+}
+
+fn normalize_lookup_key(path: &str) -> String {
+    path.replace('\\', "/").trim_end_matches('/').to_owned()
 }
 
 /// Stable filesystem identity of a file, used to recognize the same file under
@@ -1051,7 +1422,7 @@ fn modified_millis(modified: Option<SystemTime>) -> i64 {
         .unwrap_or(0)
 }
 
-fn is_text_readable(path: &Path) -> bool {
+fn classify_text_path(path: &Path) -> TextClass {
     let extension = path
         .extension()
         .and_then(|extension| extension.to_str())
@@ -1059,17 +1430,34 @@ fn is_text_readable(path: &Path) -> bool {
 
     if extension
         .as_deref()
-        .map(|extension| BINARY_EXTENSIONS.contains(&extension))
-        .unwrap_or(false)
+        .is_some_and(|extension| BINARY_EXTENSIONS.contains(&extension))
     {
-        return false;
+        return TextClass::Binary;
     }
     if extension
         .as_deref()
-        .map(|extension| TEXT_EXTENSIONS.contains(&extension))
-        .unwrap_or(false)
+        .is_some_and(|extension| TEXT_EXTENSIONS.contains(&extension))
     {
-        return true;
+        return TextClass::Text;
+    }
+    if let Some(name) = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_ascii_lowercase)
+    {
+        if TEXT_FILENAMES.contains(&name.as_str()) || name.starts_with(".env.") {
+            return TextClass::Text;
+        }
+    }
+    TextClass::Unknown
+}
+
+#[cfg(test)]
+fn is_text_readable(path: &Path) -> bool {
+    match classify_text_path(path) {
+        TextClass::Binary => return false,
+        TextClass::Text => return true,
+        TextClass::Unknown => {}
     }
 
     let mut bytes = Vec::new();
@@ -1086,13 +1474,11 @@ fn is_text_readable(path: &Path) -> bool {
     }
 }
 
-fn fuzzy_path_score(query: &str, name: &str, relative_path: &str) -> Option<i64> {
+fn fuzzy_path_score_lower(query: &str, name_lower: &str, path_lower: &str) -> Option<i64> {
     if query.is_empty() {
         return Some(0);
     }
-    let name_lower = name.to_lowercase();
-    let path_lower = relative_path.to_lowercase();
-    let mut score = subsequence_score(query, &path_lower)?;
+    let mut score = subsequence_score(query, path_lower)?;
 
     if name_lower == query {
         score += 500;
@@ -1100,23 +1486,62 @@ fn fuzzy_path_score(query: &str, name: &str, relative_path: &str) -> Option<i64>
         score += 300;
     } else if name_lower.contains(query) {
         score += 180;
-    } else if subsequence_score(query, &name_lower).is_some() {
+    } else if subsequence_score(query, name_lower).is_some() {
         score += 80;
     }
     Some(score)
 }
 
 fn subsequence_score(query: &str, candidate: &str) -> Option<i64> {
-    let query: Vec<char> = query.chars().collect();
-    let candidate: Vec<char> = candidate.chars().collect();
+    if query.is_ascii() && candidate.is_ascii() {
+        return subsequence_score_ascii(query.as_bytes(), candidate.as_bytes());
+    }
+    let mut query_len = 0_usize;
+    let mut candidate_chars = candidate.chars().enumerate();
+    let mut previous_match: Option<usize> = None;
+    let mut prev_candidate_char: Option<char> = None;
+    let mut score = 0_i64;
+    let mut candidate_len = 0_usize;
+
+    for query_char in query.chars() {
+        query_len += 1;
+        let mut found = None;
+        for (index, candidate_char) in candidate_chars.by_ref() {
+            candidate_len = index + 1;
+            if candidate_char == query_char {
+                found = Some((index, prev_candidate_char));
+                prev_candidate_char = Some(candidate_char);
+                break;
+            }
+            prev_candidate_char = Some(candidate_char);
+        }
+        let (position, before) = found?;
+        score += 20;
+        if previous_match == position.checked_sub(1) {
+            score += 24;
+        }
+        if position == 0 || matches!(before, Some('/' | '\\' | '-' | '_' | ' ' | '.')) {
+            score += 16;
+        }
+        if let Some(previous) = previous_match {
+            score -= position.saturating_sub(previous + 1) as i64;
+        }
+        previous_match = Some(position);
+    }
+    candidate_len += candidate_chars.count();
+    score -= candidate_len.saturating_sub(query_len) as i64 / 4;
+    Some(score)
+}
+
+fn subsequence_score_ascii(query: &[u8], candidate: &[u8]) -> Option<i64> {
     let mut candidate_index = 0;
-    let mut previous_match = None;
+    let mut previous_match: Option<usize> = None;
     let mut score = 0_i64;
 
-    for &query_char in &query {
+    for &query_byte in query {
         let mut found = None;
         while candidate_index < candidate.len() {
-            if candidate[candidate_index] == query_char {
+            if candidate[candidate_index] == query_byte {
                 found = Some(candidate_index);
                 candidate_index += 1;
                 break;
@@ -1130,8 +1555,8 @@ fn subsequence_score(query: &str, candidate: &str) -> Option<i64> {
         }
         if position == 0
             || matches!(
-                candidate.get(position.wrapping_sub(1)),
-                Some('/' | '\\' | '-' | '_' | ' ' | '.')
+                candidate[position - 1],
+                b'/' | b'\\' | b'-' | b'_' | b' ' | b'.'
             )
         {
             score += 16;
@@ -1797,5 +2222,117 @@ mod tests {
         assert_eq!(report.skipped_files, 0);
         assert_eq!(report.matches.len(), 1);
         assert_eq!(report.matches[0].line, 1);
+    }
+
+    #[test]
+    fn scan_skips_content_probes_and_search_handles_unknown_extensions_lazily() {
+        let temp = TempDir::new().unwrap();
+        write(
+            temp.path(),
+            "notes.custom",
+            "hidden needle in custom text\n",
+        );
+        fs::write(temp.path().join("blob.custom"), [0x00, 0x01, 0x02, b'n']).unwrap();
+        fs::write(temp.path().join("dataset.parquet"), b"PAR1\x00binary").unwrap();
+
+        let index = WorkspaceFileIndex::open(temp.path()).unwrap();
+        let files = index.files();
+        assert_eq!(files.len(), 3);
+        // Unknown and known binary extensions are not probed on disk during scan.
+        assert!(
+            !files
+                .iter()
+                .find(|file| file.name == "notes.custom")
+                .unwrap()
+                .text_readable
+        );
+        assert!(
+            !files
+                .iter()
+                .find(|file| file.name == "dataset.parquet")
+                .unwrap()
+                .text_readable
+        );
+
+        let token = index.begin_content_search();
+        let report = index.search_content(
+            token,
+            &ContentSearchRequest {
+                query: "needle".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(report.matches.len(), 1);
+        assert_eq!(report.matches[0].relative_path, "notes.custom");
+        assert!(report.skipped_files >= 2);
+    }
+
+    #[test]
+    fn recent_files_and_lookup_paths_bound_snapshots_and_resolve_older_entries() {
+        let temp = TempDir::new().unwrap();
+        for index in 0..220 {
+            write(temp.path(), &format!("dir/file-{index:03}.md"), "content");
+        }
+        let index = WorkspaceFileIndex::open(temp.path()).unwrap();
+        let all = index.files();
+        assert_eq!(all.len(), 220);
+
+        let bounded = index.recent_files(RENDERER_RECENT_FILES_LIMIT);
+        assert_eq!(bounded.len(), RENDERER_RECENT_FILES_LIMIT);
+        assert_eq!(bounded[0], all[0]);
+        assert_eq!(
+            bounded[RENDERER_RECENT_FILES_LIMIT - 1],
+            all[RENDERER_RECENT_FILES_LIMIT - 1]
+        );
+
+        let tail = all.last().unwrap();
+        let looked_up = index.lookup_paths(&[
+            tail.path.clone(),
+            tail.relative_path.clone(),
+            temp.path()
+                .join("missing.md")
+                .to_string_lossy()
+                .into_owned(),
+        ]);
+        assert_eq!(looked_up.len(), 1);
+        assert_eq!(looked_up[0].path, tail.path);
+    }
+
+    #[test]
+    fn targeted_refresh_honors_nested_gitignore_without_full_scan() {
+        let temp = TempDir::new().unwrap();
+        write(temp.path(), "sub/.gitignore", "*.tmp\n!keep.tmp\n");
+        write(temp.path(), "tracked.md", "tracked");
+        let index = WorkspaceFileIndex::open(temp.path()).unwrap();
+
+        // Write an unreported file outside the changed paths; targeted refresh
+        // must not discover it.
+        write(temp.path(), "other/unreported.md", "later");
+        write(temp.path(), "sub/skip.tmp", "ignored");
+        write(temp.path(), "sub/keep.tmp", "negated");
+
+        let (refresh, _) = index
+            .refresh_paths(&[
+                temp.path().join("sub/skip.tmp"),
+                temp.path().join("sub/keep.tmp"),
+            ])
+            .unwrap();
+        let paths = relative_paths(&index);
+        assert_eq!(refresh.added, 1);
+        assert!(paths.contains(&"sub/keep.tmp".to_owned()));
+        assert!(!paths.contains(&"sub/skip.tmp".to_owned()));
+        assert!(!paths.contains(&"other/unreported.md".to_owned()));
+    }
+
+    #[test]
+    fn unicode_fuzzy_filter_matches_cleanly() {
+        let temp = TempDir::new().unwrap();
+        write(temp.path(), "café/résumé.md", "hi");
+        write(temp.path(), "plain.md", "hi");
+        let index = WorkspaceFileIndex::open(temp.path()).unwrap();
+
+        let hits = index.filter_files("rés", None);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].file.relative_path, "café/résumé.md");
     }
 }
