@@ -919,6 +919,7 @@ impl RoutineRuntime {
         // access would let transcript-driven output bypass KG review and
         // mutate native state.
         env.remove("MIMIR_MCP_URL");
+        env.insert("MIMIR_MCP_DISABLED".into(), "1".into());
         env.insert("MIMIR_ACTIVITY_ID".into(), activity_id.clone());
         env.insert(
             "MIMIR_AGENT_ID".into(),
@@ -1792,12 +1793,23 @@ pub(crate) fn headless_argv(
                 args.insert(0, "exec".into());
             }
         }
-        "claude" | "pi" | "antigravity" => {
+        "claude" | "pi" => {
             if !args
                 .iter()
                 .any(|argument| matches!(argument.as_str(), "--print" | "-p"))
             {
                 args.insert(0, "--print".into());
+            }
+        }
+        "antigravity" => {
+            // Antigravity treats --print / -p as a valued string flag that
+            // consumes the immediately following token as the prompt. Placing
+            // --print before other flags like --effort or --settings fails.
+            let has_trailing_print = args
+                .last()
+                .is_some_and(|argument| matches!(argument.as_str(), "--print" | "-p" | "--prompt"));
+            if !has_trailing_print {
+                args.push("--print".into());
             }
         }
         other => {
@@ -2212,7 +2224,24 @@ mod tests {
             .contains("no headless routine adapter"));
         assert_eq!(
             headless_argv("antigravity", &["--effort".into(), "high".into()], prompt).unwrap(),
-            ["--print", "--effort", "high", prompt]
+            ["--effort", "high", "--print", prompt]
+        );
+        assert_eq!(
+            headless_argv(
+                "antigravity",
+                &[
+                    "--settings".into(),
+                    r#"{"statusLine":{"command":"mimir internal agy-statusline"}}"#.into(),
+                ],
+                prompt
+            )
+            .unwrap(),
+            [
+                "--settings",
+                r#"{"statusLine":{"command":"mimir internal agy-statusline"}}"#,
+                "--print",
+                prompt,
+            ]
         );
         assert_eq!(
             headless_argv("antigravity", &["-p".into()], prompt).unwrap(),

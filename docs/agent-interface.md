@@ -14,10 +14,11 @@ mimir call graph_status '{}'
 mimir doctor
 ```
 
-MCP initially advertises only `mimir_state`, `mimir_reveal`, and
-`mimir_propose`; `mimir tools` discloses the rest. Pi also registers
-`graph_get` as `mimir_graph_get` at startup. Its instruction-file context
-policy belongs to [agent-setup.md](agent-setup.md#pi-graph-references).
+Standard MCP `tools/list` returns every public tool with a registered provider
+(`includeAll: true` remains accepted for compatibility). Pi registers only its
+four core tools (`mimir_state`, `mimir_reveal`, `mimir_propose`, and
+`mimir_graph_get`) and uses `mimir tools` for the rest. Pi's instruction-file
+context policy belongs to [agent-setup.md](agent-setup.md#pi-graph-references).
 
 ## Public tools
 
@@ -277,8 +278,9 @@ receive Project skills at launch; Codex, Gemini, and Antigravity use `mimir skil
 for Project lookup. Private and Team skills are native in all supported clients.
 Antigravity receives its own projection at
 `~/.gemini/antigravity-cli/skills/`, with a separate ownership manifest at
-`~/.mimir/skills/antigravity-projection.json`. Its projection is refreshed at
-launch and preserves unrelated user skills.
+`~/.mimir/skills/antigravity-projection.json`. Mimir refreshes `~/.agents/skills/`
+at app startup (and Antigravity's projection when `~/.gemini/antigravity-cli/`
+exists) as well as at launch, preserving unrelated user skills.
 
 ## Agent packages
 

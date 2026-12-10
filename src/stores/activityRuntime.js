@@ -240,12 +240,20 @@ export const useActivityRuntimeStore = defineStore('activityRuntime', () => {
     const recordedArgs = [...(Array.isArray(activity.launch?.args)
       ? activity.launch.args
       : resolved.args)]
-    // The native launcher owns the status title. Refresh this UI integration
-    // for old sessions while preserving their model, permission, and tool flags.
+    // The native launcher owns the status title and Antigravity session-capture
+    // statusLine hook. Refresh these UI integrations while preserving recorded
+    // model, permission, and tool flags.
     const statusTitle = resumeStrategy === 'codex'
       ? resolved.args.find(arg => arg.startsWith('tui.terminal_title='))
       : null
     if (statusTitle && !recordedArgs.includes(statusTitle)) recordedArgs.push('-c', statusTitle)
+    const refreshedArgs = resumeStrategy === 'antigravity'
+      ? refreshAntigravitySettings(recordedArgs, resolved.args)
+      : resumeStrategy === 'codex'
+        ? refreshCodexMimirMcpArgs(recordedArgs, resolved.args)
+        : resumeStrategy === 'claude'
+          ? refreshClaudeMimirMcpArgs(recordedArgs, resolved.args, resolved.env)
+          : recordedArgs
     const recordedMcpUrl = activity.launch?.env?.MIMIR_MCP_URL || baseMcpUrl
     const record = {
       ...activity,
@@ -267,8 +275,8 @@ export const useActivityRuntimeStore = defineStore('activityRuntime', () => {
       },
       launch: {
         command: resolved.command,
-        args: exactResumeArguments(recordedArgs, resumeStrategy, cliSessionId)
-          .map(argument => replaceMcpUrl(argument, recordedMcpUrl, mcpUrl)),
+        args: exactResumeArguments(refreshedArgs, resumeStrategy, cliSessionId)
+          .map(argument => replaceMcpUrl(argument, recordedMcpUrl, mcpUrl, baseMcpUrl)),
         cwd: resolved.cwd,
         env: {
           ...(activity.launch?.env || {}),
@@ -693,10 +701,11 @@ export function activityContextUrl(value, context = {}) {
   }
 }
 
-function replaceMcpUrl(argument, original, replacement) {
+function replaceMcpUrl(argument, original, replacement, fallbackUrl = '') {
   if (typeof argument !== 'string' || !replacement) return argument
   const candidates = [...new Set([
     original,
+    fallbackUrl,
     'http://127.0.0.1:17532/mcp',
   ].filter(Boolean))]
   const candidate = candidates.find(value => argument.includes(String(value)))
@@ -733,6 +742,19 @@ export function exactResumeArguments(args = [], strategy = 'none', cliSessionId 
   if (strategy === 'gemini') {
     current = withoutOptions(current, ['--session-id', '--resume', '-r'])
     return ['--resume', sessionId, ...current]
+  }
+  if (strategy === 'antigravity') {
+    current = withoutOptions(current, [
+      '--conversation',
+      '--resume',
+      '-r',
+      '--prompt-interactive',
+      '-i',
+      '--print',
+      '-p',
+      '--prompt',
+    ]).filter(argument => !['--continue', '-c'].includes(argument))
+    return ['--conversation', sessionId, ...current]
   }
   throw new Error('This launcher does not support exact session resume.')
 }
@@ -806,8 +828,133 @@ function withoutOptions(args, options) {
   return result
 }
 
+function refreshCodexMimirMcpArgs(recordedArgs, resolvedArgs = []) {
+  const resolvedPairs = extractCodexMimirMcpArgs(resolvedArgs)
+  if (!resolvedPairs.length) return recordedArgs
+  const stripped = stripCodexMimirMcpArgs(recordedArgs)
+  return [...stripped, ...resolvedPairs]
+}
+
+function extractCodexMimirMcpArgs(args = []) {
+  const pairs = []
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]
+    const next = args[index + 1]
+    if ((arg === '-c' || arg === '--config') && typeof next === 'string' && next.includes('mcp_servers.mimir_workbench.')) {
+      pairs.push(arg, next)
+      index += 1
+    } else if (typeof arg === 'string' && arg.includes('mcp_servers.mimir_workbench.')) {
+      pairs.push(arg)
+    }
+  }
+  return pairs
+}
+
+function stripCodexMimirMcpArgs(args = []) {
+  const kept = []
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]
+    const next = args[index + 1]
+    if ((arg === '-c' || arg === '--config') && typeof next === 'string' && next.includes('mcp_servers.mimir_workbench.')) {
+      index += 1
+      continue
+    }
+    if (typeof arg === 'string' && arg.includes('mcp_servers.mimir_workbench.')) {
+      continue
+    }
+    kept.push(arg)
+  }
+  return kept
+}
+
+function isOwnedClaudeMimirMcpConfig(raw) {
+  if (typeof raw !== 'string') return false
+  try {
+    const parsed = JSON.parse(raw)
+    const keys = Object.keys(parsed?.mcpServers || {})
+    return keys.length === 1 && keys[0] === 'mimir_workbench'
+  } catch {
+    return false
+  }
+}
+
+function refreshClaudeMimirMcpArgs(recordedArgs, resolvedArgs = [], resolvedEnv = {}) {
+  const resolvedOwned = []
+  for (let index = 0; index < resolvedArgs.length; index += 1) {
+    const arg = resolvedArgs[index]
+    if (arg === '--mcp-config' && isOwnedClaudeMimirMcpConfig(resolvedArgs[index + 1])) {
+      resolvedOwned.push(arg, resolvedArgs[index + 1])
+      index += 1
+    } else if (typeof arg === 'string' && arg.startsWith('--mcp-config=') && isOwnedClaudeMimirMcpConfig(arg.slice('--mcp-config='.length))) {
+      resolvedOwned.push(arg)
+    }
+  }
+  const usesGlobal = resolvedEnv?.MIMIR_CLAUDE_GLOBAL_MCP === '1'
+  if (!usesGlobal && !resolvedOwned.length) return recordedArgs
+  const stripped = []
+  for (let index = 0; index < recordedArgs.length; index += 1) {
+    const arg = recordedArgs[index]
+    if (arg === '--mcp-config' && isOwnedClaudeMimirMcpConfig(recordedArgs[index + 1])) {
+      index += 1
+      continue
+    }
+    if (typeof arg === 'string' && arg.startsWith('--mcp-config=') && isOwnedClaudeMimirMcpConfig(arg.slice('--mcp-config='.length))) {
+      continue
+    }
+    stripped.push(arg)
+  }
+  return usesGlobal ? stripped : [...stripped, ...resolvedOwned]
+}
+
+function refreshAntigravitySettings(recordedArgs, resolvedArgs = []) {
+  const resolvedEntry = findLastSettingsJson(resolvedArgs)
+  const resolvedStatusLine = resolvedEntry?.parsed?.statusLine
+  if (!resolvedStatusLine || typeof resolvedStatusLine !== 'object' || Array.isArray(resolvedStatusLine)) {
+    return recordedArgs
+  }
+  const next = [...recordedArgs]
+  const recordedEntry = findLastSettingsJson(next)
+  if (!recordedEntry) {
+    if (next.some(arg => arg === '--settings' || arg.startsWith('--settings='))) {
+      return next
+    }
+    next.push('--settings', JSON.stringify({ statusLine: resolvedStatusLine }))
+    return next
+  }
+  const merged = JSON.stringify({
+    ...recordedEntry.parsed,
+    statusLine: resolvedStatusLine,
+  })
+  if (recordedEntry.inline) {
+    next[recordedEntry.index] = `--settings=${merged}`
+  } else {
+    next[recordedEntry.index + 1] = merged
+  }
+  return next
+}
+
+function findLastSettingsJson(args = []) {
+  for (let index = args.length - 1; index >= 0; index -= 1) {
+    const arg = args[index]
+    const inline = typeof arg === 'string' && arg.startsWith('--settings=')
+    if (arg !== '--settings' && !inline) continue
+    const raw = inline ? arg.slice('--settings='.length) : args[index + 1]
+    if (typeof raw !== 'string') return null
+    try {
+      const parsed = JSON.parse(raw)
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return { index, inline, parsed }
+      }
+    } catch {
+      return null
+    }
+    return null
+  }
+  return null
+}
+
 function normalizedResumeStrategy(value) {
-  return ['codex', 'claude', 'pi', 'gemini'].includes(value) ? value : 'none'
+  return ['codex', 'claude', 'pi', 'gemini', 'antigravity'].includes(value) ? value : 'none'
 }
 
 function presetWorkspaceScope(preset) {

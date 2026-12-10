@@ -143,6 +143,8 @@
       CLI presets saved. New launches use them immediately.
     </p>
 
+    <ExternalIntegrationsSettings />
+
     <AgentInstructionsSettings />
 
     <footer
@@ -184,6 +186,7 @@ import { useLaunchersStore } from '../../../stores/launchers.js'
 import { formatLauncherFlags, parseLauncherFlags } from './launcherFlags.js'
 import { validatePiLauncherOptions } from './piLauncherOptions.js'
 import LauncherGroup from './LauncherGroup.vue'
+import ExternalIntegrationsSettings from './ExternalIntegrationsSettings.vue'
 import AgentInstructionsSettings from './AgentInstructionsSettings.vue'
 
 const launchers = useLaunchersStore()

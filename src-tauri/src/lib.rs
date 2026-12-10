@@ -78,6 +78,7 @@ mod comment_text;
 mod connections;
 mod document_files;
 mod document_reviews;
+pub mod external_integrations;
 pub mod file_index;
 mod file_index_commands;
 mod file_open;
@@ -1169,6 +1170,8 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(|| {
                 if let Err(error) = mimir_cli::install() {
                     log::error!("Could not install Mimir CLI and builtin skills: {error}");
+                } else if let Err(error) = mimir_cli::refresh_native_skills_on_startup() {
+                    log::warn!("Could not refresh Mimir native skills at startup: {error}");
                 }
             });
             let supervisor = app.state::<activities::ActivitySupervisor>();
@@ -1420,6 +1423,11 @@ pub fn run() {
             activity_commands::activity_flush,
             launchers::launcher_detect_agents,
             launchers::launcher_list_pi_models,
+            external_integrations::external_integrations_status,
+            external_integrations::external_cli_install,
+            external_integrations::external_cli_uninstall,
+            external_integrations::external_client_connect,
+            external_integrations::external_client_disconnect,
             launchers::launcher_load_config,
             launchers::launcher_save_config,
             launchers::launcher_resolve,

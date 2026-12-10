@@ -32,7 +32,7 @@ topic; other docs link to it.
 | Editor, diffs, comments | [editor-system.md](editor-system.md), [comments.md](comments.md) | `src/editor/`, file/diff/comment stores; native `document_files.rs`, `document_reviews.rs`, `spelling.rs` |
 | Project Scratchpad | [scratchpad.md](scratchpad.md) | native `scratchpad.rs`; Scratchpad service, store, and Editor components |
 | Inline and provider AI | [ai-system.md](ai-system.md), [inline-ai.md](inline-ai.md) | native `ai*`; `src/services/ai/`, Inline AI, ghost extension |
-| Tools and agent API | [agent-interface.md](agent-interface.md), [mcp.md](mcp.md) | `tool_*`, `mimir_cli.rs`, `connections.rs`, `connections/`, `shell_exec.rs`, `bin/mimir*`, `skills/` |
+| Tools and agent API | [agent-interface.md](agent-interface.md), [mcp.md](mcp.md) | `tool_*`, `mimir_cli.rs`, `external_integrations.rs`, `connections.rs`, `connections/`, `shell_exec.rs`, `bin/mimir*`, `skills/` |
 | Apps | [apps-system.md](apps-system.md) | `apps.rs`, app catalog, hosts, and SDK |
 | Routines | [routines.md](routines.md) | `routines.rs`, `routine_runtime.rs`, Routine store and Activity |
 | Chat | [chat.md](chat.md) | native `chat/`; chat service, store, and surfaces |

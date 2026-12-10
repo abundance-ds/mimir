@@ -173,7 +173,30 @@ fn test_registry() -> ToolRegistry {
         },
     )
     .expect("register meetings.get");
+    register_core_tool(
+        &registry,
+        "shell.run",
+        "shell",
+        "Private internal shell tool that must stay hidden from MCP.",
+        json!({
+            "type": "object",
+            "properties": { "command": { "type": "string" } },
+            "additionalProperties": false
+        }),
+        ToolSource::Native,
+        |_context: ToolCallContext, _input: Value| async move {
+            Ok(ToolResult::new(json!({ "ok": true })))
+        },
+    )
+    .expect("register private shell.run");
     registry
+}
+
+fn loopback_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("loopback HTTP client")
 }
 
 struct TestServer {
@@ -481,7 +504,7 @@ async fn cli_discovers_and_calls_today_append() {
 async fn raw_jsonrpc_handshake_matches_the_mcp_contract() {
     let server = TestServer::boot().await;
     let url = server.mcp_url();
-    let client = reqwest::Client::new();
+    let client = loopback_client();
 
     // initialize: version negotiation + server identity.
     let init: Value = client
@@ -509,7 +532,7 @@ async fn raw_jsonrpc_handshake_matches_the_mcp_contract() {
     assert_eq!(init["result"]["capabilities"]["tools"], json!({}));
     assert_eq!(
         init["result"]["instructions"],
-        "Discover other tools with `mimir tools`."
+        "Mimir workbench, Graph, Meetings, Chat, and Connections tools."
     );
 
     // notifications (no id) are accepted with 202 and an empty body.
@@ -534,8 +557,9 @@ async fn raw_jsonrpc_handshake_matches_the_mcp_contract() {
         .expect("ping response");
     assert_eq!(ping["result"], json!({}));
 
-    // tools/list defaults to the lean core projection…
-    let lean: Value = client
+    // Standard tools/list exposes every backed public tool and keeps private
+    // internal registry names hidden.
+    let standard: Value = client
         .post(&url)
         .json(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }))
         .send()
@@ -544,13 +568,27 @@ async fn raw_jsonrpc_handshake_matches_the_mcp_contract() {
         .json()
         .await
         .expect("tools/list response");
-    let lean_tools = lean["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(lean_tools.len(), 1, "lean list: {lean}");
-    assert_eq!(lean_tools[0]["name"], "mimir_state");
-    assert_eq!(lean["result"]["_meta"]["mimir/disclosure"], "core");
+    let standard_tools = standard["result"]["tools"].as_array().expect("tools array");
+    let standard_names: Vec<&str> = standard_tools
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert!(
+        standard_names.contains(&"mimir_state")
+            && standard_names.contains(&"graph_get")
+            && standard_names.contains(&"graph_status")
+            && standard_names.contains(&"meetings_get"),
+        "standard tools/list should expose all backed public tools: {standard}",
+    );
+    assert!(
+        !standard_names
+            .iter()
+            .any(|name| name.contains('.') || *name == "editor_state" || *name == "shell"),
+        "internal names must remain private: {standard}",
+    );
+    assert_eq!(standard["result"]["_meta"]["mimir/disclosure"], "public");
 
-    // …and includeAll exposes only the wider public catalog, with one name
-    // per tool and compact grouping metadata.
+    // Legacy includeAll: true remains accepted and matches standard tools/list.
     let all: Value = client
         .post(&url)
         .json(&json!({
@@ -565,6 +603,7 @@ async fn raw_jsonrpc_handshake_matches_the_mcp_contract() {
         .json()
         .await
         .expect("tools/list includeAll response");
+    assert_eq!(all["result"], standard["result"]);
     let all_tools = all["result"]["tools"].as_array().expect("tools array");
     let graph = all_tools
         .iter()
@@ -650,7 +689,7 @@ async fn raw_jsonrpc_handshake_matches_the_mcp_contract() {
 async fn mcp_http_rejects_remote_web_origins() {
     let server = TestServer::boot().await;
     let url = server.mcp_url();
-    let client = reqwest::Client::new();
+    let client = loopback_client();
     let payload = json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -709,7 +748,7 @@ async fn mimir_doctor_reports_connection_context_scopes_and_catalog() {
 #[tokio::test]
 async fn legacy_http_api_enforces_bearer_auth_and_maps_errors() {
     let server = TestServer::boot().await;
-    let client = reqwest::Client::new();
+    let client = loopback_client();
 
     // Missing and wrong tokens are rejected.
     let unauthorized = client
@@ -921,7 +960,7 @@ async fn malformed_tool_arguments_fail_the_cli_without_hurting_the_server() {
 
     // Raw JSON-RPC: tools/call without a tool name is a -32602 protocol error
     // riding HTTP 200 per MCP — never a 500.
-    let client = reqwest::Client::new();
+    let client = loopback_client();
     let nameless = client
         .post(&url)
         .json(&json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {} }))
@@ -978,7 +1017,7 @@ async fn unknown_tool_calls_name_the_tool_and_stay_inside_the_protocol() {
 
     // Unknown tool names are invalid request parameters, not tool execution
     // failures. The server returns a JSON-RPC error on HTTP 200.
-    let client = reqwest::Client::new();
+    let client = loopback_client();
     let response = client
         .post(&url)
         .json(&json!({

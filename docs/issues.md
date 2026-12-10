@@ -72,10 +72,13 @@ task scope.
   Neither establishes WebView behavior. The contract is in
   [Pi Graph references](agent-setup.md#pi-graph-references).
 
-- Antigravity status: verify working, completion, error, approvals, and repeated
-  prompts in the macOS app. The installed-CLI check verifies blocking reports
-  without terminal negotiation; scripted PTY tests cover the remaining states.
-  The contract is in [activities.md](activities.md#agent-status-signals).
+- Antigravity status and resume: verify working, completion, error, approvals,
+  repeated prompts, and exact `--conversation` resume (including app restart
+  and custom `statusLine` forwarding) in the macOS app. Installed-CLI PTY
+  checks verify blocking status reports and exact capture/resume without
+  editing `settings.json`; scripted PTY tests cover the remaining states.
+  Contracts are in [activities.md](activities.md#agent-status-signals) and
+  [agent-setup.md](agent-setup.md#connection).
 
 - Pi status: native macOS UI verification remains open for the working
   indicator, input dialogs, and repeated prompts after launch/resume. Native
@@ -164,11 +167,6 @@ task scope.
 - Editor document changes: native macOS verification needed for sidebar opens,
   key routing, close decisions, and restart recovery. Follow
   [Editor verification](editor-system.md#verification).
-
-- CLI entry path: `bin/mimir.mjs` compares `pathToFileURL(process.argv[1])`
-  against `import.meta.url` without resolving symlinks. A symlink (e.g.
-  `/tmp` vs `/private/tmp` on macOS) silently exits with status 0. Resolve both
-  paths before comparison.
 
 - Scribe notification repair: banner/RECORD behavior, repeated-call CPU, call
   transitions, and signed installed-app verification need real-app records.

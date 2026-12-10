@@ -55,29 +55,142 @@ pub fn install() -> Result<PathBuf, String> {
     install_builtin_skills()?;
     install_pi_extension()?;
     install_cli_modules_at(&directory)?;
+    install_executable_only_at(&directory)?;
+    Ok(directory)
+}
+
+#[cfg(test)]
+pub(crate) fn install_executable_at(directory: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(directory)
+        .map_err(|error| format!("Could not create Mimir CLI directory: {error}"))?;
+    install_cli_modules_at(directory)?;
+    install_executable_only_at(directory)?;
+    Ok(directory.to_path_buf())
+}
+
+const MIMIR_CLI_UNIX_WRAPPER: &str = r#"#!/bin/sh
+set -eu
+SELF="$0"
+HOPS=0
+while [ -L "$SELF" ] && [ "$HOPS" -lt 16 ]; do
+  DIR="$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)"
+  LINK="$(readlink "$SELF")"
+  case "$LINK" in
+    /*) SELF="$LINK" ;;
+    *) SELF="$DIR/$LINK" ;;
+  esac
+  HOPS=$((HOPS + 1))
+done
+DIR="$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)"
+NODE=""
+if command -v node >/dev/null 2>&1; then
+  NODE="$(command -v node)"
+else
+  HOME_DIR="${HOME:-}"
+  for candidate in \
+    /opt/homebrew/bin/node \
+    /usr/local/bin/node \
+    "$HOME_DIR/.volta/bin/node" \
+    "$HOME_DIR/.asdf/shims/node" \
+    "$HOME_DIR/.mise/shims/node" \
+    "$HOME_DIR/.nodenv/shims/node"
+  do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+      NODE="$candidate"
+      break
+    fi
+  done
+  if [ -z "$NODE" ] && [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR/.nvm/versions/node" ]; then
+    for candidate in "$HOME_DIR"/.nvm/versions/node/*/bin/node; do
+      if [ -x "$candidate" ]; then
+        NODE="$candidate"
+      fi
+    done
+  fi
+  if [ -z "$NODE" ] && [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR/.local/share/fnm/node-versions" ]; then
+    for candidate in "$HOME_DIR"/.local/share/fnm/node-versions/*/installation/bin/node; do
+      if [ -x "$candidate" ]; then
+        NODE="$candidate"
+      fi
+    done
+  fi
+fi
+if [ -z "$NODE" ]; then
+  echo "mimir requires Node.js, but 'node' was not found on PATH." >&2
+  exit 127
+fi
+exec "$NODE" "$DIR/mimir.mjs" "$@"
+"#;
+
+fn install_executable_only_at(directory: &Path) -> Result<(), String> {
+    let script = directory.join("mimir.mjs");
+    write_if_changed(&script, MIMIR_CLI_SOURCE.as_bytes())?;
 
     #[cfg(windows)]
     {
-        let script = directory.join("mimir.mjs");
-        write_if_changed(&script, MIMIR_CLI_SOURCE.as_bytes())?;
         let wrapper = directory.join("mimir.cmd");
         write_if_changed(&wrapper, b"@echo off\r\nnode \"%~dp0mimir.mjs\" %*\r\n")?;
-        Ok(directory)
+        Ok(())
     }
 
     #[cfg(not(windows))]
     {
         use std::os::unix::fs::PermissionsExt;
         let executable = directory.join("mimir");
-        write_if_changed(&executable, MIMIR_CLI_SOURCE.as_bytes())?;
+        write_if_changed(&executable, MIMIR_CLI_UNIX_WRAPPER.as_bytes())?;
         let mut permissions = fs::metadata(&executable)
             .map_err(|error| format!("Could not inspect installed mimir: {error}"))?
             .permissions();
         permissions.set_mode(0o755);
         fs::set_permissions(&executable, permissions)
             .map_err(|error| format!("Could not make mimir executable: {error}"))?;
-        Ok(directory)
+        Ok(())
     }
+}
+
+pub fn refresh_native_skills_on_startup() -> Result<(), String> {
+    let home = dirs::home_dir()
+        .ok_or_else(|| "Could not resolve the home directory for skills.".to_string())?;
+    refresh_native_skills_at(&home)
+}
+
+pub(crate) fn refresh_native_skills_at(home: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    let executable = home.join(".mimir").join("bin").join("mimir.cmd");
+    #[cfg(not(windows))]
+    let executable = home.join(".mimir").join("bin").join("mimir");
+
+    if !executable.is_file() {
+        return Ok(());
+    }
+    run_skills_refresh(&executable, home, None)?;
+    if home.join(".gemini").join("antigravity-cli").exists() {
+        run_skills_refresh(&executable, home, Some("antigravity"))?;
+    }
+    Ok(())
+}
+
+fn run_skills_refresh(executable: &Path, home: &Path, client: Option<&str>) -> Result<(), String> {
+    let mut command = std::process::Command::new(executable);
+    command.args(["skills", "refresh"]);
+    if let Some(client) = client {
+        command.args(["--client", client]);
+    }
+    command
+        .env("HOME", home)
+        .env("MIMIR_HOME", home.join(".mimir"));
+    let output = command
+        .output()
+        .map_err(|error| format!("Could not refresh Mimir native skills: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "Mimir native skill refresh failed.".into()
+        } else {
+            format!("Mimir native skill refresh failed: {stderr}")
+        });
+    }
+    Ok(())
 }
 
 fn install_cli_modules_at(directory: &Path) -> Result<(), String> {
@@ -398,6 +511,7 @@ mod tests {
         assert!(MIMIR_CLI_SOURCE.contains("command === 'agent'"));
         assert!(MIMIR_CLI_SOURCE.contains("command === 'run'"));
         assert!(MIMIR_CLI_SOURCE.contains("command === 'mcp-proxy'"));
+        assert!(MIMIR_CLI_SOURCE.contains("agy-statusline"));
         assert!(MIMIR_CLI_SOURCE.contains("includeAll"));
         assert!(MIMIR_SKILLS_SOURCE.contains("export async function findSkill"));
         assert!(MIMIR_SKILLS_SOURCE.contains("export async function prepareSkills"));
@@ -506,6 +620,7 @@ mod tests {
     #[test]
     fn embedded_pi_extension_registers_the_default_discovered_tools() {
         assert!(PI_EXTENSION_SOURCE.contains("\"tools/list\""));
+        assert!(PI_EXTENSION_SOURCE.contains("CORE_PI_TOOLS"));
         assert!(PI_EXTENSION_SOURCE.contains("pi.registerTool"));
         assert!(PI_EXTENSION_SOURCE.contains("startsWith(\"mimir_\")"));
         assert!(PI_EXTENSION_SOURCE.contains("\"tools/call\""));
@@ -516,5 +631,69 @@ mod tests {
             pi_extension_path_at(Path::new("/Users/mimir")),
             Path::new("/Users/mimir/.mimir/pi/mimir-tools.ts")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_wrapper_runs_directly_and_through_symlink_with_minimal_path() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let bin_dir = directory.path().join("bin");
+        install_executable_at(&bin_dir).unwrap();
+        assert!(bin_dir.join("mimir.mjs").is_file());
+        assert!(bin_dir.join("mimir").is_file());
+
+        let link_dir = directory.path().join("linked");
+        fs::create_dir_all(&link_dir).unwrap();
+        let link = link_dir.join("mimir");
+        symlink(bin_dir.join("mimir"), &link).unwrap();
+
+        let output = std::process::Command::new(&link)
+            .arg("--help")
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        if output.status.code() == Some(127)
+            && String::from_utf8_lossy(&output.stderr).contains("requires Node.js")
+        {
+            // Environment has no node installed at standard locations; skip.
+            return;
+        }
+        assert!(
+            output.status.success(),
+            "wrapper failed via symlink: stderr={}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(String::from_utf8_lossy(&output.stdout).contains("mimir tools"));
+    }
+
+    #[test]
+    fn startup_skill_refresh_projects_builtin_skills_without_creating_unused_antigravity_dir() {
+        let home = tempfile::tempdir().unwrap();
+        install_builtin_skills_at(home.path()).unwrap();
+        install_executable_at(&home.path().join(".mimir/bin")).unwrap();
+
+        let result = refresh_native_skills_at(home.path());
+        if let Err(ref error) = result {
+            if error.contains("requires Node.js") {
+                return;
+            }
+        }
+        result.unwrap();
+
+        assert!(home.path().join(".agents/skills/mimir/SKILL.md").is_file());
+        assert!(home
+            .path()
+            .join(".agents/skills/mimir-graph/SKILL.md")
+            .is_file());
+        assert!(!home.path().join(".gemini/antigravity-cli").exists());
+
+        fs::create_dir_all(home.path().join(".gemini/antigravity-cli")).unwrap();
+        refresh_native_skills_at(home.path()).unwrap();
+        assert!(home
+            .path()
+            .join(".gemini/antigravity-cli/skills/mimir/SKILL.md")
+            .is_file());
     }
 }

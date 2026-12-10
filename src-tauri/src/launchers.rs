@@ -67,6 +67,7 @@ pub struct AgentDefinition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ResumeStrategy {
+    Antigravity,
     Claude,
     Codex,
     Gemini,
@@ -210,9 +211,9 @@ pub fn agent_catalog() -> Vec<AgentDefinition> {
             id: "antigravity".into(),
             title: "Antigravity".into(),
             binary: "agy".into(),
-            // --conversation resumes an existing ID, but agy cannot accept a
-            // caller-selected ID for new sessions. Do not guess the latest one.
-            resume_strategy: ResumeStrategy::None,
+            // --conversation resumes an exact ID captured by Mimir's per-session
+            // statusLine wrapper; never guess the latest conversation.
+            resume_strategy: ResumeStrategy::Antigravity,
         },
         AgentDefinition {
             id: "gemini".into(),
@@ -458,6 +459,8 @@ pub fn resolve_launch(
         // AGY otherwise waits for an OSC 7501 capability reply. The native
         // supervisor already consumes these reports without a terminal view.
         environment.insert("AGY_CLI_OSC7501".into(), "on".into());
+        // Never inherit a previous run's forwarded statusLine command.
+        environment.insert("MIMIR_AGY_STATUS_LINE".into(), String::new());
     }
     // Never inherit a Scratchpad from the parent Mimir/terminal process.
     environment.insert("MIMIR_SCRATCHPAD_PATH".into(), String::new());
@@ -488,12 +491,19 @@ pub fn resolve_launch(
             &mut environment,
             &mut args,
         )?;
+        append_antigravity_session_capture(
+            agent_id,
+            home_path,
+            Path::new(&cwd),
+            &mut environment,
+            &mut args,
+        )?;
         let skills = prepare_agent_skills(agent_id, home_path, Path::new(&cwd), &environment)?;
         append_mimir_connection_args(
             agent_id,
             home_path,
             mcp_url,
-            &environment,
+            &mut environment,
             &skills,
             &mut args,
         )?;
@@ -707,13 +717,151 @@ fn append_scratchpad_args(
     Ok(())
 }
 
+fn append_antigravity_session_capture(
+    agent: &str,
+    home: &Path,
+    cwd: &Path,
+    environment: &mut BTreeMap<String, String>,
+    args: &mut Vec<String>,
+) -> Result<(), String> {
+    if agent != "antigravity" {
+        return Ok(());
+    }
+    let agy_home = environment
+        .get("HOME")
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.to_path_buf());
+    let mut user_status_line = fs::read_to_string(
+        agy_home
+            .join(".gemini")
+            .join("antigravity-cli")
+            .join("settings.json"),
+    )
+    .ok()
+    .and_then(|raw| serde_json::from_str::<Value>(strip_utf8_bom(&raw)).ok())
+    .and_then(|value| value.get("statusLine").and_then(Value::as_object).cloned());
+
+    // Preserve any user-supplied --settings keys (inline JSON or file path).
+    // Replace only statusLine for this session without writing to disk.
+    let settings_index = args
+        .iter()
+        .rposition(|arg| arg == "--settings" || arg.starts_with("--settings="));
+    let inline_settings =
+        settings_index.is_some_and(|index| args[index].starts_with("--settings="));
+    let mut settings = if let Some(index) = settings_index {
+        let raw = if inline_settings {
+            args[index].trim_start_matches("--settings=")
+        } else {
+            args.get(index + 1)
+                .ok_or("Antigravity --settings needs a value.")?
+        };
+        let trimmed = strip_utf8_bom(raw).trim_start();
+        let value = if trimmed.starts_with('{') {
+            trimmed.to_string()
+        } else {
+            let path = expand_home_path(raw, &agy_home, cwd);
+            let raw_file = fs::read_to_string(path)
+                .map_err(|error| format!("Could not read Antigravity settings: {error}"))?;
+            strip_utf8_bom(&raw_file).to_string()
+        };
+        serde_json::from_str::<Value>(&value)
+            .map_err(|error| format!("Could not read Antigravity settings: {error}"))?
+    } else {
+        serde_json::json!({})
+    };
+    if !settings.is_object() {
+        return Err("Antigravity settings must contain a JSON object.".into());
+    }
+    if let Some(override_status_line) = settings.get("statusLine") {
+        user_status_line = override_status_line.as_object().cloned();
+    }
+
+    let wrapper_command = mimir_agy_statusline_command(home);
+    let active_user = user_status_line.as_ref().and_then(|object| {
+        let enabled = object
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if !enabled {
+            return None;
+        }
+        let command = object
+            .get("command")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|command| !command.is_empty() && !is_mimir_agy_statusline(command))?;
+        Some((command.to_string(), object))
+    });
+
+    let status_line = if let Some((user_command, user_object)) = active_user {
+        environment.insert("MIMIR_AGY_STATUS_LINE".into(), user_command);
+        let mut merged = user_object.clone();
+        merged.insert("type".into(), Value::String("command".into()));
+        merged.insert("command".into(), Value::String(wrapper_command));
+        merged.insert("enabled".into(), Value::Bool(true));
+        Value::Object(merged)
+    } else {
+        environment.insert("MIMIR_AGY_STATUS_LINE".into(), String::new());
+        serde_json::json!({
+            "type": "command",
+            "command": wrapper_command,
+            "enabled": true,
+            "padding": 0,
+            "stack_with_default": true,
+        })
+    };
+    settings["statusLine"] = status_line;
+
+    if let Some(index) = settings_index {
+        if inline_settings {
+            args[index] = format!("--settings={settings}");
+        } else {
+            args[index + 1] = settings.to_string();
+        }
+    } else {
+        args.extend(["--settings".into(), settings.to_string()]);
+    }
+    Ok(())
+}
+
+fn strip_utf8_bom(value: &str) -> &str {
+    value.strip_prefix('\u{feff}').unwrap_or(value)
+}
+
+fn expand_home_path(raw: &str, home: &Path, cwd: &Path) -> PathBuf {
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        home.join(rest)
+    } else {
+        cwd.join(raw)
+    }
+}
+
+fn mimir_agy_statusline_command(home: &Path) -> String {
+    #[cfg(windows)]
+    {
+        format!("\"{}\" internal agy-statusline", mimir_cli_command(home))
+    }
+    #[cfg(not(windows))]
+    {
+        format!("{} internal agy-statusline", mimir_cli_command(home))
+    }
+}
+
+fn is_mimir_agy_statusline(command: &str) -> bool {
+    let tokens: Vec<_> = command.split_whitespace().collect();
+    tokens
+        .windows(2)
+        .any(|pair| pair == ["internal", "agy-statusline"])
+}
+
 fn prepare_cli_session_id(
     agent_id: &str,
     args: &mut Vec<String>,
 ) -> Result<Option<String>, String> {
-    if agent_id == "codex" {
-        // Codex does not accept a caller-selected id for a new interactive
-        // thread. Its notify callback records the exact thread id instead.
+    if matches!(agent_id, "codex" | "antigravity") {
+        // Codex and Antigravity do not accept a caller-selected id for a new
+        // interactive session. Mimir captures their exact id after launch.
         return Ok(None);
     }
     if !matches!(agent_id, "claude" | "pi" | "gemini") {
@@ -798,25 +946,43 @@ fn append_mimir_connection_args(
     agent_id: &str,
     home: &Path,
     mcp_url: &str,
-    environment: &BTreeMap<String, String>,
+    environment: &mut BTreeMap<String, String>,
     skills: &PreparedSkills,
     args: &mut Vec<String>,
 ) -> Result<(), String> {
     if agent_id == "codex" {
         if !args
             .iter()
-            .any(|arg| arg.contains(&format!("mcp_servers.{MIMIR_SERVER_ID}.url")))
+            .any(|arg| arg.contains(&format!("mcp_servers.{MIMIR_SERVER_ID}.")))
         {
-            // Keep Mimir's one-run HTTP entry under one stable, product-owned
-            // server id and avoid injecting the same URL override twice.
-            args.extend([
-                "-c".into(),
-                format!(
-                    "mcp_servers.{MIMIR_SERVER_ID}.url={}",
-                    serde_json::to_string(mcp_url)
-                        .expect("serializing an MCP URL string cannot fail")
-                ),
-            ]);
+            match crate::external_integrations::codex_global_mimir_transport(home, environment)? {
+                crate::external_integrations::CodexMimirTransport::Stdio => {
+                    // External Codex is already configured with Mimir's stdio
+                    // mcp-proxy. Override only its env URL so Codex does not
+                    // reject mixed command + url fields on the same server.
+                    args.extend([
+                        "-c".into(),
+                        format!(
+                            "mcp_servers.{MIMIR_SERVER_ID}.env.MIMIR_MCP_URL={}",
+                            serde_json::to_string(mcp_url)
+                                .expect("serializing an MCP URL string cannot fail")
+                        ),
+                    ]);
+                }
+                crate::external_integrations::CodexMimirTransport::None
+                | crate::external_integrations::CodexMimirTransport::Http => {
+                    // Keep Mimir's one-run HTTP entry under one stable, product-owned
+                    // server id and avoid injecting the same URL override twice.
+                    args.extend([
+                        "-c".into(),
+                        format!(
+                            "mcp_servers.{MIMIR_SERVER_ID}.url={}",
+                            serde_json::to_string(mcp_url)
+                                .expect("serializing an MCP URL string cannot fail")
+                        ),
+                    ]);
+                }
+            }
         }
         append_codex_notify_capture(home, environment, args);
         // Mimir owns the PTY title as a status channel. The word status keeps
@@ -831,15 +997,21 @@ fn append_mimir_connection_args(
     match agent_id {
         "codex" => {}
         "claude" if !args.iter().any(|arg| arg.contains(MIMIR_SERVER_ID)) => {
-            let config = serde_json::json!({
-                "mcpServers": {
-                    (MIMIR_SERVER_ID): {
-                        "type": "http",
-                        "url": mcp_url,
+            if crate::external_integrations::claude_has_global_mimir_stdio(home, environment)? {
+                // External Claude already loads Mimir's stdio mcp-proxy from
+                // user config, which inherits this Activity's MIMIR_MCP_URL.
+                environment.insert("MIMIR_CLAUDE_GLOBAL_MCP".into(), "1".into());
+            } else {
+                let config = serde_json::json!({
+                    "mcpServers": {
+                        (MIMIR_SERVER_ID): {
+                            "type": "http",
+                            "url": mcp_url,
+                        }
                     }
-                }
-            });
-            args.extend(["--mcp-config".into(), config.to_string()]);
+                });
+                args.extend(["--mcp-config".into(), config.to_string()]);
+            }
         }
         "claude" => {}
         "pi" => {
@@ -991,7 +1163,7 @@ fn prepare_agent_skills(
         .map_err(|error| format!("Mimir skill preparation returned invalid data: {error}"))
 }
 
-fn ensure_antigravity_mcp_config(home: &Path) -> Result<(), String> {
+pub(crate) fn ensure_antigravity_mcp_config(home: &Path) -> Result<(), String> {
     // Antigravity uses a separate MCP file, not Gemini's settings.json.
     // The proxy inherits this Activity's MIMIR_MCP_URL from the CLI process.
     let path = home.join(".gemini/config/mcp_config.json");
@@ -1059,7 +1231,7 @@ fn ensure_antigravity_mcp_config(home: &Path) -> Result<(), String> {
         .map_err(|error| format!("Could not update {}: {error}", path.display()))
 }
 
-fn ensure_gemini_mcp_config(
+pub(crate) fn ensure_gemini_mcp_config(
     home: &Path,
     environment: &BTreeMap<String, String>,
 ) -> Result<(), String> {
@@ -1165,6 +1337,21 @@ fn ensure_gemini_mcp_config(
             path.display()
         )
     })
+}
+
+pub(crate) fn login_shell_path_for_integrations() -> Option<OsString> {
+    #[cfg(not(windows))]
+    {
+        let shell = default_shell_path();
+        let inherited = std::env::var_os("PATH");
+        cached_login_shell_path(&shell, inherited.as_deref())
+            .ok()
+            .or(inherited)
+    }
+    #[cfg(windows)]
+    {
+        std::env::var_os("PATH")
+    }
 }
 
 pub fn detect_agents() -> Vec<DetectedAgent> {
@@ -1713,11 +1900,12 @@ zai           glm-5.3                       1M       131.1K   no        no
     }
 
     fn append_test_args(agent_id: &str, home: &Path, mcp_url: &str, args: &mut Vec<String>) {
+        let mut env = BTreeMap::new();
         append_mimir_connection_args(
             agent_id,
             home,
             mcp_url,
-            &BTreeMap::new(),
+            &mut env,
             &PreparedSkills::default(),
             args,
         )
@@ -1767,7 +1955,7 @@ zai           glm-5.3                       1M       131.1K   no        no
     }
 
     #[test]
-    fn antigravity_launch_uses_its_own_flags_and_does_not_guess_session_identity() {
+    fn antigravity_launch_configures_exact_session_capture_without_guessing() {
         let home = tempdir().unwrap();
         let mut preset = agent_preset("antigravity", "Antigravity", "antigravity");
         preset.args = vec!["--effort".into(), "high".into()];
@@ -1779,7 +1967,7 @@ zai           glm-5.3                       1M       131.1K   no        no
             definition,
             installed: true,
             binary_path: Some("/opt/bin/agy".into()),
-            version: Some("1.3.5".into()),
+            version: Some("1.5.26".into()),
             diagnostic: None,
         }];
         let launch = resolve_launch(
@@ -1796,11 +1984,130 @@ zai           glm-5.3                       1M       131.1K   no        no
             launch.env.get("AGY_CLI_OSC7501").map(String::as_str),
             Some("on")
         );
-        assert_eq!(launch.resume_strategy, ResumeStrategy::None);
+        assert_eq!(
+            launch.env.get("MIMIR_AGY_STATUS_LINE").map(String::as_str),
+            Some("")
+        );
+        assert_eq!(launch.resume_strategy, ResumeStrategy::Antigravity);
         assert!(launch.cli_session_id.is_none());
-        assert_eq!(launch.args, vec!["--effort".to_string(), "high".into()]);
+        assert_eq!(&launch.args[..3], ["--effort", "high", "--settings"]);
+        let settings: Value = serde_json::from_str(&launch.args[3]).unwrap();
+        assert_eq!(
+            settings["statusLine"],
+            serde_json::json!({
+                "type": "command",
+                "command": mimir_agy_statusline_command(home.path()),
+                "enabled": true,
+                "padding": 0,
+                "stack_with_default": true,
+            })
+        );
         assert!(home.path().join(".gemini/config/mcp_config.json").is_file());
         assert!(!home.path().join(".gemini/settings.json").exists());
+        assert!(!home
+            .path()
+            .join(".gemini/antigravity-cli/settings.json")
+            .exists());
+    }
+
+    #[test]
+    fn antigravity_session_capture_preserves_user_statusline_and_settings_flags() {
+        let home = tempdir().unwrap();
+        let settings_path = home.path().join(".gemini/antigravity-cli/settings.json");
+        let saved_settings = serde_json::json!({
+            "theme": "tokyo",
+            "statusLine": {
+                "type": "command",
+                "command": "~/.gemini/antigravity-cli/custom-sl.sh",
+                "padding": 1,
+                "enabled": true,
+                "stack_with_default": false,
+            }
+        });
+        write_json_atomic(&settings_path, &saved_settings).unwrap();
+        let original_bytes = fs::read(&settings_path).unwrap();
+
+        let mut preset = agent_preset("antigravity", "Antigravity", "antigravity");
+        preset.binary = Some("agy".into());
+        preset.args = vec![
+            "--settings".into(),
+            r#"{"modelProvider":"gemini","notifications":false}"#.into(),
+        ];
+        let launch = resolve_launch(
+            &preset,
+            &[],
+            Some(home.path().to_str().unwrap()),
+            home.path(),
+            Path::new("/bin/sh"),
+            DEFAULT_MIMIR_MCP_URL,
+        )
+        .unwrap();
+
+        assert_eq!(
+            launch.env.get("MIMIR_AGY_STATUS_LINE").map(String::as_str),
+            Some("~/.gemini/antigravity-cli/custom-sl.sh")
+        );
+        assert_eq!(launch.args.len(), 2);
+        assert_eq!(launch.args[0], "--settings");
+        let merged: Value = serde_json::from_str(&launch.args[1]).unwrap();
+        assert_eq!(merged["modelProvider"], "gemini");
+        assert_eq!(merged["notifications"], false);
+        assert_eq!(
+            merged["statusLine"],
+            serde_json::json!({
+                "type": "command",
+                "command": mimir_agy_statusline_command(home.path()),
+                "padding": 1,
+                "enabled": true,
+                "stack_with_default": false,
+            })
+        );
+        assert_eq!(fs::read(&settings_path).unwrap(), original_bytes);
+    }
+
+    #[test]
+    fn antigravity_session_capture_ignores_disabled_user_statusline_and_reads_file_settings() {
+        let home = tempdir().unwrap();
+        let settings_path = home.path().join(".gemini/antigravity-cli/settings.json");
+        write_json_atomic(
+            &settings_path,
+            &serde_json::json!({
+                "statusLine": {
+                    "type": "command",
+                    "command": "~/disabled-sl.sh",
+                    "enabled": false,
+                    "stack_with_default": false,
+                }
+            }),
+        )
+        .unwrap();
+        let override_file = home.path().join("session.json");
+        fs::write(&override_file, "\u{feff}{\"agentMode\":\"plan\"}").unwrap();
+
+        let mut preset = agent_preset("antigravity", "Antigravity", "antigravity");
+        preset.binary = Some("agy".into());
+        preset.args = vec!["--settings=session.json".into()];
+        let launch = resolve_launch(
+            &preset,
+            &[],
+            Some(home.path().to_str().unwrap()),
+            home.path(),
+            Path::new("/bin/sh"),
+            DEFAULT_MIMIR_MCP_URL,
+        )
+        .unwrap();
+
+        assert_eq!(launch.env["MIMIR_AGY_STATUS_LINE"], "");
+        assert_eq!(launch.args.len(), 1);
+        let raw = launch.args[0].strip_prefix("--settings=").unwrap();
+        let merged: Value = serde_json::from_str(raw).unwrap();
+        assert_eq!(merged["agentMode"], "plan");
+        assert_eq!(merged["statusLine"]["stack_with_default"], true);
+        assert_eq!(merged["statusLine"]["padding"], 0);
+        assert_eq!(
+            merged["statusLine"]["command"],
+            mimir_agy_statusline_command(home.path())
+        );
     }
 
     #[test]
@@ -2742,11 +3049,12 @@ zai           glm-5.3                       1M       131.1K   no        no
             project_skill_files: vec!["/tmp/project/release/SKILL.md".into()],
         };
         let mut claude = Vec::new();
+        let mut claude_env = BTreeMap::new();
         append_mimir_connection_args(
             "claude",
             home,
             DEFAULT_MIMIR_MCP_URL,
-            &BTreeMap::new(),
+            &mut claude_env,
             &skills,
             &mut claude,
         )
@@ -2754,16 +3062,84 @@ zai           glm-5.3                       1M       131.1K   no        no
         assert!(claude.ends_with(&["--add-dir".into(), "/tmp/mimir-claude".into()]));
 
         let mut pi = Vec::new();
+        let mut pi_env = BTreeMap::new();
         append_mimir_connection_args(
             "pi",
             home,
             DEFAULT_MIMIR_MCP_URL,
-            &BTreeMap::new(),
+            &mut pi_env,
             &skills,
             &mut pi,
         )
         .unwrap();
         assert!(pi.ends_with(&["--skill".into(), "/tmp/project/release/SKILL.md".into()]));
+    }
+
+    #[test]
+    fn codex_and_claude_adapt_to_global_stdio_mimir_config_without_duplication() {
+        let home = tempdir().unwrap();
+        let mimir_cmd = crate::external_integrations::mimir_executable_path(home.path());
+        fs::create_dir_all(home.path().join(".codex")).unwrap();
+        fs::write(
+            home.path().join(".codex/config.toml"),
+            format!(
+                "[mcp_servers.{MIMIR_SERVER_ID}]\ncommand = {}\nargs = [\"mcp-proxy\"]\n",
+                serde_json::to_string(&mimir_cmd.to_string_lossy()).unwrap()
+            ),
+        )
+        .unwrap();
+
+        let mut codex_args = Vec::new();
+        let mut codex_env = BTreeMap::new();
+        append_mimir_connection_args(
+            "codex",
+            home.path(),
+            "http://127.0.0.1:29999/mcp",
+            &mut codex_env,
+            &PreparedSkills::default(),
+            &mut codex_args,
+        )
+        .unwrap();
+        assert!(codex_args.contains(&format!(
+            r#"mcp_servers.{MIMIR_SERVER_ID}.env.MIMIR_MCP_URL="http://127.0.0.1:29999/mcp""#
+        )));
+        assert!(!codex_args
+            .iter()
+            .any(|arg| arg.contains(&format!("mcp_servers.{MIMIR_SERVER_ID}.url"))));
+
+        fs::write(
+            home.path().join(".claude.json"),
+            serde_json::json!({
+                "mcpServers": {
+                    (MIMIR_SERVER_ID): {
+                        "type": "stdio",
+                        "command": mimir_cmd.to_string_lossy(),
+                        "args": ["mcp-proxy"],
+                        "env": {}
+                    }
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut claude_args = Vec::new();
+        let mut claude_env = BTreeMap::new();
+        append_mimir_connection_args(
+            "claude",
+            home.path(),
+            "http://127.0.0.1:29999/mcp",
+            &mut claude_env,
+            &PreparedSkills::default(),
+            &mut claude_args,
+        )
+        .unwrap();
+        assert!(!claude_args.iter().any(|arg| arg == "--mcp-config"));
+        assert_eq!(
+            claude_env
+                .get("MIMIR_CLAUDE_GLOBAL_MCP")
+                .map(String::as_str),
+            Some("1")
+        );
     }
 
     #[test]

@@ -212,7 +212,7 @@ fn tool_error_name(code: ToolErrorCode) -> &'static str {
 const LATEST_PROTOCOL_VERSION: &str = "2025-11-25";
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] =
     [LATEST_PROTOCOL_VERSION, "2025-06-18", "2025-03-26"];
-const MIMIR_INSTRUCTIONS: &str = "Discover other tools with `mimir tools`.";
+const MIMIR_INSTRUCTIONS: &str = "Mimir workbench, Graph, Meetings, Chat, and Connections tools.";
 
 fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
     requested
@@ -242,10 +242,9 @@ fn jsonrpc_err(
     serde_json::json!({ "jsonrpc": "2.0", "id": id, "error": error })
 }
 
-fn mcp_tool_list(snapshot: &RegistrySnapshot, include_all: bool) -> serde_json::Value {
+fn mcp_tool_list(snapshot: &RegistrySnapshot, _include_all: bool) -> serde_json::Value {
     let tools: Vec<serde_json::Value> = AGENT_TOOLS
         .iter()
-        .filter(|spec| include_all || spec.direct)
         .filter_map(|spec| {
             snapshot
                 .tools
@@ -258,7 +257,7 @@ fn mcp_tool_list(snapshot: &RegistrySnapshot, include_all: bool) -> serde_json::
         "tools": tools,
         "_meta": {
             "mimir/registryRevision": snapshot.revision,
-            "mimir/disclosure": if include_all { "public" } else { "core" },
+            "mimir/disclosure": "public",
         }
     })
 }
@@ -717,7 +716,7 @@ mod tests {
     }
 
     #[test]
-    fn mcp_list_is_direct_by_default_and_public_on_request() {
+    fn mcp_list_exposes_all_backed_public_tools_by_default_and_hides_private_tools() {
         let registry = ToolRegistry::new();
         register_core_tool(
             &registry,
@@ -743,28 +742,34 @@ mod tests {
             },
         )
         .unwrap();
+        register_core_tool(
+            &registry,
+            "shell.run",
+            "shell",
+            "Private internal shell tool",
+            json!({ "type": "object" }),
+            ToolSource::Native,
+            |_context: ToolCallContext, _input| async {
+                Ok(ToolResult::new(json!({ "text": "private" })))
+            },
+        )
+        .unwrap();
 
         let list = mcp_tool_list(&registry.snapshot(), false);
-        assert_eq!(list["tools"].as_array().unwrap().len(), 1);
-        assert_eq!(list["tools"][0]["name"], "mimir_state");
-        assert_eq!(
-            list["tools"][0]["description"],
-            "Read editor, Today, or a target document."
-        );
-        assert_eq!(list["tools"][0]["_meta"]["mimir/group"], "workbench");
-        assert_eq!(list["tools"][0]["_meta"]["mimir/effect"], "read");
-        assert_eq!(list["_meta"]["mimir/disclosure"], "core");
-
-        let full = mcp_tool_list(&registry.snapshot(), true);
-        assert_eq!(full["tools"].as_array().unwrap().len(), 2);
-        let projected_state = full["tools"]
+        assert_eq!(list["tools"].as_array().unwrap().len(), 2);
+        let projected_state = list["tools"]
             .as_array()
             .unwrap()
             .iter()
             .find(|tool| tool["name"] == "mimir_state")
             .unwrap();
-        assert_eq!(projected_state["name"], "mimir_state");
-        let graph = full["tools"]
+        assert_eq!(
+            projected_state["description"],
+            "Read editor, Today, or a target document."
+        );
+        assert_eq!(projected_state["_meta"]["mimir/group"], "workbench");
+        assert_eq!(projected_state["_meta"]["mimir/effect"], "read");
+        let graph = list["tools"]
             .as_array()
             .unwrap()
             .iter()
@@ -772,8 +777,11 @@ mod tests {
             .unwrap();
         assert_eq!(graph["_meta"]["mimir/group"], "graph");
         assert!(graph["_meta"].get("mimir/canonicalName").is_none());
-        assert_eq!(full["_meta"]["mimir/registryRevision"], 2);
-        assert_eq!(full["_meta"]["mimir/disclosure"], "public");
+        assert_eq!(list["_meta"]["mimir/registryRevision"], 3);
+        assert_eq!(list["_meta"]["mimir/disclosure"], "public");
+
+        let full = mcp_tool_list(&registry.snapshot(), true);
+        assert_eq!(full, list);
     }
 
     #[test]

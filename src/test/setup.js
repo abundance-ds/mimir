@@ -104,6 +104,8 @@ const VALID_TAURI_COMMANDS = new Set([
   'tracker_context_update', 'tracker_classification_progress', 'tracker_classify_now',
   'tracker_project_rules', 'tracker_project_edit', 'tracker_project_undo', 'tracker_correct_activity', 'tracker_undo_correction',
   // canonical dynamic tool providers
+  'external_integrations_status', 'external_cli_install', 'external_cli_uninstall',
+  'external_client_connect', 'external_client_disconnect',
   'tool_server_start', 'tool_server_stop', 'tool_server_status', 'tool_call_response',
   'tool_registry_snapshot', 'tool_registry_list', 'tool_registry_call',
   'tool_ui_provider_reconcile', 'tool_ui_provider_unregister',

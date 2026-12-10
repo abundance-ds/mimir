@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { accessSync, constants as fsConstants, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { delimiter, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   addSkill,
   findSkill,
@@ -125,6 +126,13 @@ export async function main() {
     await recordCodexSessionBinding(args.slice(1))
     return
   }
+  if (command === 'internal' && args[0] === 'agy-statusline') {
+    const result = await handleAntigravityStatusLine(readFileSync(0, 'utf8'))
+    if (result.stdout) process.stdout.write(result.stdout)
+    if (result.stderr) process.stderr.write(result.stderr)
+    if (result.status) process.exitCode = result.status
+    return
+  }
   console.error(`Unknown command: ${command}`)
   console.error(helpText())
   process.exit(2)
@@ -144,27 +152,7 @@ export async function recordCodexSessionBinding(args, env = process.env) {
     env.MIMIR_SESSION_BINDINGS_DIR
       || join(homedir(), '.mimir', 'session-bindings'),
   )
-  await mkdir(directory, { recursive: true, mode: 0o700 })
-  const path = join(directory, `${runId}.json`)
-  const temporary = join(directory, `.${runId}.${process.pid}.tmp`)
-  const binding = `${JSON.stringify({ activityId, runId, cliSessionId })}\n`
-  await writeFile(temporary, binding, { encoding: 'utf8', mode: 0o600 })
-  try {
-    await rename(temporary, path)
-  } catch (error) {
-    const existing = await readFile(path, 'utf8')
-      .then(JSON.parse)
-      .catch(() => null)
-    if (
-      existing?.activityId !== activityId
-      || existing?.runId !== runId
-      || existing?.cliSessionId !== cliSessionId
-    ) {
-      await rm(temporary, { force: true })
-      throw error
-    }
-    await rm(temporary, { force: true })
-  }
+  await writeSessionBinding({ activityId, runId, cliSessionId, directory })
 
   const forwardIndex = args.indexOf('--forward-json')
   if (forwardIndex >= 0 && forwardIndex + 1 < args.length - 1) {
@@ -180,6 +168,122 @@ export async function recordCodexSessionBinding(args, env = process.env) {
       child.unref()
     }
   }
+}
+
+export async function handleAntigravityStatusLine(
+  input,
+  env = process.env,
+  cwd = process.cwd(),
+) {
+  const raw = typeof input === 'string' ? input : ''
+  try {
+    const payload = raw.trim() ? JSON.parse(raw) : {}
+    const activityId = String(env.MIMIR_ACTIVITY_ID || '').trim()
+    const runId = String(env.MIMIR_ACTIVITY_RUN_ID || '').trim()
+    const cliSessionId = String(
+      payload?.conversation_id || payload?.session_id || '',
+    ).trim()
+    if (activityId && isUuid(runId) && isUuid(cliSessionId)) {
+      const directory = String(
+        env.MIMIR_SESSION_BINDINGS_DIR
+          || join(homedir(), '.mimir', 'session-bindings'),
+      )
+      await writeSessionBinding({
+        activityId,
+        runId,
+        cliSessionId,
+        directory,
+        skipIfUnchanged: true,
+        allowReplace: true,
+      })
+    }
+  } catch {
+    // Malformed payloads or binding I/O errors must never break the status line.
+  }
+
+  const forward = String(env.MIMIR_AGY_STATUS_LINE || '').trim()
+  if (!forward || isMimirAgyStatusLineCommand(forward)) {
+    return { stdout: '', stderr: '', status: 0 }
+  }
+
+  const forwardedEnv = { ...env }
+  delete forwardedEnv.MIMIR_AGY_STATUS_LINE
+  const command = process.platform === 'win32'
+    ? expandLeadingHome(forward, homedir())
+    : forward
+  const result = spawnSync(command, {
+    shell: true,
+    cwd,
+    env: forwardedEnv,
+    input: raw,
+    encoding: 'utf8',
+    timeout: 4500,
+    maxBuffer: 2 * 1024 * 1024,
+  })
+  return {
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
+    status: result.error ? 1 : (result.status ?? 0),
+  }
+}
+
+async function writeSessionBinding({
+  activityId,
+  runId,
+  cliSessionId,
+  directory,
+  skipIfUnchanged = false,
+  allowReplace = false,
+}) {
+  const path = join(directory, `${runId}.json`)
+  if (skipIfUnchanged) {
+    const existing = await readFile(path, 'utf8')
+      .then(JSON.parse)
+      .catch(() => null)
+    if (
+      existing?.activityId === activityId
+      && existing?.runId === runId
+      && existing?.cliSessionId === cliSessionId
+    ) {
+      return
+    }
+  }
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  const temporary = join(directory, `.${runId}.${process.pid}.tmp`)
+  const binding = `${JSON.stringify({ activityId, runId, cliSessionId })}\n`
+  await writeFile(temporary, binding, { encoding: 'utf8', mode: 0o600 })
+  try {
+    await rename(temporary, path)
+  } catch (error) {
+    if (allowReplace) {
+      await rm(temporary, { force: true })
+      await writeFile(path, binding, { encoding: 'utf8', mode: 0o600 })
+      return
+    }
+    const existing = await readFile(path, 'utf8')
+      .then(JSON.parse)
+      .catch(() => null)
+    if (
+      existing?.activityId !== activityId
+      || existing?.runId !== runId
+      || existing?.cliSessionId !== cliSessionId
+    ) {
+      await rm(temporary, { force: true })
+      throw error
+    }
+    await rm(temporary, { force: true })
+  }
+}
+
+function isMimirAgyStatusLineCommand(command) {
+  return /\binternal\s+agy-statusline\b/.test(command)
+}
+
+function expandLeadingHome(command, home) {
+  if (command.startsWith('~/') || command.startsWith('~\\')) {
+    return join(home, command.slice(2))
+  }
+  return command
 }
 
 function isUuid(value) {
@@ -223,9 +327,25 @@ export async function skillsCommand(args) {
     return
   }
   if (args[0] === 'refresh') {
-    assertKnownFlags(args.slice(1), [])
+    const refreshArgs = args.slice(1)
+    let client = ''
+    for (let index = 0; index < refreshArgs.length; index += 1) {
+      const value = refreshArgs[index]
+      if (value === '--client') {
+        client = String(refreshArgs[++index] || '').trim()
+        if (!client) throw new Error('--client requires a client name.')
+      } else if (value.startsWith('--client=')) {
+        client = value.slice('--client='.length).trim()
+        if (!client) throw new Error('--client requires a client name.')
+      } else {
+        throw new Error(`Unknown option: ${value}`)
+      }
+    }
     const diagnostics = []
-    const result = await refreshNativeSkills({ diagnostics })
+    const result = await refreshNativeSkills({
+      diagnostics,
+      ...(client ? { client } : {}),
+    })
     printSkillDiagnostics(result.diagnostics)
     console.log(`Skills ready: ${result.count}\nPath: ${result.root}`)
     return
@@ -605,7 +725,10 @@ async function notify(method, params, options = {}) {
 }
 
 async function rpcRequest(method, params, options) {
-  const endpoint = options.endpoint || mcpEndpoint()
+  if (isMcpDisabled(options.env || process.env)) {
+    throw new Error('Mimir MCP is disabled for this session.')
+  }
+  const endpoint = options.endpoint || mcpEndpoint(options.env || process.env)
   const safeEndpoint = displayEndpoint(endpoint, options.verbose)
   const id = options.notification ? undefined : `${Date.now()}-${Math.random().toString(36).slice(2)}`
   const timeout = Number.isFinite(options.timeout) ? options.timeout : REQUEST_TIMEOUT_MS
@@ -668,6 +791,7 @@ export async function runMcpProxy({
   output = process.stdout,
   endpoint = mcpEndpoint(),
   fetchImpl = fetch,
+  env = process.env,
 } = {}) {
   const { createInterface } = await import('node:readline')
   let protocolVersion
@@ -676,6 +800,9 @@ export async function runMcpProxy({
   const lines = createInterface({ input, crlfDelay: Infinity })
   async function forward(message) {
     try {
+      if (isMcpDisabled(env)) {
+        throw new Error('Mimir MCP is disabled for this session.')
+      }
       const response = await fetchImpl(endpoint, {
         method: 'POST',
         headers: {
@@ -753,26 +880,28 @@ async function parseMcpResponse(response) {
   return JSON.parse(data)
 }
 
-export async function runDoctor({ verbose = false } = {}) {
-  const endpoint = mcpEndpoint()
+export async function runDoctor({ verbose = false, env = process.env, home = homedir() } = {}) {
+  const endpoint = mcpEndpoint(env)
   const initialized = await request('initialize', {
     protocolVersion: '2025-11-25',
     capabilities: {},
     clientInfo: { name: 'mimir-cli', version: '0.1.0' },
-  }, { endpoint, verbose, doctor: true })
+  }, { endpoint, verbose, doctor: true, env })
   const protocolVersion = initialized?.protocolVersion
   await notify('notifications/initialized', {}, {
     endpoint,
     verbose,
     protocolVersion,
     doctor: true,
+    env,
   })
-  await request('ping', {}, { endpoint, verbose, protocolVersion, doctor: true })
+  await request('ping', {}, { endpoint, verbose, protocolVersion, doctor: true, env })
   const diagnostics = await request('mimir/doctor', {}, {
     endpoint,
     verbose,
     protocolVersion,
     doctor: true,
+    env,
   })
   const scopes = Array.isArray(diagnostics?.scopes)
     ? [...new Set(diagnostics.scopes
@@ -783,6 +912,7 @@ export async function runDoctor({ verbose = false } = {}) {
   const connectionDiagnostics = diagnostics?.connectionDiagnostics || {}
   const connectionErrors = Object.values(connectionDiagnostics)
     .filter(value => value && typeof value === 'object' && value.status === 'error')
+  const external = inspectExternalSetup(env, home)
   return {
     ok: diagnostics?.graphOk !== false && connectionErrors.length === 0,
     verbose,
@@ -795,6 +925,7 @@ export async function runDoctor({ verbose = false } = {}) {
     registryRevision: diagnostics?.registryRevision,
     connections: diagnostics?.connections || {},
     connectionDiagnostics,
+    external,
     ...(diagnostics?.graphError ? { graphError: diagnostics.graphError } : {}),
   }
 }
@@ -818,16 +949,152 @@ export function formatDoctor(report) {
     `Connection tools ${connectionTools.length ? connectionTools.join(', ') : 'none'}`,
     `Tools      ${report.tools}`,
   ]
+  if (report.verbose && report.external) {
+    const cli = report.external.cli
+    const cliSummary = cli.path ? `${cli.status} (${cli.path})` : cli.status
+    const clients = Object.entries(report.external.clients || {})
+      .map(([name, status]) => `${name}=${status}`)
+      .join(', ')
+    lines.push(`CLI PATH   ${cliSummary}`)
+    if (clients) lines.push(`External   ${clients}`)
+  }
   if (report.graphError) lines.push(`Graph      ${report.graphError}`)
   if (connectionErrors.length) lines.push(`Connection errors ${connectionErrors.join('; ')}`)
   return lines.join('\n')
 }
 
-function mcpEndpoint() {
-  const endpoint = process.env.MIMIR_MCP_URL || FALLBACK_URL
+export function inspectExternalSetup(env = process.env, home = homedir()) {
+  const binName = process.platform === 'win32' ? 'mimir.cmd' : 'mimir'
+  const expected = join(home, '.mimir', 'bin', binName)
+  const expectedReal = safeRealpath(expected)
+  const expectedDirReal = safeRealpath(join(home, '.mimir', 'bin'))
+  let cli = { status: 'not_installed', path: null }
+  for (const rawDir of String(env?.PATH || '').split(delimiter)) {
+    const dir = rawDir.trim()
+    if (!dir) continue
+    if (safeRealpath(dir) === expectedDirReal) {
+      cli = { status: 'installed_path', path: expected }
+      break
+    }
+    const candidate = join(dir, binName)
+    let stat
+    try {
+      stat = lstatSync(candidate)
+    } catch {
+      continue
+    }
+    if (stat.isSymbolicLink() && safeRealpath(candidate) === expectedReal) {
+      cli = { status: 'installed_symlink', path: candidate }
+      break
+    }
+    if (isExecutableFile(candidate)) {
+      cli = { status: 'conflict', path: candidate }
+      break
+    }
+  }
+
+  return {
+    cli,
+    clients: {
+      codex: inspectCodexExternal(home, env, expectedReal),
+      claude: inspectJsonExternal(
+        env?.CLAUDE_CONFIG_DIR ? join(env.CLAUDE_CONFIG_DIR, '.claude.json') : join(home, '.claude.json'),
+        expectedReal,
+      ),
+      gemini: inspectJsonExternal(
+        join(env?.GEMINI_CLI_HOME ? join(env.GEMINI_CLI_HOME, '.gemini') : join(home, '.gemini'), 'settings.json'),
+        expectedReal,
+        { checkExcluded: true },
+      ),
+      antigravity: inspectJsonExternal(
+        join(home, '.gemini', 'config', 'mcp_config.json'),
+        expectedReal,
+        { checkDisabled: true },
+      ),
+    },
+  }
+}
+
+function safeRealpath(filePath) {
+  try {
+    return realpathSync(filePath)
+  } catch {
+    return resolve(filePath)
+  }
+}
+
+function isExecutableFile(filePath) {
+  try {
+    accessSync(filePath, process.platform === 'win32' ? fsConstants.F_OK : fsConstants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function inspectCodexExternal(home, env, expectedReal) {
+  const path = join(env?.CODEX_HOME || join(home, '.codex'), 'config.toml')
+  let raw
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch (error) {
+    return error?.code === 'ENOENT' ? 'not_configured' : 'conflict'
+  }
+  const sectionMatch = raw.match(/\[mcp_servers\.mimir_workbench\]([\s\S]*?)(?:\n\[|$)/)
+  if (!sectionMatch) return 'not_configured'
+  const body = sectionMatch[1]
+  if (/^\s*enabled\s*=\s*false\b/m.test(body)) return 'conflict'
+  if (/^\s*url\s*=/m.test(body)) return 'conflict'
+  const cmdMatch = body.match(/^\s*command\s*=\s*"([^"]+)"/m)
+  const hasProxy = /^\s*args\s*=\s*\[\s*"mcp-proxy"\s*\]/m.test(body)
+  return cmdMatch && hasProxy && safeRealpath(cmdMatch[1]) === expectedReal
+    ? 'ready'
+    : 'conflict'
+}
+
+function inspectJsonExternal(path, expectedReal, options = {}) {
+  let raw
+  try {
+    raw = readFileSync(path, 'utf8')
+  } catch (error) {
+    return error?.code === 'ENOENT' ? 'not_configured' : 'conflict'
+  }
+  if (!raw.trim()) return 'not_configured'
+  let parsed
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    return 'conflict'
+  }
+  if (
+    options.checkExcluded
+    && Array.isArray(parsed?.mcp?.excluded)
+    && parsed.mcp.excluded.includes('mimir_workbench')
+  ) {
+    return 'conflict'
+  }
+  const entry = parsed?.mcpServers?.mimir_workbench
+  if (!entry) return 'not_configured'
+  if (options.checkDisabled && entry.disabled === true) return 'conflict'
+  const args = entry.args
+  const matchesProxy = Array.isArray(args) && args.length === 1 && args[0] === 'mcp-proxy'
+  const matchesCommand = typeof entry.command === 'string' && safeRealpath(entry.command) === expectedReal
+  const hasUrl = entry.url !== undefined
+  return matchesProxy && matchesCommand && !hasUrl ? 'ready' : 'conflict'
+}
+
+function isMcpDisabled(env = process.env) {
+  const value = String(env?.MIMIR_MCP_DISABLED || '').trim().toLowerCase()
+  return value === '1' || value === 'true' || value === 'yes'
+}
+
+export function mcpEndpoint(env = process.env, cwd = process.cwd()) {
+  const raw = String(env?.MIMIR_MCP_URL || '').trim()
+  const unexpanded = /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?$/.test(raw)
+  const endpoint = (!raw || unexpanded) ? FALLBACK_URL : raw
   try {
     const url = new URL(endpoint)
-    if (!url.searchParams.has('cwd')) url.searchParams.set('cwd', process.cwd())
+    if (!url.searchParams.has('cwd')) url.searchParams.set('cwd', cwd)
     return url.toString()
   } catch {
     return endpoint
@@ -1087,10 +1354,17 @@ function assertKnownFlags(args, allowed) {
   if (unknown) throw new Error(`Unknown option: ${unknown}`)
 }
 
-const invokedAsScript = process.argv[1]
-  && import.meta.url === pathToFileURL(process.argv[1]).href
+function isInvokedAsScript(argvPath) {
+  if (!argvPath) return false
+  if (import.meta.url === pathToFileURL(argvPath).href) return true
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(argvPath)
+  } catch {
+    return false
+  }
+}
 
-if (invokedAsScript) {
+if (isInvokedAsScript(process.argv[1])) {
   main().catch((error) => {
     console.error(error.message || String(error))
     process.exit(1)

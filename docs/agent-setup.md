@@ -38,14 +38,41 @@ connection while preserving unrelated client configuration:
 
 | Client | Connection |
 |---|---|
-| Codex | one-run `mcp_servers.mimir_workbench.url` override |
-| Claude | inline `mimir_workbench` HTTP definition |
-| Pi | installed Mimir extension |
+| Codex | one-run `mcp_servers.mimir_workbench.url` override (or `env.MIMIR_MCP_URL` when global stdio `mimir_workbench` is configured) |
+| Claude | inline `mimir_workbench` HTTP definition (omitted when global stdio `mimir_workbench` is configured, so its proxy inherits `MIMIR_MCP_URL`) |
+| Pi | installed Mimir extension (core 4 tools + `@g:` and `@path`) |
 | Gemini | owned `mimir_workbench` stdio-proxy setting |
 | Antigravity | owned stdio-proxy entry in `~/.gemini/config/mcp_config.json` |
 
 A conflicting unrelated entry with the same name is an error. Resume uses the
-exact recorded session and launch policy, never an implicit “latest” session.
+exact recorded session and launch policy, never an implicit “latest” session,
+and refreshes Mimir's own Codex/Claude MCP flags if external setup changed.
+
+## External setup
+
+`Settings > CLI tools` (**Use outside Mimir**) provides explicit opt-in setup
+for terminals and agents started outside Mimir without silent edits to global
+configuration:
+
+- **CLI on `PATH`:** installs or removes a symlink (`~/.local/bin/mimir`,
+  `/opt/homebrew/bin/mimir`, or `/usr/local/bin/mimir`) pointing to
+  `~/.mimir/bin/mimir`. On Unix, `~/.mimir/bin/mimir` is a POSIX `sh` wrapper
+  that resolves `node` across standard macOS paths and executes
+  `~/.mimir/bin/mimir.mjs`, so GUI MCP hosts with a minimal `PATH` still work.
+- **External MCP clients:** registers or removes one shared `mimir_workbench`
+  stdio entry (`~/.mimir/bin/mimir mcp-proxy`) via `codex mcp add`/`remove`,
+  `claude mcp add`/`remove --scope user`, `~/.gemini/settings.json`, or
+  `~/.gemini/config/mcp_config.json`. Conflicting unrelated entries are never
+  overwritten or removed. Outside Mimir, `mimir mcp-proxy` falls back to
+  `http://127.0.0.1:17532/mcp?cwd=<process.cwd()>` (ignoring unset or
+  unexpanded `$MIMIR_MCP_URL` values). Meeting hooks set
+  `MIMIR_MCP_DISABLED=1` so CLI/proxy calls fail closed.
+- **Other MCP clients:** Settings shows copyable stdio JSON and the loopback
+  HTTP URL (`http://127.0.0.1:17532/mcp`). `mimir doctor --verbose` and
+  `mimir doctor --json` also report `PATH` and external client status.
+
+Native ownership for external setup is `external_integrations.rs`; Settings UI
+is `ExternalIntegrationsSettings.vue`.
 
 The Pi extension adds `/clear` as an alias for `/new`. It calls Pi's
 `ctx.newSession()` without options, so Pi owns cancellation, active-response
@@ -61,12 +88,21 @@ non-blank configuration blocks launch and stays unchanged.
 Existing launcher files are not expanded when the catalog changes; the detected catalog remains
 available for adding presets.
 
-Antigravity has no automatic resume adapter. Its CLI supports
-`--conversation <id>` but does not accept a caller-selected ID for a new
-session. Until an exact session capture is implemented, Mimir stores the
-transcript without guessing which conversation to resume. The CLI's `/resume`
-picker remains available in a new launch. CLI flags are defined by `agy --help`;
-see the [Antigravity CLI guide](https://antigravity.google/docs/cli-using).
+Antigravity resumes through `--conversation <id>` using exact session capture.
+Because `agy` does not accept a caller-selected ID for a new session, Mimir
+passes a per-session `--settings` override (never saved to disk) that wraps
+`statusLine` with `mimir internal agy-statusline`. That helper records each
+active UUID `conversation_id` to Mimir's run-scoped session binding file and
+forwards `stdin`/`stdout` to any active user `statusLine` command (preserved in
+`MIMIR_AGY_STATUS_LINE`); without a custom user status line, it sets
+`stack_with_default: true` and prints nothing so AGY's built-in status line
+stays unchanged. Resume refreshes the `statusLine` entry in `--settings` while
+retaining other recorded flags, and tracks mid-session switches (`/new`,
+`/clear`, `/resume`, `/fork`). Sessions closed before a conversation starts,
+headless `--print` routines (which have no TUI status line), or runs where
+`/statusline off` disabled the hook keep their transcript without guessing a
+conversation to resume. CLI flags are defined by `agy --help`; see the
+[Antigravity CLI guide](https://antigravity.google/docs/cli-using).
 
 ## Pi Graph references
 

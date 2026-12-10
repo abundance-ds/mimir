@@ -362,14 +362,15 @@ fn ensure_open(app: &tauri::AppHandle, context: &ToolCallContext) -> Result<(), 
     if !status.scopes.is_empty() {
         return Ok(());
     }
-    let cwd = context.cwd.as_deref().ok_or_else(|| {
-        ToolError::new(
-            ToolErrorCode::Unavailable,
-            "the business graph needs an open workspace or a tool call cwd",
-        )
-    })?;
+    let project_root = context
+        .cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .filter(|path| path.is_dir());
     runtime
-        .open(app, Some(PathBuf::from(cwd)))
+        .open(app, project_root)
         .map_err(|error| ToolError::new(ToolErrorCode::Unavailable, error))?;
     Ok(())
 }

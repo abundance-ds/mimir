@@ -17,6 +17,6 @@ description: Use Mimir's Today, project Scratchpad, Editor, and tool discovery. 
 
 ## Tools
 
-`mimir tools` lists available tools; `mimir tools <group>` filters.
-`mimir tool <name>` shows inputs; `mimir call <name> '<json>'` calls.
-The CLI uses the attached Mimir connection; it does not launch an app.
+MCP exposes all public tools directly.
+Shell: `mimir tools [<group>]`, `mimir tool <name>`, `mimir call <name> '<json>'`.
+The CLI uses the running Mimir server; it does not launch an app.

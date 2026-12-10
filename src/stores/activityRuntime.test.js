@@ -234,6 +234,7 @@ describe('activity runtime store', () => {
     ['claude', ['--session-id', '22222222-2222-4222-8222-222222222222', '--dangerously-skip-permissions', '--mcp-config', '{}'], ['--resume', '11111111-1111-4111-8111-111111111111', '--dangerously-skip-permissions', '--mcp-config', '{}']],
     ['pi', ['--session-id=22222222-2222-4222-8222-222222222222', '--no-approve', '--extension', '/tmp/mimir-tools.ts'], ['--session', '11111111-1111-4111-8111-111111111111', '--no-approve', '--extension', '/tmp/mimir-tools.ts']],
     ['gemini', ['--session-id', '22222222-2222-4222-8222-222222222222', '--yolo', '--model', 'gemini-2.5-pro'], ['--resume', '11111111-1111-4111-8111-111111111111', '--yolo', '--model', 'gemini-2.5-pro']],
+    ['antigravity', ['--conversation', '22222222-2222-4222-8222-222222222222', '-c', '--prompt-interactive', 'Morning check', '--effort', 'high', '--settings', '{"statusLine":{"command":"mimir internal agy-statusline"}}'], ['--conversation', '11111111-1111-4111-8111-111111111111', '--effort', 'high', '--settings', '{"statusLine":{"command":"mimir internal agy-statusline"}}']],
   ])('builds exact %s resume argv', (strategy, args, expected) => {
     expect(exactResumeArguments(
       args,
@@ -245,7 +246,7 @@ describe('activity runtime store', () => {
   it('never falls back to an implicit or latest provider session', () => {
     expect(() => exactResumeArguments([], 'codex')).toThrow(/exact provider session id/i)
     expect(() => exactResumeArguments([], 'none', 'session-a')).toThrow(/does not support/i)
-    for (const strategy of ['codex', 'claude', 'pi', 'gemini']) {
+    for (const strategy of ['codex', 'claude', 'pi', 'gemini', 'antigravity']) {
       const args = exactResumeArguments([], strategy, 'session-a')
       expect(args).toContain('session-a')
       expect(args).not.toContain('latest')
@@ -329,6 +330,82 @@ describe('activity runtime store', () => {
     expect(useWorkbenchStore().activeActivityId).toBe('agent:one')
   })
 
+  it('refreshes Codex and Claude Mimir MCP flags on resume when global config changes', async () => {
+    const runtime = useActivityRuntimeStore()
+
+    // Old Codex Activity had .url override, then user connected Codex externally (stdio).
+    api.resolveLauncher.mockResolvedValueOnce({
+      presetId: 'codex',
+      title: 'Codex',
+      kind: 'agent',
+      agentId: 'codex',
+      resumeStrategy: 'codex',
+      command: '/bin/codex',
+      args: ['-c', 'mcp_servers.mimir_workbench.env.MIMIR_MCP_URL="http://127.0.0.1:17532/mcp"'],
+      cwd: '/w',
+      env: { MIMIR_MCP_URL: 'http://127.0.0.1:17532/mcp' },
+    })
+    const codexEnded = {
+      ...backendRecord,
+      status: 'interrupted',
+      launch: {
+        command: '/bin/codex',
+        args: ['--yolo', '-c', 'mcp_servers.mimir_workbench.url="http://127.0.0.1:17532/mcp?activityId=agent%3Aone&agentId=codex"'],
+        cwd: '/w',
+        env: { MIMIR_MCP_URL: 'http://127.0.0.1:17532/mcp?activityId=agent%3Aone&agentId=codex' },
+      },
+      session: {
+        runId: 'run-1',
+        cliSessionId: '11111111-1111-4111-8111-111111111111',
+        exit: { reason: 'interrupted' },
+      },
+    }
+    const resumedCodex = await runtime.resumePreset({ id: 'codex' }, codexEnded)
+    expect(resumedCodex.launch.args).toContain(
+      'mcp_servers.mimir_workbench.env.MIMIR_MCP_URL="http://127.0.0.1:17532/mcp?activityId=agent%3Aone&agentId=codex&cwd=%2Fw"',
+    )
+    expect(resumedCodex.launch.args.some(arg => arg.includes('mcp_servers.mimir_workbench.url'))).toBe(false)
+
+    // Old Claude Activity had inline --mcp-config, then user connected Claude externally.
+    api.resolveLauncher.mockResolvedValueOnce({
+      presetId: 'claude',
+      title: 'Claude',
+      kind: 'agent',
+      agentId: 'claude',
+      resumeStrategy: 'claude',
+      command: '/bin/claude',
+      args: [],
+      cwd: '/w',
+      env: { MIMIR_MCP_URL: 'http://127.0.0.1:17532/mcp', MIMIR_CLAUDE_GLOBAL_MCP: '1' },
+    })
+    const claudeEnded = {
+      ...backendRecord,
+      id: 'agent:claude-1',
+      source: { launcherId: 'claude', presetId: 'claude', workspaceScope: 'workspace' },
+      host: { type: 'pty', resumeStrategy: 'claude' },
+      status: 'interrupted',
+      launch: {
+        command: '/bin/claude',
+        args: [
+          '--mcp-config',
+          JSON.stringify({ mcpServers: { mimir_workbench: { type: 'http', url: 'http://127.0.0.1:17532/mcp?activityId=agent%3Aclaude-1&agentId=claude' } } }),
+          '--mcp-config',
+          JSON.stringify({ mcpServers: { other: { type: 'http', url: 'https://example.com' } } }),
+        ],
+        cwd: '/w',
+        env: { MIMIR_MCP_URL: 'http://127.0.0.1:17532/mcp?activityId=agent%3Aclaude-1&agentId=claude' },
+      },
+      session: {
+        runId: 'run-1',
+        cliSessionId: '22222222-2222-4222-8222-222222222222',
+        exit: { reason: 'interrupted' },
+      },
+    }
+    const resumedClaude = await runtime.resumePreset({ id: 'claude' }, claudeEnded)
+    expect(resumedClaude.launch.args.some(arg => arg.includes('mimir_workbench'))).toBe(false)
+    expect(resumedClaude.launch.args.some(arg => arg.includes('example.com'))).toBe(true)
+  })
+
   it('refuses an exact id when the launcher now points at another provider', async () => {
     api.resolveLauncher.mockResolvedValueOnce({
       presetId: 'review',
@@ -378,6 +455,79 @@ describe('activity runtime store', () => {
     expect(resumed.launch.args).toContain('kept-model')
     expect(api.respawnActivity).toHaveBeenCalledWith(expect.anything(), {}, 'pi-session')
     expect(old.launch.env.PI_PROGRAM_STATUS).toBe('0')
+  })
+
+  it('resumes an ended Antigravity session with exact --conversation and refreshed statusLine settings', async () => {
+    const freshStatusLine = {
+      type: 'command',
+      command: 'mimir internal agy-statusline',
+      enabled: true,
+      padding: 1,
+      stack_with_default: false,
+    }
+    api.resolveLauncher.mockResolvedValue({
+      presetId: 'antigravity',
+      title: 'Antigravity',
+      kind: 'agent',
+      agentId: 'antigravity',
+      resumeStrategy: 'antigravity',
+      command: '/opt/bin/agy',
+      args: ['--settings', JSON.stringify({ statusLine: freshStatusLine })],
+      cwd: '/w',
+      env: {
+        AGY_CLI_OSC7501: 'on',
+        MIMIR_AGY_STATUS_LINE: '~/custom-sl.sh',
+      },
+    })
+    const runtime = useActivityRuntimeStore()
+    const conversationId = '11111111-1111-4111-8111-111111111111'
+    const ended = {
+      ...backendRecord,
+      id: 'agent:agy',
+      title: 'Antigravity',
+      status: 'interrupted',
+      source: { launcherId: 'antigravity', presetId: 'antigravity', workspaceScope: 'workspace' },
+      host: { type: 'pty', resumeStrategy: 'antigravity' },
+      launch: {
+        command: '/opt/bin/agy',
+        args: [
+          '--effort',
+          'high',
+          '--settings',
+          JSON.stringify({
+            theme: 'tokyo',
+            statusLine: { type: 'command', command: 'mimir internal agy-statusline', padding: 0, stack_with_default: true },
+          }),
+        ],
+        cwd: '/w',
+        env: { AGY_CLI_OSC7501: 'off', MIMIR_AGY_STATUS_LINE: '', CUSTOM: 'kept' },
+      },
+      session: {
+        runId: 'run-1',
+        agentId: 'antigravity',
+        cliSessionId: conversationId,
+        exit: { reason: 'interrupted' },
+      },
+    }
+
+    const resumed = await runtime.resumePreset({ id: 'antigravity' }, ended)
+    expect(resumed.launch.args.slice(0, 4)).toEqual([
+      '--conversation',
+      conversationId,
+      '--effort',
+      'high',
+    ])
+    expect(resumed.launch.args[4]).toBe('--settings')
+    expect(JSON.parse(resumed.launch.args[5])).toEqual({
+      theme: 'tokyo',
+      statusLine: freshStatusLine,
+    })
+    expect(resumed.launch.env).toMatchObject({
+      AGY_CLI_OSC7501: 'on',
+      MIMIR_AGY_STATUS_LINE: '~/custom-sl.sh',
+      CUSTOM: 'kept',
+    })
+    expect(api.respawnActivity).toHaveBeenCalledWith(expect.anything(), {}, conversationId)
   })
 
   it('coalesces duplicate Resume clicks for the same Activity', async () => {

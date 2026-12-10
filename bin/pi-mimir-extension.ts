@@ -6,6 +6,12 @@ import { createGraphEditorClass } from "./pi-mimir-graph-editor.mjs";
 import { registerFileReferences } from "./pi-mimir-files.mjs";
 
 const endpoint = process.env.MIMIR_MCP_URL || "http://127.0.0.1:17532/mcp";
+const CORE_PI_TOOLS = new Set([
+  "mimir_state",
+  "mimir_reveal",
+  "mimir_propose",
+  "graph_get",
+]);
 const instruction = "Read mimir://graph/<id> links directly with mimir_graph_get using that id. Read conditional references only when their condition applies. Discover other tools with `mimir tools`.";
 let protocolVersion: string | undefined;
 
@@ -79,11 +85,10 @@ export default function mimirTools(pi: ExtensionAPI) {
   });
 
   async function discover() {
-    const [core, all] = await Promise.all([
-      request("tools/list", {}),
-      request("tools/list", { includeAll: true }),
-    ]);
-    const definitions = [...(core?.tools || []), ...(all?.tools || []).filter(tool => tool.name === "graph_get")];
+    const listed = await request("tools/list", {});
+    const definitions = (listed?.tools || []).filter(
+      (tool: { name?: string }) => typeof tool?.name === "string" && CORE_PI_TOOLS.has(tool.name),
+    );
     for (const definition of definitions) {
       if (!definition?.name) continue;
       const toolName = definition.name.startsWith("mimir_")

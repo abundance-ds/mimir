@@ -2373,17 +2373,30 @@ fn capture_cli_session_id(persistence_dir: &Path, record: &mut ActivityRecord) -
 }
 
 fn capture_cli_session_id_after_exit(persistence_dir: &Path, record: &mut ActivityRecord) {
-    let awaits_codex_binding = record.session.as_ref().is_some_and(|session| {
-        (session.agent_id.as_deref() == Some("codex")
-            || record.source.launcher_id.as_deref() == Some("codex"))
-            && session.cli_session_id.is_none()
+    // Always consume any binding written during the run, including a switched
+    // conversation ID (/new, /resume, /fork) on an already-resumed run.
+    let captured = capture_cli_session_id(persistence_dir, record);
+    let awaits_async_binding = record.session.as_ref().is_some_and(|session| {
+        let is_async_agent = matches!(session.agent_id.as_deref(), Some("codex" | "antigravity"))
+            || matches!(
+                record.source.launcher_id.as_deref(),
+                Some("codex" | "antigravity")
+            )
+            || matches!(
+                &record.host,
+                ActivityHost::Pty {
+                    resume_strategy: Some(strategy)
+                } if matches!(strategy.as_str(), "codex" | "antigravity")
+            );
+        is_async_agent && session.cli_session_id.is_none()
     });
-    if !awaits_codex_binding || capture_cli_session_id(persistence_dir, record) {
+    if captured || !awaits_async_binding {
         return;
     }
-    // Codex starts notify at turn completion. Normally its atomic binding is
-    // already present when the PTY exits; allow a short scheduling grace
-    // period so a fast Ctrl-D cannot leave a safely resumable thread unbound.
+    // Codex notify and Antigravity statusLine write atomic bindings in a short
+    // child process. Normally the binding is already present when the PTY
+    // exits; allow a brief scheduling grace period so a fast exit cannot leave
+    // a resumable session unbound.
     for _ in 0..20 {
         thread::sleep(Duration::from_millis(5));
         if capture_cli_session_id(persistence_dir, record) {
@@ -3610,6 +3623,209 @@ mv "$temporary" "$MIMIR_SCRATCHPAD_PATH"
             }
         )));
         assert_eq!(ended.record.status, ActivityStatus::Stopped);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_session_binding_captures_initial_and_switched_conversations() {
+        let temp = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let first_id = "11111111-1111-4111-8111-111111111111";
+        let switched_id = "22222222-2222-4222-8222-222222222222";
+
+        let mut first = durable_record(
+            "agy-binding",
+            "/bin/sh",
+            vec![
+                "-c".into(),
+                format!(
+                    r#"mkdir -p "$MIMIR_SESSION_BINDINGS_DIR" && printf '{{"activityId":"%s","runId":"%s","cliSessionId":"{first_id}"}}\n' "$MIMIR_ACTIVITY_ID" "$MIMIR_ACTIVITY_RUN_ID" > "$MIMIR_SESSION_BINDINGS_DIR/$MIMIR_ACTIVITY_RUN_ID.json""#
+                ),
+            ],
+        );
+        first.source.launcher_id = Some("antigravity".into());
+        first.host = ActivityHost::pty(Some("antigravity".into()));
+        supervisor
+            .spawn(SpawnActivityRequest::new(first, 80, 24))
+            .unwrap();
+        let ended = wait_for_end(&supervisor, "agy-binding");
+        assert_eq!(
+            ended
+                .record
+                .session
+                .as_ref()
+                .and_then(|session| session.cli_session_id.as_deref()),
+            Some(first_id)
+        );
+
+        let mut resumed = durable_record(
+            "agy-binding",
+            "/bin/sh",
+            vec![
+                "-c".into(),
+                format!(
+                    r#"mkdir -p "$MIMIR_SESSION_BINDINGS_DIR" && printf '{{"activityId":"%s","runId":"%s","cliSessionId":"{switched_id}"}}\n' "$MIMIR_ACTIVITY_ID" "$MIMIR_ACTIVITY_RUN_ID" > "$MIMIR_SESSION_BINDINGS_DIR/$MIMIR_ACTIVITY_RUN_ID.json""#
+                ),
+            ],
+        );
+        resumed.source.launcher_id = Some("antigravity".into());
+        resumed.host = ActivityHost::pty(Some("antigravity".into()));
+        supervisor
+            .respawn(
+                SpawnActivityRequest::new(resumed, 80, 24)
+                    .with_cli_session_id(Some(first_id.to_string())),
+            )
+            .unwrap();
+        let switched = wait_for_end(&supervisor, "agy-binding");
+        assert_eq!(
+            switched
+                .record
+                .session
+                .as_ref()
+                .and_then(|session| session.cli_session_id.as_deref()),
+            Some(switched_id)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires MIMIR_AGY_BINARY pointing to Antigravity CLI 1.5.19 or later"]
+    fn installed_antigravity_captures_and_resumes_exact_conversation() {
+        let temp = TempDir::new().unwrap();
+        let home = TempDir::new().unwrap();
+        crate::mimir_cli::install_executable_at(&home.path().join(".mimir/bin")).unwrap();
+        let settings_path = home.path().join(".gemini/antigravity-cli/settings.json");
+        let canonical_home = fs::canonicalize(home.path()).unwrap();
+        crate::persistence::write_json_atomic(
+            &settings_path,
+            &serde_json::json!({
+                "modelProvider": "gemini",
+                "onboardingComplete": true,
+                "trustedWorkspaces": [canonical_home],
+            }),
+        )
+        .unwrap();
+
+        let supervisor = create_supervisor(&temp);
+        let mut preset = crate::launchers::default_config()
+            .presets
+            .into_iter()
+            .find(|preset| preset.agent_id.as_deref() == Some("antigravity"))
+            .unwrap();
+        preset.binary = Some(std::env::var("MIMIR_AGY_BINARY").expect("set MIMIR_AGY_BINARY"));
+        for (key, path) in [
+            ("HOME", home.path().to_path_buf()),
+            ("XDG_CONFIG_HOME", home.path().join(".config")),
+            ("XDG_DATA_HOME", home.path().join(".local/share")),
+            ("XDG_CACHE_HOME", home.path().join(".cache")),
+        ] {
+            preset
+                .env
+                .insert(key.into(), path.to_string_lossy().into_owned());
+        }
+        preset.env.extend([
+            ("GEMINI_API_KEY".into(), "mimir-test-key".into()),
+            ("GOOGLE_GEMINI_BASE_URL".into(), "http://127.0.0.1:1".into()),
+        ]);
+
+        let resolved = crate::launchers::resolve_launch(
+            &preset,
+            &[],
+            Some(home.path().to_str().unwrap()),
+            home.path(),
+            Path::new("/bin/sh"),
+            "http://127.0.0.1:1/mcp",
+        )
+        .unwrap();
+        assert_eq!(
+            resolved.resume_strategy,
+            crate::launchers::ResumeStrategy::Antigravity
+        );
+        let mut running = durable_record("installed-agy-resume", &resolved.command, resolved.args);
+        running.source.launcher_id = Some("antigravity".into());
+        running.host = ActivityHost::pty(Some("antigravity".into()));
+        let launch = running.launch.as_mut().unwrap();
+        launch.cwd = Some(resolved.cwd.clone());
+        launch.env = resolved.env.clone();
+
+        let spawned = supervisor
+            .spawn(SpawnActivityRequest::new(running, 120, 30))
+            .unwrap();
+        let run_id = spawned.record.session.unwrap().run_id;
+        let binding_path = session_bindings_dir(temp.path()).join(format!("{run_id}.json"));
+
+        // Wait for AGY to render its prompt before sending /rename.
+        let ready_deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < ready_deadline {
+            let snapshot = supervisor.snapshot("installed-agy-resume", None).unwrap();
+            if replay_bytes(&snapshot)
+                .windows(b"? for shortcuts".len())
+                .any(|bytes| bytes == b"? for shortcuts")
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        supervisor
+            .write("installed-agy-resume", b"/rename mimir-resume-check\r")
+            .unwrap();
+        let bind_deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < bind_deadline && !binding_path.is_file() {
+            thread::sleep(Duration::from_millis(50));
+        }
+        supervisor.stop("installed-agy-resume").unwrap();
+        let ended = wait_for_end(&supervisor, "installed-agy-resume");
+        let captured_id = ended
+            .record
+            .session
+            .as_ref()
+            .and_then(|session| session.cli_session_id.clone())
+            .expect("Antigravity conversation ID should be captured on exit");
+        assert!(Uuid::parse_str(&captured_id).is_ok());
+
+        // Resume that exact conversation and verify AGY loads the same ID.
+        let mut resume_args = vec!["--conversation".into(), captured_id.clone()];
+        resume_args.extend(ended.record.launch.as_ref().unwrap().args.clone());
+        let mut resumed = durable_record("installed-agy-resume", &resolved.command, resume_args);
+        resumed.source.launcher_id = Some("antigravity".into());
+        resumed.host = ActivityHost::pty(Some("antigravity".into()));
+        let resume_launch = resumed.launch.as_mut().unwrap();
+        resume_launch.cwd = Some(resolved.cwd);
+        resume_launch.env = resolved.env;
+
+        let respawned = supervisor
+            .respawn(
+                SpawnActivityRequest::new(resumed, 120, 30)
+                    .with_cli_session_id(Some(captured_id.clone())),
+            )
+            .unwrap();
+        let run2_id = respawned.record.session.unwrap().run_id;
+        let run2_binding = session_bindings_dir(temp.path()).join(format!("{run2_id}.json"));
+        let resume_deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < resume_deadline && !run2_binding.is_file() {
+            thread::sleep(Duration::from_millis(50));
+        }
+        let observed = fs::read_to_string(&run2_binding).ok();
+        supervisor.stop("installed-agy-resume").unwrap();
+        let ended2 = wait_for_end(&supervisor, "installed-agy-resume");
+        assert!(
+            observed
+                .as_deref()
+                .is_some_and(|raw| raw.contains(&captured_id)),
+            "resumed AGY should report the exact conversation ID {captured_id}, got {observed:?}"
+        );
+        assert_eq!(
+            ended2
+                .record
+                .session
+                .as_ref()
+                .and_then(|session| session.cli_session_id.as_deref()),
+            Some(captured_id.as_str())
+        );
+        let persisted_settings: serde_json::Value =
+            serde_json::from_slice(&fs::read(&settings_path).unwrap()).unwrap();
+        assert_eq!(persisted_settings["modelProvider"], "gemini");
+        assert!(persisted_settings.get("statusLine").is_none());
     }
 
     #[cfg(unix)]

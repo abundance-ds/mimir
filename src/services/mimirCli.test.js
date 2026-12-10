@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Readable, Writable } from 'node:stream'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 import {
   callTool,
@@ -13,7 +17,10 @@ import {
   formatPublicTools,
   formatToolHelp,
   findTools,
+  handleAntigravityStatusLine,
   helpText,
+  inspectExternalSetup,
+  mcpEndpoint,
   request,
   recordCodexSessionBinding,
   runMcpProxy,
@@ -182,6 +189,102 @@ describe('mimir MCP client', () => {
           runId,
           cliSessionId,
         })}\n`)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('captures and updates Antigravity conversation identity from statusLine payloads', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mimir-agy-binding-'))
+    const runId = '11111111-1111-4111-8111-111111111111'
+    const firstId = '22222222-2222-4222-8222-222222222222'
+    const secondId = '33333333-3333-4333-8333-333333333333'
+    const env = {
+      MIMIR_ACTIVITY_ID: 'agent:agy',
+      MIMIR_ACTIVITY_RUN_ID: runId,
+      MIMIR_SESSION_BINDINGS_DIR: directory,
+    }
+    const bindingPath = join(directory, `${runId}.json`)
+    try {
+      await expect(handleAntigravityStatusLine(
+        JSON.stringify({ conversation_id: '', session_id: '' }),
+        env,
+      )).resolves.toEqual({ stdout: '', stderr: '', status: 0 })
+      await expect(readFile(bindingPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+
+      await expect(handleAntigravityStatusLine(
+        JSON.stringify({ conversation_id: firstId, session_id: firstId }),
+        env,
+      )).resolves.toEqual({ stdout: '', stderr: '', status: 0 })
+      await expect(readFile(bindingPath, 'utf8'))
+        .resolves.toBe(`${JSON.stringify({ activityId: 'agent:agy', runId, cliSessionId: firstId })}\n`)
+      const firstInode = (await stat(bindingPath)).ino
+
+      // Repeated ticks for the same conversation skip disk rewrites.
+      await handleAntigravityStatusLine(
+        JSON.stringify({ conversation_id: firstId, session_id: firstId }),
+        env,
+      )
+      expect((await stat(bindingPath)).ino).toBe(firstInode)
+
+      // Switching conversations inside agy (/new, /resume, /fork) updates the binding.
+      await handleAntigravityStatusLine(
+        JSON.stringify({ conversation_id: secondId, session_id: secondId }),
+        env,
+      )
+      await expect(readFile(bindingPath, 'utf8'))
+        .resolves.toBe(`${JSON.stringify({ activityId: 'agent:agy', runId, cliSessionId: secondId })}\n`)
+
+      // Returning to empty conversation_id or malformed JSON preserves the last valid binding.
+      await expect(handleAntigravityStatusLine('{not-json', env))
+        .resolves.toEqual({ stdout: '', stderr: '', status: 0 })
+      await expect(handleAntigravityStatusLine(
+        JSON.stringify({ conversation_id: '' }),
+        env,
+      )).resolves.toEqual({ stdout: '', stderr: '', status: 0 })
+      await expect(readFile(bindingPath, 'utf8'))
+        .resolves.toBe(`${JSON.stringify({ activityId: 'agent:agy', runId, cliSessionId: secondId })}\n`)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('forwards statusLine input to a user command without recursing', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mimir-agy-forward-'))
+    const runId = '11111111-1111-4111-8111-111111111111'
+    const conversationId = '44444444-4444-4444-8444-444444444444'
+    const payload = JSON.stringify({ conversation_id: conversationId, model: { id: 'pro' } })
+    try {
+      const forwarded = await handleAntigravityStatusLine(payload, {
+        ...process.env,
+        MIMIR_ACTIVITY_ID: 'agent:agy',
+        MIMIR_ACTIVITY_RUN_ID: runId,
+        MIMIR_SESSION_BINDINGS_DIR: directory,
+        MIMIR_AGY_STATUS_LINE: 'node -e "const d = JSON.parse(require(\'fs\').readFileSync(0,\'utf8\')); process.stdout.write(d.model.id + \':\' + (process.env.MIMIR_AGY_STATUS_LINE || \'cleared\'))"',
+      })
+      expect(forwarded).toEqual({ stdout: 'pro:cleared', stderr: '', status: 0 })
+      await expect(readFile(join(directory, `${runId}.json`), 'utf8'))
+        .resolves.toBe(`${JSON.stringify({ activityId: 'agent:agy', runId, cliSessionId: conversationId })}\n`)
+
+      const selfGuarded = await handleAntigravityStatusLine(payload, {
+        MIMIR_ACTIVITY_ID: 'agent:agy',
+        MIMIR_ACTIVITY_RUN_ID: runId,
+        MIMIR_SESSION_BINDINGS_DIR: directory,
+        MIMIR_AGY_STATUS_LINE: 'mimir internal agy-statusline',
+      })
+      expect(selfGuarded).toEqual({ stdout: '', stderr: '', status: 0 })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('executes main when invoked through a symlinked entry path', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mimir-cli-symlink-'))
+    const linkPath = join(directory, 'mimir-link.mjs')
+    try {
+      await symlink(resolve(process.cwd(), 'bin/mimir.mjs'), linkPath)
+      const { stdout } = await execFileAsync(process.execPath, [linkPath, '--help'])
+      expect(stdout).toContain('mimir tools')
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
@@ -410,6 +513,112 @@ describe('mimir MCP client', () => {
       },
       { jsonrpc: '2.0', id: 2, result: {} },
     ])
+  })
+
+  it('falls back to loopback MCP with cwd when MIMIR_MCP_URL is unset or unexpanded', () => {
+    expect(mcpEndpoint({}, '/tmp/project')).toBe(
+      'http://127.0.0.1:17532/mcp?cwd=%2Ftmp%2Fproject',
+    )
+    expect(mcpEndpoint({ MIMIR_MCP_URL: '$MIMIR_MCP_URL' }, '/tmp/project')).toBe(
+      'http://127.0.0.1:17532/mcp?cwd=%2Ftmp%2Fproject',
+    )
+    expect(mcpEndpoint({ MIMIR_MCP_URL: '${MIMIR_MCP_URL}' }, '/tmp/project')).toBe(
+      'http://127.0.0.1:17532/mcp?cwd=%2Ftmp%2Fproject',
+    )
+    expect(
+      mcpEndpoint(
+        { MIMIR_MCP_URL: 'http://127.0.0.1:17532/mcp?activityId=agent%3A1&cwd=%2Fw' },
+        '/tmp/project',
+      ),
+    ).toBe('http://127.0.0.1:17532/mcp?activityId=agent%3A1&cwd=%2Fw')
+  })
+
+  it('refuses MCP calls and proxy forwarding when MIMIR_MCP_DISABLED is set', async () => {
+    const fetchImpl = vi.fn()
+    vi.stubGlobal('fetch', fetchImpl)
+    vi.stubEnv('MIMIR_MCP_DISABLED', '1')
+
+    await expect(request('ping', {})).rejects.toThrow('Mimir MCP is disabled for this session.')
+    expect(fetchImpl).not.toHaveBeenCalled()
+
+    const input = Readable.from([
+      `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: {} })}\n`,
+    ])
+    let stdout = ''
+    const output = new Writable({
+      write(chunk, _encoding, done) {
+        stdout += chunk.toString()
+        done()
+      },
+    })
+    await runMcpProxy({
+      input,
+      output,
+      endpoint: 'http://127.0.0.1:17532/mcp',
+      fetchImpl,
+      env: { MIMIR_MCP_DISABLED: '1' },
+    })
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(JSON.parse(stdout.trim())).toMatchObject({
+      jsonrpc: '2.0',
+      id: 1,
+      error: { code: -32000, message: expect.stringContaining('Mimir MCP is disabled') },
+    })
+  })
+
+  it('reports CLI PATH and external client setup in verbose doctor output', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mimir-doctor-external-'))
+    const home = join(directory, 'home')
+    const binDir = join(home, '.mimir', 'bin')
+    const linkDir = join(directory, 'path-bin')
+    const codexDir = join(home, '.codex')
+    const geminiConfig = join(home, '.gemini', 'config')
+    try {
+      const { mkdir, writeFile, chmod } = await import('node:fs/promises')
+      await mkdir(binDir, { recursive: true })
+      await mkdir(linkDir, { recursive: true })
+      await mkdir(codexDir, { recursive: true })
+      await mkdir(geminiConfig, { recursive: true })
+      const mimirBin = join(binDir, 'mimir')
+      await writeFile(mimirBin, '#!/bin/sh\n', 'utf8')
+      await chmod(mimirBin, 0o755)
+      await symlink(mimirBin, join(linkDir, 'mimir'))
+      await writeFile(
+        join(codexDir, 'config.toml'),
+        `[mcp_servers.mimir_workbench]\ncommand = ${JSON.stringify(mimirBin)}\nargs = ["mcp-proxy"]\n`,
+        'utf8',
+      )
+      await writeFile(
+        join(geminiConfig, 'mcp_config.json'),
+        JSON.stringify({ mcpServers: { mimir_workbench: { command: '/other/bin', args: ['mcp-proxy'] } } }),
+        'utf8',
+      )
+
+      const external = inspectExternalSetup({ PATH: linkDir }, home)
+      expect(external.cli.status).toBe('installed_symlink')
+      expect(external.clients).toEqual({
+        codex: 'ready',
+        claude: 'not_configured',
+        gemini: 'not_configured',
+        antigravity: 'conflict',
+      })
+
+      const verbose = formatDoctor({
+        ok: true,
+        verbose: true,
+        endpoint: 'http://127.0.0.1:17532/mcp',
+        context: 'not attached',
+        scopes: ['private'],
+        tools: 38,
+        connections: {},
+        connectionDiagnostics: {},
+        external,
+      })
+      expect(verbose).toContain('CLI PATH   installed_symlink')
+      expect(verbose).toContain('External   codex=ready, claude=not_configured, gemini=not_configured, antigravity=conflict')
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   })
 
 })
