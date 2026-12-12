@@ -527,7 +527,7 @@ impl RoutineRuntime {
                     resolve_meeting_hook(&request, &preset.id, &presets, &self.inner.config).ok()
                 })
                 .ok_or_else(|| {
-                    "No installed headless Codex, Claude, or Pi launcher is available for the meeting follow-up. Configure one under CLI tools."
+                    "No installed headless Codex, Claude, or Pi launcher is available for the meeting follow-up. Configure one under Settings → Agents."
                         .to_string()
                 })?
         };

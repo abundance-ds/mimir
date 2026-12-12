@@ -16,10 +16,10 @@
           @keydown="onDialogKeydown"
         >
           <!-- Sidebar nav -->
-          <nav ref="settingsNav" class="settings-nav" aria-label="Settings sections" @keydown="onNavKeydown">
+          <nav ref="settingsNav" class="settings-nav scrollbar-thin" aria-label="Settings sections" @keydown="onNavKeydown">
             <div class="nav-header">Settings</div>
             <template v-for="(group, gi) in navGroups" :key="gi">
-              <div v-if="gi > 0" class="nav-separator" />
+              <div v-if="gi > 0" class="nav-separator" role="separator" />
               <button
                 v-for="item in group"
                 :key="item.id"
@@ -112,16 +112,20 @@ const emit = defineEmits(['close'])
 
 const navGroups = [
   [
-    { id: 'identity', label: 'You & organisation', icon: IconUser },
+    { id: 'identity',   label: 'Identity',   icon: IconUser },
     { id: 'appearance', label: 'Appearance', icon: IconPalette },
     { id: 'editor',     label: 'Editor',     icon: IconPencil },
+  ],
+  [
+    { id: 'launchers',  label: 'Agents',     icon: IconTerminal2 },
     { id: 'ai',         label: 'Models',     icon: IconSparkles },
     { id: 'connections', label: 'Connections', icon: IconPlugConnected },
+  ],
+  [
+    { id: 'graph',      label: 'Graph',      icon: IconTopologyStar3 },
+    { id: 'chat',       label: 'Chats',      icon: IconMessages },
     { id: 'scribe',     label: 'Scribe',     icon: IconMicrophone },
     { id: 'tracker',    label: 'Tracker',    icon: IconActivityHeartbeat },
-    { id: 'graph',      label: 'Graph',      icon: IconTopologyStar3 },
-    { id: 'chat',       label: 'Chat',       icon: IconMessages },
-    { id: 'launchers',  label: 'CLI tools',  icon: IconTerminal2 },
   ],
   [
     { id: 'shortcuts',  label: 'Shortcuts',  icon: IconKeyboard },
@@ -266,12 +270,17 @@ onUnmounted(() => {
 .settings-nav {
   width: 172px;
   flex-shrink: 0;
+  overflow-y: auto;
   background: var(--color-chrome);
   border-right: 1px solid var(--color-rule-light);
   padding: 12px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.settings-nav > * {
+  flex-shrink: 0;
 }
 
 .nav-item {
@@ -300,6 +309,9 @@ onUnmounted(() => {
 }
 
 .nav-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-family: var(--font-sans);
   font-size: 13px;
   font-weight: 500;

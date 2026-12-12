@@ -498,7 +498,7 @@
                 </button>
               </div>
               <p v-else data-routine-no-agents class="border-l border-rem bg-rem/5 px-3 py-2 text-[10px] text-ink-2">
-                No coding agents are configured. Enable one under Settings → Coding agents first.
+                No coding agents are configured. Enable one under Settings → Agents first.
               </p>
             </RoutineField>
 
@@ -1024,7 +1024,7 @@ const agentChoices = computed(() => {
       agentId: '',
       available: false,
       needsWorkspace: false,
-      unavailableReason: `Preset '${current}' is not configured under Settings → Coding agents.`,
+      unavailableReason: `Preset '${current}' is not configured under Settings → Agents.`,
     })
   }
   return choices

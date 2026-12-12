@@ -1,5 +1,5 @@
 <template>
-  <section class="flex flex-col font-sans text-ink" aria-label="CLI tools">
+  <section class="flex flex-col font-sans text-ink" aria-label="Agent and terminal settings">
     <div class="mb-4 flex items-start justify-between gap-4">
       <div>
         <h2 class="section-title mb-0">Coding agents</h2>

@@ -122,7 +122,7 @@ task scope.
 
 - Project instructions: browser layout and native macOS checks remain open
   for the default template editor and project creation/restoration. The
-  sandbox blocks the local preview server. Check Settings > CLI tools and
+  sandbox blocks the local preview server. Check Settings > Agents and
   a disposable workspace in the native app; behavior belongs to
   [agent-setup.md](agent-setup.md#project-instructions).
   Also check the AGENTS.md default action and Cmd+Z after autosave in the

@@ -350,7 +350,7 @@ visible to everyone who can read its Graph scope.
 - A colleague is a Person with `works_at` pointing to that Company and status
   other than `former`. **You**, colleagues, then other people appear in
   participant and owner controls. A current former owner remains selectable.
-- Setup and Settings > You & organisation share one form. Setup can be
+- Setup and Settings > Identity share one form. Setup can be
   skipped. Choose existing entries or create them in Team, otherwise Private.
   Saving a Person with an organisation adds the stated `works_at` relation.
   Person Details also exposes Works at.

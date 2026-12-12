@@ -50,7 +50,7 @@ and refreshes Mimir's own Codex/Claude MCP flags if external setup changed.
 
 ## External setup
 
-`Settings > CLI tools` (**Use outside Mimir**) provides explicit opt-in setup
+`Settings > Agents` (**Use outside Mimir**) provides explicit opt-in setup
 for terminals and agents started outside Mimir without silent edits to global
 configuration:
 
@@ -287,7 +287,7 @@ Project Git rules. Mimir does not create, migrate, or remove `CLAUDE.md` in
 user projects. Claude must support `AGENTS.md` directly; its own instruction
 selection rules still apply.
 
-The Settings control is `AgentInstructionsSettings.vue` under CLI tools;
+The Settings control is `AgentInstructionsSettings.vue` under Agents;
 `useWorkspaceBootstrap.js` calls the native command through
 `services/agentInstructions.js` after workspace opening succeeds.
 
