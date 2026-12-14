@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { queryGraph } from './businessGraph.js'
+import { projectWorkspacePaths } from './workspaceConfig.js'
 
 // One portable identity for GitHub's HTTPS and SSH forms. Never store credentials.
 export function githubRepository(value) {
@@ -14,6 +15,18 @@ export const projectOrigin = workspace => invoke('project_repository_origin', { 
 export const cloneProjectRepository = (remoteUrl, destination) =>
   invoke('project_repository_clone', { remoteUrl, destination })
 
+// Home reads a Graph node. Navigation reads the corresponding summary.
+export function projectRepositoryUrls(project) {
+  const links = project?.properties?.repositories ?? project?.repositories
+  return Array.isArray(links) ? [...new Set(links.map(githubRepository).filter(Boolean))] : []
+}
+
+export async function projectFoldersByOrigin(projectId) {
+  const folders = await projectWorkspacePaths(projectId)
+  const entries = await Promise.all((folders || []).map(async ({ path }) => [githubRepository(await projectOrigin(path)), path]))
+  return Object.fromEntries(entries.filter(([url]) => url))
+}
+
 export async function workspaceProjectCatalog(scopeIds) {
   const items = []
   do {
@@ -27,8 +40,7 @@ export async function workspaceProjectCatalog(scopeIds) {
 
 export function projectsForOrigin(projects, origin) {
   const url = githubRepository(origin)
-  return url ? projects.filter(project => Array.isArray(project.repositories)
-    && project.repositories.some(repository => githubRepository(repository) === url)) : []
+  return url ? projects.filter(project => projectRepositoryUrls(project).includes(url)) : []
 }
 
 export function publishProjectRepository(workspace, repository) {

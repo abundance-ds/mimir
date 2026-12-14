@@ -1,11 +1,13 @@
 import { mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceSwitcher from './WorkspaceSwitcher.vue'
+import { projectNavigationKey } from '../projectNavigation.js'
 import { SHORTCUTS, shortcutKeys } from '../../shared/shortcuts.js'
 
-function render(props = {}) {
+function render(props = {}, navigation = null) {
   return mount(WorkspaceSwitcher, {
     attachTo: document.body,
+    global: { provide: { [projectNavigationKey]: navigation } },
     props: {
       workspaceName: 'mimir',
       workspacePath: '/work/mimir',
@@ -44,6 +46,106 @@ describe('WorkspaceSwitcher', () => {
 
     popover.querySelector('[data-project-path="/work/other-project"]').click()
     expect(wrapper.emitted('openWorkspace')).toEqual([['/work/other-project']])
+    wrapper.unmount()
+  })
+
+  it('shows scope icons independently of the local folder path', async () => {
+    const wrapper = render({
+      recentWorkspaces: [
+        { name: 'Atlas', path: '/work/repo', project: { id: 'a', scopeId: 'team:main' } },
+        { name: 'Notes', project: { id: 'b', scopeId: 'private:me' } },
+        { name: 'scratch', path: '/work/scratch' },
+        { name: 'Repository', path: '/work/local', project: { id: 'c', scopeId: 'project:local' } },
+      ],
+    })
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+
+    const menu = document.querySelector('[data-project-switcher-menu]')
+    const icons = [...menu.querySelectorAll('[role="img"]')]
+    expect(icons.map(icon => icon.getAttribute('aria-label'))).toEqual(['Team', 'Private', 'No project', 'Workspace'])
+    for (const icon of icons) expect(icon.title).toBe(icon.getAttribute('aria-label'))
+    const team = menu.querySelector('[data-project-path="/work/repo"]')
+    expect(team.firstElementChild.textContent.trim()).toBe('Atlas')
+    expect(team.lastElementChild).toBe(icons[0])
+    expect(team.textContent).toContain('/work/repo')
+    expect(team.textContent).not.toContain('Team')
+    expect(menu.textContent).toContain('No local folder')
+    expect(menu.textContent).toContain('/work/local')
+    wrapper.unmount()
+  })
+
+  it('keeps the scope of a second linked folder but opens that folder by path', async () => {
+    const wrapper = render({
+      recentWorkspaces: [{ name: 'copy', path: '/work/copy', linkedProject: { id: 'a', scopeId: 'team:main' } }],
+    })
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    const folder = document.querySelector('[data-project-path="/work/copy"]')
+    expect(folder.querySelector('[aria-label="Team"]')).not.toBeNull()
+    folder.click()
+    expect(wrapper.emitted('openWorkspace')).toEqual([['/work/copy']])
+    expect(wrapper.emitted('openProject')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('keeps the GitHub action separate from switching, only for portable projects without folders', async () => {
+    const url = 'https://github.com/company/work'
+    const project = { id: 'atlas', scopeId: 'team:main', repositories: [url, 'git@github.com:Company/Work.git', 'https://example.com/a/b'] }
+    const getFiles = vi.fn()
+    const wrapper = render({ recentWorkspaces: [
+      { name: 'Atlas', project },
+      { name: 'Local', project: { ...project, id: 'local' }, path: '/work/local' },
+      { name: 'Invalid', project: { ...project, id: 'invalid', repositories: ['not a URL'] } },
+      { name: 'Workspace', project: { ...project, id: 'scoped', scopeId: 'project:local' } },
+    ] }, { getFiles })
+    const trigger = wrapper.get('[data-sidebar-workspace]')
+    await trigger.trigger('click')
+    expect(document.querySelectorAll('[data-project-get-files]')).toHaveLength(1)
+    document.querySelector('[data-project-menu-item]').click()
+    expect(wrapper.emitted('openProject')).toEqual([[project]])
+    expect(getFiles).not.toHaveBeenCalled()
+    await trigger.trigger('click')
+    document.querySelector('[data-project-get-files="atlas"]').click()
+    await wrapper.vm.$nextTick()
+    expect(getFiles).toHaveBeenCalledExactlyOnceWith(project, url)
+    expect(wrapper.emitted('openProject')).toHaveLength(1)
+    expect(document.querySelector('[data-project-switcher-menu]')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('lets the keyboard choose a repository and backs out without starting a download', async () => {
+    const project = { id: 'notes', scopeId: 'private:local', repositories: ['https://github.com/me/one', 'https://github.com/me/two'] }
+    const getFiles = vi.fn()
+    const wrapper = render({ recentWorkspaces: [{ name: 'Notes', project }] }, { getFiles })
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    const input = document.querySelector('[data-project-search]')
+    const press = async key => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      await wrapper.vm.$nextTick()
+    }
+    await press('ArrowDown')
+    await press('Enter')
+    expect(document.querySelectorAll('[data-project-repository]')).toHaveLength(2)
+    await press('Escape')
+    expect(document.querySelector('[data-project-repository]')).toBeNull()
+    expect(getFiles).not.toHaveBeenCalled()
+    await press('Enter')
+    await press('ArrowDown')
+    expect(document.getElementById(input.getAttribute('aria-activedescendant')).textContent).toContain('me/two')
+    await press('Enter')
+    expect(getFiles).toHaveBeenCalledExactlyOnceWith(project, project.repositories[1])
+    expect(wrapper.emitted('openProject')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('keeps projects selectable during a download, with no second download action', async () => {
+    const project = { id: 'notes', scopeId: 'private:local', repositories: ['https://github.com/me/notes'] }
+    const getFiles = vi.fn()
+    const wrapper = render({ recentWorkspaces: [{ name: 'Notes', project }] }, { getFiles, gettingFiles: true })
+    await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    expect(document.querySelector('[data-project-get-files]').disabled).toBe(true)
+    document.querySelector('[data-project-menu-item]').click()
+    expect(wrapper.emitted('openProject')).toEqual([[project]])
+    expect(getFiles).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

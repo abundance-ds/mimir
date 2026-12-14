@@ -74,7 +74,7 @@
             @keydown.up.prevent="moveSelection(-1)"
             @keydown.home.prevent="selectEdge('start')"
             @keydown.end.prevent="selectEdge('end')"
-            @keydown.enter.prevent="activateSelected"
+            @keydown.enter="activateSelected"
             @keydown.tab="closePopover"
           />
           <kbd class="font-mono text-[9px] text-ink-4">ESC</kbd>
@@ -82,14 +82,14 @@
 
         <div
           id="project-switcher-results"
-          class="min-h-0 overflow-y-auto p-1"
+          class="relative grid min-h-0 grid-cols-[minmax(0,1fr)_auto] overflow-y-auto p-1"
           role="listbox"
           aria-label="Workspaces and workspace actions"
         >
           <div
             v-if="filteredWorkspaces.length === 0"
             data-project-empty
-            class="px-2.5 py-3 text-[10px] text-ink-3"
+            class="col-span-2 px-2.5 py-3 text-[10px] text-ink-3"
             role="status"
           >
             No matching projects or folders.
@@ -102,19 +102,24 @@
             type="button"
             data-project-menu-item
             :data-project-path="option.path || undefined"
+            :data-project-get-files="option.type === 'get-files' ? option.project.id : undefined"
+            :data-project-repository="option.type === 'repository' ? option.url : undefined"
             :data-project-open-folder="option.type === 'open' ? '' : undefined"
             :data-project-create="option.type === 'create' ? '' : undefined"
             role="option"
+            :aria-label="option.label"
             :aria-selected="index === selectedIndex"
             :aria-disabled="option.disabled ? 'true' : undefined"
             :disabled="option.disabled"
             tabindex="-1"
-            class="flex h-8 w-full min-w-0 items-center px-2.5 text-left hover:bg-chrome-high focus:outline-none disabled:cursor-default disabled:hover:bg-transparent"
+            class="flex h-8 min-w-0 items-center justify-self-stretch px-2.5 text-left hover:bg-chrome-high focus:outline-none disabled:cursor-default disabled:hover:bg-transparent"
             :class="[
+              { 'col-span-2': !option.split },
+              { 'mr-7': option.type === 'get-files' },
               { 'bg-accent-soft': index === selectedIndex },
               option.divider ? 'mt-1 border-t border-rule-light pt-px' : '',
             ]"
-            :title="option.path || option.title"
+            :title="option.label || option.path || option.title"
             @mouseenter="selectIndex(index)"
             @click="activateOption(option)"
           >
@@ -126,11 +131,21 @@
                 {{ option.title }}
               </span>
               <span
-                class="ml-3 max-w-[55%] shrink-0 truncate font-mono text-[9px]"
+                v-if="!option.split"
+                dir="rtl"
+                class="ml-3 max-w-[55%] shrink-0 truncate font-mono text-[10px]"
                 :class="option.disabled ? 'text-rem' : 'text-ink-4'"
               >
-                {{ option.meta }}
+                <bdi dir="ltr">{{ option.meta }}</bdi>
               </span>
+              <!-- On a split row, keep the mark with the project button, outside the Get files hit area. -->
+              <ProjectScopeIcon :scope="option.projectScope" class="text-ink-4"
+                :class="option.split ? 'absolute right-3.5' : 'ml-3'" />
+            </template>
+            <template v-else-if="option.type === 'get-files' || option.type === 'repository'">
+              <component :is="option.expanded ? IconChevronUp : IconBrandGithub" :size="14" :stroke-width="1.8"
+                class="mr-2 shrink-0 text-ink-3" :class="{ 'ml-3': option.type === 'repository' }" aria-hidden="true" />
+              <span class="truncate text-[11px] font-medium" :class="option.disabled ? 'text-ink-4' : 'text-ink-2'">{{ option.title }}</span>
             </template>
             <template v-else>
               <component
@@ -149,10 +164,16 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue'
 import { SHORTCUTS, shortcutKeys } from '../../shared/shortcuts.js'
+import { basename } from '../../shared/utils/path.js'
+import { projectRepositoryUrls } from '../../services/projectRepositories.js'
+import { projectNavigationKey, projectSwitcherRow } from '../projectNavigation.js'
+import ProjectScopeIcon from './ProjectScopeIcon.vue'
 import {
+  IconBrandGithub,
   IconChevronDown,
+  IconChevronUp,
   IconFolderOpen,
   IconFolderPlus,
   IconSearch,
@@ -186,6 +207,8 @@ const popoverOpen = ref(false)
 const popoverStyle = ref({})
 const query = ref('')
 const selectedIndex = ref(0)
+const navigation = inject(projectNavigationKey, null)
+const expandedProjectId = ref('')
 const shownMissingPaths = ref(new Set())
 const hiddenMissingPaths = ref(new Set())
 
@@ -219,43 +242,58 @@ const filteredWorkspaces = computed(() => {
     .map(({ workspace }) => workspace)
 })
 
+// The two buttons share a visual row, not an activation target. Both are
+// ordinary listbox options in reading order, including for keyboard users.
+function workspaceOptions(workspace) {
+  const { project } = workspace
+  const row = { ...projectSwitcherRow(workspace), type: 'project', project, disabled: Boolean(workspace.missing) }
+  if (!navigation?.getFiles || row.path || row.disabled || !['team', 'private'].includes(row.projectScope)) return [row]
+  const urls = projectRepositoryUrls(project)
+  if (!urls.length) return [row]
+
+  const multiple = urls.length > 1
+  const expanded = multiple && expandedProjectId.value === project.id
+  const disabled = Boolean(navigation.gettingFiles)
+  const action = {
+    key: `get-files:${project.id}`, type: 'get-files', project, split: true, disabled,
+    url: multiple ? null : urls[0], expanded,
+    title: 'Get files…',
+    label: multiple
+      ? `Get files for ${row.title}: ${expanded ? 'hide' : 'choose from'} ${urls.length} repositories`
+      : `Get files for ${row.title} from ${urls[0]}`,
+  }
+  const choices = expanded ? urls.map(url => ({
+    key: `repository:${project.id}:${url}`, type: 'repository', project, url, disabled,
+    title: url.slice('https://github.com/'.length), label: `Get files for ${row.title} from ${url}`,
+  })) : []
+  return [{ ...row, split: true }, action, ...choices]
+}
+
 const options = computed(() => [
-  ...filteredWorkspaces.value.map((workspace, index) => ({
-    id: `project-switcher-option-${index}`,
-    key: `project:${workspace.project?.id || workspace.path}`,
-    type: 'project',
-    title: workspace.missing
-      ? `${workspace.name || basename(workspace.path)} - not found`
-      : workspace.name || basename(workspace.path),
-    meta: workspace.meta || parentPath(workspace.path),
-    project: workspace.project,
-    path: workspace.path,
-    disabled: Boolean(workspace.missing),
-  })),
+  ...filteredWorkspaces.value.flatMap(workspaceOptions),
   ...(props.canCreateProject ? [{
-    id: 'project-switcher-new-record', key: 'new-project-record', type: 'new-project',
+    key: 'new-project-record', type: 'new-project',
     title: 'New project…', divider: true,
   }] : []),
   {
-    id: `project-switcher-option-${filteredWorkspaces.value.length}`,
-    key: 'project:open',
+    key: 'action:open',
     type: 'open',
     title: 'Open folder…',
     divider: !props.canCreateProject,
   },
   {
-    id: `project-switcher-option-${filteredWorkspaces.value.length + 1}`,
-    key: 'project:create',
+    key: 'action:create',
     type: 'create',
     title: 'Create local folder…',
   },
-])
+].map((option, index) => ({ ...option, id: `project-switcher-option-${index}` })))
 
 const selectedOption = computed(() => options.value[selectedIndex.value] || null)
 
 watch(
-  () => options.value.map(option => `${option.key}:${option.disabled ? 'disabled' : 'enabled'}`).join('|'),
-  () => {
+  () => popoverOpen.value ? options.value : null,
+  rows => {
+    if (!rows) return
     const bounded = Math.min(selectedIndex.value, Math.max(options.value.length - 1, 0))
     selectedIndex.value = options.value[bounded]?.disabled
       ? firstSelectableIndex()
@@ -289,6 +327,7 @@ async function openPopover() {
   if (popoverOpen.value) return
   advanceMissingNotices()
   query.value = ''
+  expandedProjectId.value = ''
   selectedIndex.value = firstSelectableIndex()
   popoverOpen.value = true
   emit('reconcileWorkspaces')
@@ -360,6 +399,7 @@ function onPointerDown(event) {
 }
 
 function onInput() {
+  expandedProjectId.value = ''
   selectedIndex.value = firstSelectableIndex()
   void scrollSelectionIntoView()
 }
@@ -402,12 +442,30 @@ async function scrollSelectionIntoView() {
     ?.scrollIntoView?.({ block: 'nearest' })
 }
 
-function activateSelected() {
+function activateSelected(event) {
+  if (event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (event.repeat) return
   if (selectedOption.value) activateOption(selectedOption.value)
+}
+
+function toggleRepositories(projectId) {
+  expandedProjectId.value = expandedProjectId.value === projectId ? '' : projectId
+  const index = options.value.findIndex(option => option.key === `get-files:${projectId}`)
+  selectIndex(index + (expandedProjectId.value ? 1 : 0))
+  inputRef.value?.focus()
+  void nextTick(positionPopover)
+  void scrollSelectionIntoView()
 }
 
 function activateOption(option) {
   if (option.disabled) return
+  if (option.type === 'get-files' && !option.url) return toggleRepositories(option.project.id)
+  if (option.url) {
+    closePopover({ restoreFocus: true })
+    void navigation.getFiles(option.project, option.url)
+    return
+  }
   closePopover()
   if (option.type === 'new-project') emit('createProject')
   else if (option.project) emit('openProject', option.project)
@@ -417,9 +475,10 @@ function activateOption(option) {
 }
 
 function onPopoverKeydown(event) {
-  if (event.key !== 'Escape') return
+  if (event.isComposing || event.keyCode === 229 || event.key !== 'Escape') return
   event.preventDefault()
   event.stopPropagation()
+  if (expandedProjectId.value) return toggleRepositories(expandedProjectId.value)
   closePopover({ restoreFocus: true })
 }
 
@@ -432,16 +491,6 @@ function projectMatchRank(workspace, term) {
   if (name === term) return 0
   if (name.startsWith(term)) return 1
   return 2
-}
-
-function basename(path) {
-  return String(path || '').replaceAll('\\', '/').split('/').filter(Boolean).at(-1) || ''
-}
-
-function parentPath(path) {
-  const normalized = String(path || '').replaceAll('\\', '/').replace(/\/+$/, '')
-  const name = basename(normalized)
-  return normalized.slice(0, Math.max(0, normalized.length - name.length)).replace(/\/$/, '') || '/'
 }
 
 function samePath(left, right) {

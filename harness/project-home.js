@@ -73,6 +73,7 @@ const app = createApp({ setup() {
     provide(projectNavigationKey, {
       select: row => { graph.homeProjectId = row.id },
       attach: () => { opened.value = 'Choose a local folder' },
+      getFiles: (_project, url) => { opened.value = `Get files: ${url}` },
     })
   }
   graph.setWorkspaceConfiguration({ project: params.has('unlinked') || params.has('folderless') ? '' : project.id })

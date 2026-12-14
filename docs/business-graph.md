@@ -53,7 +53,14 @@ resolve to several local workspaces; absolute local paths never enter Team.
   a resolvable descriptor identifies the Project. A unique GitHub origin match
   can establish a missing link. Conflicts require a choice. Explicit attachment
   rejects a folder that belongs to a different Project.
-- **Get files** clones one selected repository into a new local directory.
+- **Get files** in Home and the Sidebar switcher shares one operation in
+  `useWorkspaceBootstrap.js`. The switcher uses catalog links for Team and
+  Private Projects without a known folder. It does not scan for checkouts
+  when the menu opens. The operation checks the workspace registry for a
+  matching checkout before offering a clone.
+  A clone requires a new directory. Check the Project source and repository
+  link before cloning and again with the origin before attachment. A later
+  project switch wins; a completed clone stays on disk without taking focus.
   **Share folder** creates a private GitHub repository only after confirmation.
   [Project Git](files.md#managed-project-git) owns upload and sync behavior.
 - Project deliverables resolve relative to a linked workspace and reject `..`.

@@ -12,7 +12,15 @@ import {
   projectWorkspacePaths,
   saveWorkspaceConfig,
 } from '../../services/workspaceConfig.js'
-import { githubRepository, projectsForOrigin, projectOrigin, workspaceProjectCatalog } from '../../services/projectRepositories.js'
+import {
+  cloneProjectRepository,
+  githubRepository,
+  projectFoldersByOrigin,
+  projectOrigin,
+  projectRepositoryUrls,
+  projectsForOrigin,
+  workspaceProjectCatalog,
+} from '../../services/projectRepositories.js'
 import { workspacePathStatuses } from '../../services/workspaceAvailability.js'
 import { ensureWorkspaceAgentInstructions } from '../../services/agentInstructions.js'
 import { readFile } from '../../services/fileSystem.js'
@@ -65,6 +73,7 @@ export function useWorkspaceBootstrap({
   const responsiveZone = ref('wide')
   const viewportWidth = ref(window.innerWidth)
   const unavailableWorkspacePaths = ref(new Set())
+  const gettingProjectFiles = ref('')
   const workspaceViewByPath = new Map()
   let automaticResumeEnabled = false
   let automaticResumeLauncherFailure = ''
@@ -337,11 +346,58 @@ export function useWorkspaceBootstrap({
     }
   }
 
+  // Home and the switcher share one operation. A download is not a workspace
+  // switch: keep the current Graph live until there is a folder to open.
+  async function getProjectFiles(project, remoteUrl) {
+    if (disposed || gettingProjectFiles.value) return false
+    const url = githubRepository(remoteUrl)
+    if (!project?.id || !url || !projectRepositoryUrls(project).includes(url)) return false
+    if (graphTransitionDepth) {
+      diagnostic.value = 'Wait for the project to open. Then try again.'
+      return false
+    }
+    const generation = openGeneration
+    const startingProject = graph.homeProjectId || graph.workspaceProjectId
+    const current = () => !disposed && generation === openGeneration
+      && startingProject === (graph.homeProjectId || graph.workspaceProjectId)
+    const repository = url.slice('https://github.com/'.length)
+    gettingProjectFiles.value = repository
+    try {
+      // The registry can include checkouts that are not in recent folders.
+      const local = (await projectFoldersByOrigin(project.id))[url]
+      if (!current()) return false
+      if (local) return await openWorkspace(local, { project, expectedRepository: url })
+
+      const { save } = await import('@tauri-apps/plugin-dialog')
+      if (!current()) return false
+      const selection = await save({
+        title: `Choose a new folder for ${repository}`,
+        defaultPath: repository.split('/').pop(),
+      })
+      const path = typeof selection === 'string' ? selection : selection?.path
+      if (!path || !current()) return false
+      await verifyProjectTarget(project, url)
+      if (!current()) return false
+      await cloneProjectRepository(url, path)
+      if (!current()) {
+        if (!disposed) diagnostic.value = `Files downloaded to ${path}. Use Open folder to open them.`
+        return false
+      }
+      return await openWorkspace(path, { project, expectedRepository: url })
+    } catch (cause) {
+      if (!disposed) diagnostic.value = `Could not get files from ${repository}: ${errorMessage(cause)}`
+      return false
+    } finally {
+      gettingProjectFiles.value = ''
+    }
+  }
+
   async function openWorkspace(path, {
     persist = true,
     activate = true,
     create = false,
     project = null,
+    expectedRepository = '',
     restoreActivity = true,
     fallbackToHome = activate,
     generation = ++openGeneration,
@@ -364,7 +420,7 @@ export function useWorkspaceBootstrap({
     }
     graphTransitionDepth += 1
     try {
-      const configuration = await ensureWorkspaceConfiguration(path, { create, project, mountIntent, isCurrent })
+      const configuration = await ensureWorkspaceConfiguration(path, { create, project, expectedRepository, mountIntent, isCurrent })
       if (!isCurrent()) return false
       if (configuration === false) {
         await restoreGraphMount(mountIntent, previousPath)
@@ -455,7 +511,9 @@ export function useWorkspaceBootstrap({
       if (!workspaceOpened) await restoreGraphMount(mountIntent, previousPath)
       if (!isCurrent()) return false
       const action = create ? 'be created' : 'open'
-      diagnostic.value = `Workspace could not ${action}: ${errorMessage(cause)}`
+      diagnostic.value = expectedRepository
+        ? `Could not open ${path}: ${errorMessage(cause)}`
+        : `Workspace could not ${action}: ${errorMessage(cause)}`
       return false
     } finally {
       graphTransitionDepth -= 1
@@ -650,7 +708,18 @@ export function useWorkspaceBootstrap({
     await mountBusinessGraph(previousPath)
   }
 
-  async function ensureWorkspaceConfiguration(path, { create = false, project: target = null, mountIntent, isCurrent = () => !disposed } = {}) {
+  async function verifyProjectTarget(target, expectedRepository) {
+    const node = await getGraphNode(target.id)
+    const sourcePath = target.sourcePath || target.provenance?.sourcePath
+    if (node?.kind !== 'project' || node.id !== target.id || (sourcePath && node.provenance?.sourcePath !== sourcePath)) {
+      throw new Error('This Project is unavailable in the selected folder.')
+    }
+    if (expectedRepository && !projectRepositoryUrls(node).includes(expectedRepository)) {
+      throw new Error('This repository is no longer linked to the project.')
+    }
+  }
+
+  async function ensureWorkspaceConfiguration(path, { create = false, project: target = null, expectedRepository, mountIntent, isCurrent = () => !disposed } = {}) {
     const workspace = String(path || '').trim()
     if (!workspace || !window.__TAURI_INTERNALS__) return null
     let teamRoot = ''
@@ -666,6 +735,9 @@ export function useWorkspaceBootstrap({
     if (!isCurrent()) return false
     const origin = create ? '' : githubRepository(await projectOrigin(workspace))
     if (!isCurrent()) return false
+    if (expectedRepository && origin !== expectedRepository) {
+      throw new Error('The folder does not contain the selected GitHub repository.')
+    }
     if (!teamRoot && !target && !existing?.project && !origin) return null
     const graphRoot = create ? null : workspace
     // Setup reads the native index before the workspace is committed. Keep
@@ -677,11 +749,8 @@ export function useWorkspaceBootstrap({
     if (!isCurrent()) return false
 
     if (target?.id) {
-      const node = await getGraphNode(target.id)
-      const sourcePath = target.sourcePath || target.provenance?.sourcePath
-      if (node?.kind !== 'project' || (sourcePath && node.provenance?.sourcePath !== sourcePath)) {
-        throw new Error('This Project is unavailable in the selected folder.')
-      }
+      await verifyProjectTarget(target, expectedRepository)
+      if (!isCurrent()) return false
       if (existing?.project && existing.project !== target.id) {
         throw new Error('This folder belongs to a different Project. Choose another folder.')
       }
@@ -985,6 +1054,8 @@ export function useWorkspaceBootstrap({
     dispose,
     ensureCoreActivities,
     focusNarrowPane,
+    getProjectFiles,
+    gettingProjectFiles,
     initialized,
     mountBusinessGraph,
     openWorkspace,

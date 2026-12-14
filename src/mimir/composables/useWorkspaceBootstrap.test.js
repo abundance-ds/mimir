@@ -22,6 +22,7 @@ vi.mock('../../services/workspaceConfig.js', () => config)
 vi.mock('../../services/agentInstructions.js', () => ({ ensureWorkspaceAgentInstructions: vi.fn() }))
 
 import { invoke } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
 import { useBusinessGraphStore } from '../../stores/businessGraph.js'
 import { useWorkbenchStore } from '../../stores/workbench.js'
 import { useWorkspaceBootstrap } from './useWorkspaceBootstrap.js'
@@ -330,6 +331,104 @@ describe('workspace Graph hydration', () => {
     expect(graph.status).toBeNull()
     expect(graphApi.listenForGraphChanges).not.toHaveBeenCalled()
     expect(editorFiles.refreshGraphDocuments).not.toHaveBeenCalled()
+  })
+})
+
+describe('project repository downloads', () => {
+  const url = 'https://github.com/company/work'
+  const target = { ...project, sourcePath: '/team/work.md', repositories: [url] }
+  const node = { ...project, properties: { repositories: [url] }, provenance: { sourcePath: target.sourcePath } }
+  const clone = vi.fn()
+
+  beforeEach(() => {
+    graphApi.getGraphNode.mockResolvedValue(node)
+    graphApi.queryGraph.mockResolvedValue({ items: [target], total: 1 })
+    config.projectWorkspacePaths.mockResolvedValue([])
+    vi.mocked(save).mockResolvedValue('/download')
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === 'project_repository_clone') return clone(args)
+      if (command === 'project_repository_origin') return 'git@github.com:Company/Work.git'
+      if (command === 'team_repository_status') return { managed: true, root: teamRoot }
+    })
+  })
+
+  it('uses the registered checkout even if it is absent from recent folders', async () => {
+    config.projectWorkspacePaths.mockResolvedValue([{ path: '/already-here' }])
+    config.loadWorkspaceConfig.mockResolvedValue(savedConfig)
+    const { bootstrap, workspaceFiles } = setup()
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(true)
+    expect(workspaceFiles.workspacePath).toBe('/already-here')
+    expect(save).not.toHaveBeenCalled()
+    expect(clone).not.toHaveBeenCalled()
+  })
+
+  it('does not switch or write on cancellation or clone failure and permits a retry', async () => {
+    const { bootstrap, workspaceFiles, diagnostic } = setup()
+    vi.mocked(save).mockResolvedValueOnce(null)
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(false)
+    expect(clone).not.toHaveBeenCalled()
+    expect(diagnostic.value).toBe('')
+    clone.mockRejectedValueOnce(new Error('Access denied'))
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(false)
+    expect(diagnostic.value).toContain('Access denied')
+    expect(bootstrap.gettingProjectFiles.value).toBe('')
+    expect(workspaceFiles.openWorkspace).not.toHaveBeenCalled()
+    expect(config.saveWorkspaceConfig).not.toHaveBeenCalled()
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(true)
+  })
+
+  it('checks the project source and link after confirmation and again before attachment', async () => {
+    const { bootstrap, workspaceFiles, diagnostic } = setup()
+    graphApi.getGraphNode.mockResolvedValueOnce({ ...node, provenance: { sourcePath: '/private/work.md' } })
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(false)
+    expect(clone).not.toHaveBeenCalled()
+    clone.mockImplementationOnce(() => { graphApi.getGraphNode.mockResolvedValue({ ...node, properties: {} }) })
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(false)
+    expect(clone).toHaveBeenCalledOnce()
+    expect(diagnostic.value).toContain('/download')
+    expect(diagnostic.value).toContain('no longer linked')
+    expect(workspaceFiles.workspacePath).toBe('/old')
+    expect(config.saveWorkspaceConfig).not.toHaveBeenCalled()
+  })
+
+  it('rejects a checkout whose actual origin differs from the selected repository', async () => {
+    const { bootstrap, workspaceFiles, diagnostic } = setup()
+    const base = vi.mocked(invoke).getMockImplementation()
+    vi.mocked(invoke).mockImplementation((cmd, args) => cmd === 'project_repository_origin'
+      ? 'https://github.com/other/work' : base(cmd, args))
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(false)
+    expect(diagnostic.value).toContain('does not contain the selected GitHub repository')
+    expect(workspaceFiles.openWorkspace).not.toHaveBeenCalled()
+    expect(config.saveWorkspaceConfig).not.toHaveBeenCalled()
+  })
+
+  it('rejects duplicate requests and never switches back after a later project selection', async () => {
+    const { bootstrap, workspaceFiles, diagnostic } = setup()
+    let finish
+    clone.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const pending = bootstrap.getProjectFiles(target, url)
+    await vi.waitFor(() => expect(clone).toHaveBeenCalledOnce())
+    expect(bootstrap.gettingProjectFiles.value).toBe('company/work')
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(false)
+    expect(save).toHaveBeenCalledOnce()
+    expect(await bootstrap.selectProject({ ...project, id: 'later' })).toBe(true)
+    finish()
+    expect(await pending).toBe(false)
+    expect(workspaceFiles.workspacePath).toBe('')
+    expect(config.saveWorkspaceConfig).not.toHaveBeenCalled()
+    expect(diagnostic.value).toContain('/download')
+  })
+
+  it('ignores a folder choice returned after disposal', async () => {
+    const { bootstrap } = setup()
+    let choose
+    vi.mocked(save).mockImplementationOnce(() => new Promise(resolve => { choose = resolve }))
+    const pending = bootstrap.getProjectFiles(target, url)
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce())
+    bootstrap.dispose()
+    choose('/late')
+    expect(await pending).toBe(false)
+    expect(clone).not.toHaveBeenCalled()
   })
 })
 

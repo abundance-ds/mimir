@@ -1,4 +1,5 @@
 import { graphKindLabel } from './apps/business-graph/graphEntryMetadata.js'
+import { projectSwitcherRow } from './projectNavigation.js'
 
 const DEFAULT_GROUP_LIMIT = 5
 const FILE_SCOPE_LIMIT = 100
@@ -258,15 +259,11 @@ function chatResult(chat) {
 
 function projectResult(project) {
   return result({
-    key: `project:${project.project?.id || project.path}`,
+    ...projectSwitcherRow(project),
     type: 'project',
     group: 'Projects',
-    title: project.name || basename(project.path),
-    meta: project.meta || parentPath(project.path),
     projectRecord: project.project,
     verb: 'Switch',
-    icon: 'project',
-    path: project.path,
     search: [project.name, project.path],
   })
 }
@@ -516,12 +513,6 @@ function formatActivityTime(value) {
 
 function basename(path) {
   return String(path || '').replaceAll('\\', '/').split('/').filter(Boolean).at(-1) || ''
-}
-
-function parentPath(path) {
-  const normalized = String(path || '').replaceAll('\\', '/').replace(/\/+$/, '')
-  const name = basename(normalized)
-  return normalized.slice(0, Math.max(0, normalized.length - name.length)).replace(/\/$/, '') || '/'
 }
 
 function normalizePath(value) {

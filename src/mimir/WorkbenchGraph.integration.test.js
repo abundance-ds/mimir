@@ -100,7 +100,7 @@ describe('Graph Details through Workbench', () => {
     vi.unstubAllGlobals()
   })
 
-  it('starts on Team Projects, opens Home without a folder, and downloads only on request', async () => {
+  it.each(['Home', 'sidebar'])('downloads only on request from %s and reopens the linked folder', async entry => {
     window.__TAURI_INTERNALS__ = {}
     localStorage.setItem('mimir:editor:settings:v1', JSON.stringify({ identitySetupComplete: true }))
     const id = 'engagement', url = 'https://github.com/company/work'
@@ -127,16 +127,26 @@ describe('Graph Details through Workbench', () => {
     await vi.dynamicImportSettled()
     await flushPromises()
     await vi.waitFor(() => expect(wrapper.find('[data-project-entry="engagement"]').exists()).toBe(true))
-    await wrapper.get('[data-project-entry="engagement"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.get('[data-home-project]').text()).toContain('Client review')
-    expect(wrapper.get('[aria-label="Project files"]').text()).toContain('No local folder')
+    if (entry === 'Home') {
+      await wrapper.get('[data-project-entry="engagement"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.get('[data-home-project]').text()).toContain('Client review')
+      expect(wrapper.get('[aria-label="Project files"]').text()).toContain('No local folder')
+    } else {
+      await wrapper.get('[data-sidebar-workspace]').trigger('click')
+      expect(invoke.mock.calls.some(([cmd]) => cmd === 'project_repository_origin')).toBe(false)
+    }
     expect(useWorkspaceFilesStore().workspacePath).toBe('')
     expect(invoke.mock.calls.some(([cmd]) => cmd === 'project_repository_clone')).toBe(false)
-    const getFiles = wrapper.get('[aria-label="Project files"]').findAll('button').find(button => button.text() === 'Get files…')
     vi.mocked(save).mockResolvedValueOnce('/downloaded')
-    await getFiles.trigger('click')
+    if (entry === 'Home') {
+      const getFiles = wrapper.get('[aria-label="Project files"]').findAll('button').find(button => button.text() === 'Get files…')
+      await getFiles.trigger('click')
+    } else {
+      document.querySelector('[data-project-get-files="engagement"]').click()
+    }
     await flushPromises()
+    expect(save).toHaveBeenLastCalledWith({ title: expect.stringContaining('company/work'), defaultPath: 'work' })
     expect(invoke).toHaveBeenCalledWith('project_repository_clone', { remoteUrl: url, destination: '/downloaded' })
     expect(descriptor.project).toBe(id)
     expect(useWorkspaceFilesStore().workspacePath).toBe('/downloaded')
@@ -149,6 +159,8 @@ describe('Graph Details through Workbench', () => {
     expect(invoke).toHaveBeenCalledWith('file_index_close')
     expect(wrapper.get('[data-home-project]').text()).toContain('Planning')
     await wrapper.get('[data-sidebar-workspace]').trigger('click')
+    expect(document.querySelector('[data-project-get-files="engagement"]')).toBeNull()
+    expect(switcherRow('Client review').textContent).toContain('/downloaded')
     switcherRow('Client review').click()
     await flushPromises()
     expect(useWorkspaceFilesStore().workspacePath).toBe('/downloaded')
@@ -228,6 +240,8 @@ describe('Graph Details through Workbench', () => {
     // First visit to Planning has no last open tab, so Sidebar switcher falls back to Planning Home.
     await wrapper.get('[data-sidebar-workspace]').trigger('click')
     const switcherRow = label => [...document.querySelectorAll('[data-project-menu-item]')].find(el => el.textContent.includes(label))
+    expect(switcherRow('Planning').textContent).toContain('/beta')
+    expect(switcherRow('Planning').querySelector('[role="img"][aria-label="Team"]')).not.toBeNull()
     switcherRow('Planning').click()
     await vi.dynamicImportSettled()
     await flushPromises()
@@ -241,6 +255,9 @@ describe('Graph Details through Workbench', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', metaKey: true, shiftKey: true, bubbles: true, cancelable: true }))
     await vi.dynamicImportSettled()
     await flushPromises()
+    const previous = document.querySelector('[data-quick-open-row][aria-selected="true"]')
+    expect(previous.textContent).toContain('/alpha')
+    expect(previous.querySelector('[role="img"][aria-label="Team"]')).not.toBeNull()
     document.querySelector('[data-quick-open-input]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
     await flushPromises()
     expect(useWorkspaceFilesStore().workspacePath).toBe('/alpha')

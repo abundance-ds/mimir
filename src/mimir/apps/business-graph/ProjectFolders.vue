@@ -12,7 +12,7 @@
       <IconBrandGithub :size="14" aria-hidden="true" />
       <button class="mr-auto truncate" :title="url" @click="visit(url)">{{ url.slice('https://github.com/'.length) }}</button>
       <span v-if="linked && origin === url" class="text-ink-3">Open here</span>
-      <button v-else class="text-accent" :disabled="busy || locating" @click="getFiles(url)">{{ localByUrl[url] ? 'Open folder' : 'Get files…' }}</button>
+      <button v-else class="text-accent" :disabled="busy || locating || navigation.gettingFiles" @click="getFiles(url)">{{ localByUrl[url] ? 'Open folder' : 'Get files…' }}</button>
       <button v-if="editing" :disabled="busy" :aria-label="'Remove link to ' + url" @click="saveLinks(repositories.filter(item => item !== url))">Remove link</button>
     </div>
     <button v-if="editing && linked" class="mt-1" :disabled="busy" @click="attach('existing')">Use another local folder…</button>
@@ -40,10 +40,8 @@
 <script setup>
 import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue'
 import { IconBrandGithub, IconFolder } from '@tabler/icons-vue'
-import { save } from '@tauri-apps/plugin-dialog'
 import { useBusinessGraphStore } from '../../../stores/businessGraph.js'
-import { projectWorkspacePaths } from '../../../services/workspaceConfig.js'
-import { cloneProjectRepository, githubRepository, projectOrigin, publishProjectRepository } from '../../../services/projectRepositories.js'
+import { githubRepository, projectFoldersByOrigin, projectOrigin, projectRepositoryUrls, publishProjectRepository } from '../../../services/projectRepositories.js'
 import { githubConnectionStatus, teamRepositoryStatus, syncManagedProject } from '../../../services/managedRepositories.js'
 import { openExternalUrl } from '../../../services/externalLinks.js'
 import { projectNavigationKey } from '../../projectNavigation.js'
@@ -52,8 +50,7 @@ const props = defineProps({ project: { type: Object, required: true }, linked: B
 const emit = defineEmits(['changed'])
 const navigation = inject(projectNavigationKey)
 const graph = useBusinessGraphStore()
-const repositories = computed(() => [...new Set((Array.isArray(props.project.properties?.repositories)
-  ? props.project.properties.repositories : []).map(githubRepository).filter(Boolean))])
+const repositories = computed(() => projectRepositoryUrls(props.project))
 const editing = ref(false), publishing = ref(false), busy = ref(false), locating = ref(false)
 const urlDraft = ref(''), repoName = ref(''), urlInput = ref(null), error = ref(''), progress = ref('')
 const remote = ref(''), localByUrl = ref({})
@@ -66,11 +63,13 @@ watch(() => [props.project.id, props.workspace, props.linked], async () => {
   remote.value = ''
   localByUrl.value = {}
   try {
-    const [currentOrigin, folders] = await Promise.all([props.linked ? projectOrigin(props.workspace) : null, projectWorkspacePaths(props.project.id)])
-    const entries = await Promise.all((folders || []).map(async ({ path }) => [githubRepository(await projectOrigin(path)), path]))
+    const [currentOrigin, folders] = await Promise.all([
+      props.linked ? projectOrigin(props.workspace) : null,
+      projectFoldersByOrigin(props.project.id),
+    ])
     if (request !== generation) return
     remote.value = currentOrigin || ''
-    localByUrl.value = Object.fromEntries(entries.filter(([url]) => url))
+    localByUrl.value = folders
     if (editing.value && !urlDraft.value) urlDraft.value = origin.value
   } catch (cause) { if (request === generation) error.value = String(cause?.message || cause) }
   finally { if (request === generation) locating.value = false }
@@ -112,13 +111,7 @@ function visit(url) { return run('', () => openExternalUrl(url)) }
 function getFiles(url) {
   const path = localByUrl.value[url]
   if (path) return attach('existing', path)
-  return run('Getting files…', async () => {
-    const project = props.project
-    const destination = await save({ title: 'Choose a new folder for the repository', defaultPath: url.split('/').pop() })
-    if (!destination || !alive) return
-    await cloneProjectRepository(url, destination)
-    if (alive && props.project.id === project.id && (graph.homeProjectId || graph.workspaceProjectId) === project.id) await navigation.attach(project, 'existing', destination)
-  })
+  return run('', () => navigation.getFiles(props.project, url))
 }
 function preparePublish() {
   return run('', async () => {

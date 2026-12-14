@@ -122,7 +122,9 @@
                   class="grid size-7 shrink-0 place-items-center text-ink-3"
                   :class="{ 'mt-0.5': result.type === 'history' }"
                 >
+                  <ProjectScopeIcon v-if="result.type === 'project'" :scope="result.projectScope" />
                   <component
+                    v-else
                     :is="iconFor(result.icon)"
                     :size="15"
                     :stroke-width="1.7"
@@ -142,9 +144,11 @@
                     >
                       {{ result.project }}
                     </span>
-                    <span class="max-w-[48%] shrink-0 truncate font-mono text-[9px] text-ink-3">
-                      {{ result.meta }}
+                    <span v-if="result.type === 'project'" dir="rtl" :title="result.path"
+                      class="max-w-[48%] shrink-0 truncate font-mono text-[10px] text-ink-3">
+                      <bdi dir="ltr">{{ result.meta }}</bdi>
                     </span>
+                    <span v-else class="max-w-[48%] shrink-0 truncate font-mono text-[9px] text-ink-3">{{ result.meta }}</span>
                   </span>
                   <span
                     v-if="result.detail"
@@ -249,7 +253,6 @@ import {
   IconTimeline,
   IconFile,
   IconFileStack,
-  IconFolder,
   IconFolderOpen,
   IconFolderPlus,
   IconFocus2,
@@ -272,6 +275,7 @@ import { searchGraph } from '../../services/businessGraph.js'
 import { searchActivityHistory } from '../../services/activities.js'
 import IconProviderAnthropic from '../../shared/icons/IconProviderAnthropic.vue'
 import IconProviderOpenAI from '../../shared/icons/IconProviderOpenAI.vue'
+import ProjectScopeIcon from './ProjectScopeIcon.vue'
 import {
   buildQuickOpenResults,
   parseQuickOpenQuery,
@@ -777,7 +781,6 @@ const icons = {
   graph: IconTopologyStar3,
   tracker: IconTimeline,
   routines: IconClockPlay,
-  project: IconFolder,
   'project-open': IconFolderOpen,
   'project-create': IconFolderPlus,
   'chat-channel': IconHash,

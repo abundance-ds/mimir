@@ -234,6 +234,10 @@
     @save="finishWorkspaceSetup"
   />
   <IdentitySetupDialog :open="identitySetupOpen && !workspaceSetupOpen" @close="identitySetupOpen = false" @team-setup="openIdentityTeamSetup" />
+  <div v-if="gettingProjectFiles" role="status" data-project-download
+    class="pointer-events-none fixed right-2 top-12 z-40 max-w-[calc(100%-16px)] truncate border border-rule bg-surface px-3 py-2 text-[11px] text-ink-2">
+    Getting files from {{ gettingProjectFiles }}…
+  </div>
 </template>
 
 <script setup>
@@ -460,6 +464,7 @@ const {
   createWorkspace,
   ensureCoreActivities,
   focusNarrowPane,
+  gettingProjectFiles,
   initialized,
   openWorkspace,
   persistWorkbench,
@@ -639,23 +644,28 @@ const navigationGraph = useBusinessGraphStore()
 const activeProjectId = computed(() => navigationGraph.homeProjectId || navigationGraph.workspaceProjectId)
 const workspaceName = computed(() => navigationGraph.navigationProjects.find(row => row.id === activeProjectId.value)?.title || basename(workspaceFiles.workspacePath))
 const switcherProjects = computed(() => {
-  const available = new Map(navigationGraph.navigationProjects.map(project => [project.id, project]))
-  const scopeNames = { team: 'Team Project', private: 'Private Project', project: 'Workspace Project' }
+  const projects = new Map(navigationGraph.navigationProjects.map(project => [project.id, project]))
+  const listed = new Set()
   const rowFor = (project, folder) => ({
     ...folder,
     project,
     name: project.title,
     current: project.id === activeProjectId.value,
-    meta: scopeNames[project.scopeId?.split(':')[0]],
   })
   const localRows = recentWorkspaces.value.map(folder => {
     const id = cachedWorkspaceConfig(folder.path)?.project
-    const project = available.get(id)
-    if (!project || folder.missing) return folder
-    available.delete(id)
+    if (!id) return folder
+    const project = projects.get(id)
+    // Other folders for the same project open by path but still show its scope.
+    if (!project || folder.missing || listed.has(id)) {
+      return { ...folder, linkedProject: project || { id } }
+    }
+    listed.add(id)
     return rowFor(project, folder)
   })
-  const remaining = [...available.values()].sort((a, b) => a.title.localeCompare(b.title))
+  const remaining = [...projects.values()]
+    .filter(project => !listed.has(project.id))
+    .sort((a, b) => a.title.localeCompare(b.title))
   return [...localRows, ...remaining.map(project => rowFor(project))]
 })
 
@@ -714,6 +724,8 @@ async function openProjectHome({ required = false, shouldActivate = () => true, 
 
 provide(projectNavigationKey, {
   select: openTeamProject,
+  getFiles: workspaceBootstrap.getProjectFiles,
+  get gettingFiles() { return Boolean(gettingProjectFiles.value) },
   async attach(project, action, path) {
     let opened
     if (path) opened = await openWorkspace(path, { project, activate: false })
