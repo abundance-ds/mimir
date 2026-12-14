@@ -104,8 +104,39 @@ try {
       count++
     }
   }
-  // At the minimum width every Files action must remain inside the sidebar.
+  // Measure the rendered name and metadata. DOM text alone cannot tell us
+  // whether the version, extension or time is actually visible.
   await page.setViewport({ width: 1400, height: 900 })
+  for (const width of [120, 240, 280, 343, 344, 400]) {
+    await page.goto(`${base}/harness/files.html?width=${width}&filesHeight=340&tools=2&states`, { waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('.compact-file-row[data-file-row$="v03.md"]')
+    await paint()
+    await page.$eval('[data-sidebar-state]', (side, width) => {
+      const row = name => side.querySelector(`[data-file-row$="${name}"]`)
+      const rect = el => el.getBoundingClientRect()
+      const check = (ok, message) => { if (!ok) throw new Error(`${width} px: ${message}`) }
+      const name = row('v03.md').querySelector('[data-file-name]')
+      check(name.clientWidth >= 36, 'Nested filename lost its prefix')
+      if (width === 240 || width === 280) {
+        const [prefix, tail] = name.querySelector('.file-stem').children
+        check(prefix.clientWidth > 0 && prefix.scrollWidth > prefix.clientWidth, 'Expected a truncated prefix')
+        check(tail.textContent === 'v03' && rect(tail).right <= rect(name).right, 'Version clipped')
+        check(rect(name.lastElementChild).right <= rect(name).right, 'Extension clipped')
+      }
+      const favorite = row('beta-plan.md')
+      const git = favorite.querySelector('[data-file-git]')
+      const star = favorite.querySelector('[data-file-favorite-marker]')
+      const age = favorite.querySelector('[data-file-modified]')
+      check(git.textContent === 'M' && rect(git).right <= rect(star).left, 'Git and favorite overlap')
+      check(Boolean(age) === (width >= 344), 'Wrong modification time breakpoint')
+      if (!age) return
+      const plain = row('README.md').querySelector('[data-file-modified]')
+      check(rect(star).right <= rect(age).left && plain.scrollWidth <= plain.clientWidth, 'Time does not fit')
+      check(rect(plain).right === rect(age).right && rect(age).right === rect(side.querySelector('[data-activity-time]')).right,
+        'Time must stay at the right edge, even without Git or a favorite')
+    }, width)
+  }
+  // At the minimum width every Files action must remain inside the sidebar.
   await page.goto(`${base}/harness/files.html?width=120&recording`, { waitUntil: 'networkidle0' })
   const toolbarFits = await page.$eval('[data-sidebar-state] [data-files-compact-toolbar]', toolbar => {
     const box = toolbar.getBoundingClientRect()

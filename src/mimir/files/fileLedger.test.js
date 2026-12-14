@@ -8,9 +8,26 @@ import {
   gitLabel,
   gitMark,
   modifiedDateTime,
+  splitFileName,
 } from './fileLedger.js'
 
 describe('file ledger formatting', () => {
+  it.each([
+    ['quarterly-planning-v03.md', 'quarterly-planning-', 'v03', '.md'],
+    ['FileTreeRow.test.js', 'FileTree', 'Row', '.test.js'],
+    ['Widget.spec.ts', 'Wid', 'get', '.spec.ts'],
+    ['archive-012.TAR.GZ', 'archive-', '012', '.TAR.GZ'],
+    ['notes 👩‍💻e\u0301x.txt', 'notes ', '👩‍💻e\u0301x', '.txt'],
+    ['.env.local', '.', 'env', '.local'],
+    ['a.js', 'a', '', '.js'],
+  ])('keeps the distinguishing ending and complete extension of %s', (name, prefix, tail, extension) => {
+    expect(splitFileName(name)).toEqual({ prefix, tail, extension })
+  })
+
+  it.each(['README', '.gitignore', 'draft.', '1. Project scope', 'report.a-very-long-dotted-title'])('does not pin a false extension on %s', name => {
+    expect(splitFileName(name)).toBeNull()
+  })
+
   it('formats file sizes without noisy decimals', () => {
     expect(formatFileSize(0)).toBe('0 B')
     expect(formatFileSize(1536)).toBe('1.5 KB')

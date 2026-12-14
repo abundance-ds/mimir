@@ -10,15 +10,18 @@ import { useWorkspaceFilesStore } from '../src/stores/workspaceFiles.js'
 import { useSettingsStore } from '../src/stores/settings.js'
 
 const root = '/fixture'
+const now = Date.now()
 const entries = [
-  ['docs', true], ['docs/specs', true], ['docs/specs/alpha-search-notes.md', false],
-  ['docs/specs/very-long-sidebar-interaction-specification.md', false],
-  ['src', true], ['src/sidebar.vue', false], ['README.md', false],
-  ['beta-plan.md', false], ['diagram.svg', false],
-].map(([relativePath, isDirectory]) => ({
+  ['docs', true], ['docs/specs', true], ['docs/specs/alpha-search-notes.md', false, 12],
+  ['docs/specs/quarterly-planning-notes-v03.md', false, 180],
+  ['docs/specs/quarterly-planning-notes-v04.md', false],
+  ['docs/specs/very-long-sidebar-interaction-specification.md', false, 2880],
+  ['src', true], ['src/sidebar.vue', false], ['README.md', false, 364 * 1440],
+  ['beta-plan.md', false, 120], ['diagram.svg', false, 21 * 1440],
+].map(([relativePath, isDirectory, minutes = 0]) => ({
   path: `${root}/${relativePath}`, relativePath, name: relativePath.split('/').at(-1),
   isDirectory, textReadable: !isDirectory, openBehavior: isDirectory ? 'directory' : 'text',
-  mtime: Date.now(), size: isDirectory ? 0 : 1024,
+  mtime: now - minutes * 60_000, size: isDirectory ? 0 : 1024,
 }))
 const indexed = entries.filter(entry => !entry.isDirectory)
 let tokenId = 0
@@ -52,7 +55,11 @@ window.__TAURI_INTERNALS__ = {
       case 'managed_project_status': return { managed: false }
       case 'settings_load': return { settings: { editor: { editorTheme: 'dracula' } } }
       case 'file_index_refresh': return { added: 0, changed: 0, removed: 0 }
-      case 'git_review_changes': return []
+      case 'git_changes': return [
+        { path: 'docs/specs/alpha-search-notes.md', status: 'modified', unstaged: true },
+        { path: 'docs/specs/quarterly-planning-notes-v04.md', status: 'new', unstaged: true },
+        { path: 'beta-plan.md', status: 'modified', unstaged: true },
+      ]
       default: return null
     }
   },
@@ -109,13 +116,13 @@ createApp({
       h('div', { class: 'flex items-center gap-2 border-b border-rule p-2' }, [
         h('strong', 'Files UI check'),
         button('Toggle Sidebar', () => { collapsed.value = !collapsed.value }),
-        ...[120, 240, 280, 400].map(value => button(`${value} px`, () => { width.value = value })),
+        ...[120, 240, 280, 344, 400].map(value => button(`${value} px`, () => { width.value = value })),
         button('Dark', () => document.documentElement.setAttribute('data-theme', 'dracula')),
         button('Light', () => document.documentElement.setAttribute('data-theme', 'light')),
         h('span', { class: 'text-ink-3' }, 'Try alpha, beta, limit, error, slow.'),
       ]),
       h('div', { class: 'flex min-h-0 flex-1' }, [
-        h('div', { class: 'shrink-0 border-r border-rule', style: { width: `${collapsed.value ? 52 : width.value}px` } }, [
+        h('div', { class: 'shrink-0', style: { width: `${collapsed.value ? 52 : width.value}px` } }, [
           h(WorkbenchSidebar, {
             workspaceName: 'Project', workspacePath: root, collapsed: collapsed.value, filesCollapsed: filesCollapsed.value, filesHeight: filesHeight.value,
             tools, meetingCapture: meetingCapture.value, blockingIds, restoringIds, activities: activities.value, activeActivityId: activeActivityId.value,
@@ -127,7 +134,7 @@ createApp({
             onToggleCollapse: () => { collapsed.value = !collapsed.value },
           }, { files: ({ collapse }) => h(FilesActivity, { compact: true, collapsible: true, onCollapse: collapse, active: !collapsed.value && !filesCollapsed.value, onOpenFile: open }) }),
         ]),
-        h('div', { class: 'flex w-[540px] min-w-0 flex-col border-r border-rule' }, [
+        h('div', { class: 'flex w-[540px] min-w-0 flex-col border-x border-rule' }, [
           h('div', { class: 'pane-header' }, [h(ActivityTabs, { tabs: activities.value, blockingIds, restoringIds, activeId: activeActivityId.value, onSelect: selectActivity, onClose: closeActivity, onReorder: reorderActivities, onRename: renameActivity })]),
           h('div', { class: 'min-h-0 flex-1' }, [h(FilesActivity, { active: true, onOpenFile: open })]),
         ]),

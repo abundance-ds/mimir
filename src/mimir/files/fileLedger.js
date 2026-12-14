@@ -75,6 +75,23 @@ const FILE_COLLATOR = new Intl.Collator(undefined, {
   sensitivity: 'base',
 })
 
+const GRAPHEMES = new Intl.Segmenter()
+const COMPOUND_EXTENSION = /\.(?:(?:test|spec)\.[cm]?[jt]sx?|d\.[cm]?ts|tar\.(?:gz|bz2|xz|zst))$/i
+
+// Keep the full name in the DOM. CSS chooses which part can shrink, based on
+// the space left after indentation, icons and metadata, not the pane width.
+export function splitFileName(name) {
+  const dot = name.match(COMPOUND_EXTENSION)?.index ?? name.lastIndexOf('.')
+  if (dot <= 0 || dot === name.length - 1) return null
+  // A dotted title can end with a whole phrase. Don't pin it over the name.
+  const extension = name.slice(dot)
+  if (extension.length > 13 || /\s/.test(extension)) return null
+  const stem = name.slice(0, dot)
+  const characters = Array.from(GRAPHEMES.segment(stem), part => part.segment)
+  const tail = characters.length > 3 ? characters.slice(-3).join('') : ''
+  return { prefix: stem.slice(0, stem.length - tail.length), tail, extension }
+}
+
 export function formatFileSize(bytes) {
   const count = Number(bytes)
   if (!Number.isFinite(count) || count < 0) return '—'

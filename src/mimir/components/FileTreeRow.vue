@@ -11,6 +11,7 @@
     :class="[
       row.secondary ? 'h-9' : 'h-7',
       compact ? 'compact-file-row' : '',
+      showAge ? 'with-file-age' : '',
       selected ? (compact ? 'bg-chrome-high text-ink' : 'bg-accent-soft text-ink') : (compact ? 'text-ink-2 hover:bg-chrome-mid' : 'text-ink-2 hover:bg-chrome-high'),
       dropTarget ? 'bg-accent-soft ring-1 ring-inset ring-accent' : '',
       dragSource ? 'opacity-45' : '',
@@ -20,24 +21,24 @@
     @dblclick.prevent="activate"
   >
     <span
-      v-for="guide in row.depth"
+      v-for="guide in indentDepth"
       :key="guide"
       aria-hidden="true"
       class="pointer-events-none absolute inset-y-0 w-px"
       :class="compact ? 'bg-rule' : 'bg-rule-light'"
-      :style="{ left: `${10 + (guide - 1) * (compact ? 12 : 17)}px` }"
+      :style="{ left: `calc(10px + ${guide - 1} * var(--file-indent))` }"
     />
     <span
       v-if="ancestry && !compact"
       aria-hidden="true"
       class="pointer-events-none absolute inset-y-0 w-px bg-accent/55"
-      :style="{ left: `${10 + Math.max(row.depth - 1, 0) * (compact ? 12 : 17)}px` }"
+      :style="{ left: `calc(10px + ${Math.max(indentDepth - 1, 0)} * var(--file-indent))` }"
     />
 
     <form
       v-if="editing"
       class="flex h-full min-w-0 flex-1 items-center"
-      :style="{ paddingLeft: `${7 + row.depth * (compact ? 12 : 17)}px` }"
+      :style="{ paddingLeft: `calc(7px + ${indentDepth} * var(--file-indent))` }"
       @click.stop
       @dblclick.stop
       @submit.prevent="$emit('commit-edit')"
@@ -66,11 +67,11 @@
       v-else
       type="button"
       class="flex h-full min-w-0 items-center text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent"
-      :style="{ paddingLeft: `${4 + row.depth * (compact ? 12 : 17)}px` }"
-      :title="entry.relativePath || entry.name"
+      :style="{ paddingLeft: `calc(4px + ${indentDepth} * var(--file-indent))` }"
+      :title="entryTitle"
       :aria-label="entryAriaLabel"
     >
-      <span class="grid size-5 shrink-0 place-items-center text-ink-4">
+      <span class="file-disclosure grid size-5 shrink-0 place-items-center text-ink-4">
         <IconLoader2
           v-if="row.loading"
           :size="12"
@@ -93,17 +94,27 @@
         :size="15"
         :stroke-width="1.65"
         class="mr-1.5 shrink-0"
-        :class="iconClass"
+        :class="[iconClass, { 'file-folder-icon': entry.isDirectory }]"
       />
-      <span class="min-w-0 flex-1">
+      <span class="min-w-0 flex-1" :class="{ 'file-label': nameParts }">
         <span
-          class="truncate text-[12px]"
-          :class="[compact ? 'flex' : 'block',
-            entry.isDirectory ? 'font-medium' : '',
-            active ? 'font-semibold text-ink' : '',
-          ]"
+          data-file-name
+          class="block truncate text-[12px]"
+          :class="{
+            'file-name-parts': nameParts,
+            'long-extension': nameParts && nameParts.extension.length > 5,
+            'font-medium': entry.isDirectory,
+            'font-semibold text-ink': active,
+          }"
         >
-          <template v-if="compact && !entry.isDirectory && entry.name.includes('.')"><span class="min-w-0 truncate">{{ entry.name.slice(0, entry.name.lastIndexOf('.')) }}</span><span class="shrink-0">{{ entry.name.slice(entry.name.lastIndexOf('.')) }}</span></template><template v-else>{{ entry.name }}</template>
+          <template v-if="nameParts">
+            <span class="file-stem min-w-0 truncate">
+              <span class="min-w-0 truncate">{{ nameParts.prefix }}</span>
+              <span class="shrink-0">{{ nameParts.tail }}</span>
+            </span>
+            <span class="file-extension shrink-0">{{ nameParts.extension }}</span>
+          </template>
+          <template v-else>{{ entry.name }}</template>
         </span>
         <span
           v-if="row.secondary"
@@ -121,6 +132,7 @@
     </button>
 
     <span
+      v-if="!compact"
       data-file-kind
       class="files-ledger-kind min-w-0 truncate px-1 font-mono text-[9px] text-ink-3"
       :title="kindDisplay"
@@ -139,15 +151,18 @@
     </span>
 
     <time
+      v-if="!compact || showAge"
       data-file-modified
-      class="files-ledger-modified px-1 text-right font-mono text-[9px] tabular-nums text-ink-3"
-      :datetime="modifiedDateTime(entry.mtime) || undefined"
-      :title="modifiedTitle"
+      class="text-right font-mono tabular-nums text-ink-3"
+      :class="compact ? 'order-last text-[10px]' : 'files-ledger-modified px-1 text-[9px]'"
+      :datetime="dateTime || undefined"
+      :title="compact && !dateTime ? undefined : modifiedTitle"
     >
-      {{ modifiedDisplay }}
+      {{ compact ? modifiedAge : modifiedDisplay }}
     </time>
 
     <span
+      v-if="!compact"
       data-file-size
       class="files-ledger-size px-1 text-right font-mono text-[9px] tabular-nums text-ink-3"
     >
@@ -177,6 +192,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import { relativeTime } from '../../shared/time.js'
 import {
   IconBraces,
   IconChevronDown,
@@ -203,10 +219,13 @@ import {
   gitLabel,
   gitMark,
   modifiedDateTime,
+  splitFileName,
 } from '../files/fileLedger.js'
 
 const props = defineProps({
   compact: Boolean,
+  indentDepth: { type: Number, required: true },
+  modifiedNow: { type: Number, default: null },
   showFavoriteMarker: { type: Boolean, default: true },
   row: { type: Object, required: true },
   selected: { type: Boolean, default: false },
@@ -232,6 +251,9 @@ const emit = defineEmits([
 ])
 
 const entry = computed(() => props.row.entry)
+const nameParts = computed(() => (
+  props.compact && !entry.value.isDirectory ? splitFileName(entry.value.name) : null
+))
 const extension = computed(() => (
   String(entry.value.name || '').split('.').at(-1)?.toLowerCase() || ''
 ))
@@ -254,12 +276,22 @@ const iconClass = computed(() => {
   return props.active ? 'text-accent' : 'text-ink-3'
 })
 const kindDisplay = computed(() => fileKind(entry.value))
+const showAge = computed(() => props.compact && props.modifiedNow !== null)
+const dateTime = computed(() => (
+  props.compact && (entry.value.isDirectory || props.row.missing) ? '' : modifiedDateTime(entry.value.mtime)
+))
+const modifiedAge = computed(() => (
+  dateTime.value ? relativeTime(Number(entry.value.mtime), props.modifiedNow, { compact: true }) : ''
+))
 const modifiedDisplay = computed(() => (
   entry.value.isDirectory ? '—' : formatModifiedTime(entry.value.mtime)
 ))
-const modifiedTitle = computed(() => {
-  const dateTime = modifiedDateTime(entry.value.mtime)
-  return dateTime ? `Modified ${new Date(dateTime).toLocaleString()}` : 'Modification time unavailable'
+const modifiedTitle = computed(() => (
+  dateTime.value ? `Modified ${new Date(dateTime.value).toLocaleString()}` : 'Modification time unavailable'
+))
+const entryTitle = computed(() => {
+  const path = entry.value.relativePath || entry.value.name
+  return props.compact && dateTime.value ? `${path}\n${modifiedTitle.value}` : path
 })
 const sizeDisplay = computed(() => (
   entry.value.isDirectory ? '—' : formatFileSize(entry.value.size)
@@ -347,6 +379,7 @@ function activate() {
 
 <style scoped>
 .files-ledger-grid {
+  --file-indent: 17px;
   grid-template-columns: minmax(180px, 1fr) 86px 40px 112px 60px 28px;
 }
 
@@ -379,7 +412,49 @@ function activate() {
     display: none;
   }
 }
-.compact-file-row.files-ledger-grid { grid-template-columns:minmax(0, 1fr) 32px 16px; min-width:0; overflow:hidden; padding-right:2px; }
-.compact-file-row [data-file-kind], .compact-file-row [data-file-modified], .compact-file-row [data-file-size], .compact-file-row [data-file-favorite] { display:none; }
-.compact-file-row input { min-width:0; }
+
+.compact-file-row.files-ledger-grid {
+  --file-indent: 12px;
+  grid-template-columns: minmax(0, 1fr) 32px 16px;
+  min-width: 0;
+  overflow: hidden;
+  padding-right: 2px;
+}
+
+.compact-file-row input { min-width: 0; }
+
+.compact-file-row.with-file-age {
+  grid-template-columns: minmax(0, 1fr) 28px 16px 28px;
+  padding-right: 0.75rem;
+}
+
+@container files (max-width: 191px) {
+  .compact-file-row.files-ledger-grid {
+    --file-indent: 8px;
+    grid-template-columns: minmax(0, 1fr) 20px 12px;
+  }
+
+  .compact-file-row [data-file-git] { padding-inline: 0; text-align: center; }
+  .compact-file-row .file-disclosure:empty,
+  .compact-file-row .file-folder-icon { display: none; }
+  .compact-file-row .file-disclosure { margin-right: 4px; }
+}
+
+.file-label { container: file-label / inline-size; }
+.file-name-parts, .file-name-parts span { white-space: pre; }
+.file-extension { max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
+
+/* Start with normal end truncation. As space permits, protect the extension
+   first, then the last three characters of the stem. */
+@container file-label (min-width: 56px) {
+  .file-name-parts:not(.long-extension) { display: flex; }
+}
+
+@container file-label (min-width: 88px) {
+  .file-name-parts, .file-name-parts:not(.long-extension) .file-stem { display: flex; }
+}
+
+@container file-label (min-width: 120px) {
+  .file-stem { display: flex; }
+}
 </style>

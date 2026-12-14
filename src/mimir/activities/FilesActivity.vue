@@ -359,6 +359,8 @@
             v-else
             :row="item.row"
             :compact="compact"
+            :indent-depth="Math.min(item.row.depth, maxIndentDepth)"
+            :modified-now="modifiedNow"
             :selected="selectedPaths.has(item.row.entry.path)"
             :active="isActive(item.row.entry)"
             :ancestry="isActiveAncestry(item.row.entry)"
@@ -805,7 +807,10 @@ const ROW_HEIGHT = 28 // FileTreeRow h-7
 const SECONDARY_ROW_HEIGHT = 36 // FileTreeRow h-9
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
-const activityWidth = ref(560)
+const activityWidth = ref(props.compact ? 280 : 560)
+// Limit the visual indent to a third of the sidebar (12 px per level).
+// Navigation, selection and aria-level still use the full tree depth.
+const maxIndentDepth = computed(() => props.compact ? Math.floor(activityWidth.value / 36) : Infinity)
 
 const views = Object.freeze([
   { id: 'project', label: 'Project', icon: IconFolderOpen },
@@ -819,6 +824,19 @@ const compactViews = [
   { id: 'recent', label: 'Recent', icon: IconClock },
 ]
 const searchMode = computed(() => viewMode.value !== 'changes' && Boolean(query.value.trim()))
+
+// One clock for the visible sidebar, independent of row sorting and the index.
+const modifiedNow = ref(null)
+const showFileAges = computed(() => (
+  props.compact && props.active && activityWidth.value >= 344 && !searchMode.value && Boolean(files.workspacePath)
+))
+watch(showFileAges, (visible, _, onCleanup) => {
+  modifiedNow.value = visible ? Date.now() : null
+  if (!visible) return
+  const timer = window.setInterval(() => { modifiedNow.value = Date.now() }, 60_000)
+  onCleanup(() => window.clearInterval(timer))
+}, { immediate: true })
+
 const sortState = computed(() => {
   const state = sortStateByView.value[viewMode.value] || sortStateByView.value.project
   // The sidebar exposes only Name and Modified. File Manager's other fields

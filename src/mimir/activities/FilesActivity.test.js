@@ -142,7 +142,7 @@ describe('FilesActivity', () => {
     localStorage.removeItem('mimir:editor:settings:v1')
   })
 
-  it('provides compact views and file actions without metadata columns', async () => {
+  it('provides compact views and file actions without a column header', async () => {
     const wrapper = render({ compact: true })
     await flushPromises()
     expect(wrapper.find('[data-files-ledger-columns]').exists()).toBe(false)
@@ -158,6 +158,67 @@ describe('FilesActivity', () => {
     manager.click()
     expect(wrapper.emitted('openManager')).toHaveLength(1)
     wrapper.unmount()
+  })
+
+  it('updates sidebar modification ages beside Git with one clock only while visible', async () => {
+    vi.useFakeTimers()
+    const now = Date.parse('2026-09-11T12:00:30Z')
+    vi.setSystemTime(now)
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(344)
+    const files = useWorkspaceFilesStore()
+    const entry = { ...browseEntries[1], mtime: now - 30_000 }
+    files.treeChildren = { '': [browseEntries[0], entry, { ...browseEntries[2], mtime: 0 }] }
+    loadGitReviewChanges.mockResolvedValueOnce([
+      { path: 'new.md', status: 'modified', unstaged: true },
+      { path: 'docs/guide.md', status: 'new', unstaged: true },
+    ])
+    const sidebar = render({ compact: true })
+    try {
+      await flushPromises()
+      const row = name => sidebar.get(`[data-file-row="/w/${name}"]`)
+      const age = name => row(name).get('[data-file-modified]')
+      const title = `Modified ${new Date(entry.mtime).toLocaleString()}`
+      expect(age('new.md').text()).toBe('now')
+      expect(age('new.md').attributes('datetime')).toBe(new Date(entry.mtime).toISOString())
+      expect(age('new.md').attributes('title')).toBe(title)
+      expect(row('new.md').get('[data-file-git]').text()).toBe('M')
+      expect(row('docs').get('[data-file-git]').text()).toBe('1')
+      expect(age('docs').text()).toBe('')
+      expect(age('chart.png').text()).toBe('')
+      expect(vi.getTimerCount()).toBe(1)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(age('new.md').text()).toBe('1m')
+      expect(row('new.md').get('button').attributes('title')).toBe(`new.md\n${title}`)
+      await sidebar.setProps({ active: false })
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(120_000)
+      await sidebar.setProps({ active: true })
+      expect(age('new.md').text()).toBe('3m')
+    } finally {
+      sidebar.unmount()
+      width.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('retains the full path, timestamp and filename below the age breakpoint', async () => {
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(343)
+    const name = 'quarterly-planning-notes-v03.md'
+    const entry = { ...indexed[0], name, relativePath: `docs/${name}`, path: `/w/docs/${name}` }
+    useWorkspaceFilesStore().files = [entry]
+    useFileStore().recentFiles = [entry.path]
+    const sidebar = render({ compact: true })
+    try {
+      await sidebar.get('[data-files-mode="recent"]').trigger('click')
+      const row = sidebar.get('[data-file-row]')
+      expect(row.find('[data-file-modified]').exists()).toBe(false)
+      expect(row.get('[data-file-name]').element.textContent).toBe(name)
+      expect(row.get('button').attributes('title')).toBe(`${entry.relativePath}\nModified ${new Date(entry.mtime).toLocaleString()}`)
+      expect(row.get('button').attributes('aria-label')).toContain(name)
+    } finally {
+      sidebar.unmount()
+      width.mockRestore()
+    }
   })
 
   it('selects and identifies the current view through the narrow Files menu', async () => {

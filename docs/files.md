@@ -13,6 +13,15 @@ Layout and sizing belong to
   content searches wait for that scan.
 - Each view keeps selection and scroll across view switches. Folder expansion
   and the chosen view persist across project switches in the app session.
+- At 344 px and above, sidebar file rows show time since modification at the
+  right edge, after Git and Favorites. This is the file's `mtime`, not its
+  last open or commit. Folders stay blank: their timestamps do not describe
+  changes to nested files. The filename tooltip keeps the exact time at all
+  widths. File Manager keeps absolute timestamps.
+- Sidebar truncation uses the space left after indentation and metadata.
+  Preserve the filename start, extension (including common compound extensions),
+  and last three stem characters. Drop the protected stem ending first when
+  space is tight. Visual indentation is capped; navigation uses real depth.
 - `useFileSearch.js` owns query, results, and status per presentation. After a
   130 ms debounce it publishes filename hits, then appends content hits without
   moving or duplicating filename results. Each file appears once.
@@ -87,7 +96,7 @@ Layout and sizing belong to
   Native I/O is mocked; check focus sequences in the native macOS app before
   release.
 - `harness/files.html` mounts sidebar and File Manager with fixture native
-  replies. Check 120, 240, 280, and 400 px in light and dark. Search `alpha`/`beta`
+  replies. Check 120, 240, 280, 344, and 400 px in light and dark. Search `alpha`/`beta`
   for matches; `limit`, `error`, `slow` for partial results, failure, and
   cancellation. It does not test the native index.
 - Native-app checks require a disposable workspace in a current build. Open
