@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Files sidebar · Git status</title>
+<style>
+:root { color-scheme:light dark; --paper:#f9f8f5; --surface:#fff; --chrome:#ebe9e3; --mid:#f3f1ec; --high:#f9f8f5; --ink:#1a1a18; --muted:#606059; --rule:#d8d7d2; --accent:#a84830; --tint:#f6eee8; }
+@media(prefers-color-scheme:dark) { :root { --paper:#222321; --surface:#292a28; --chrome:#31322f; --mid:#3c3d39; --high:#42433e; --ink:#f1f0eb; --muted:#b7b7ad; --rule:#53544e; --accent:#edaa8a; --tint:#3e3430; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--paper); color:var(--ink); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+main { width:min(744px,100%); margin:clamp(28px,10vh,100px) auto; padding:0 24px; }
+h1 { margin:0; font-size:clamp(26px,4vw,36px); letter-spacing:-.045em; line-height:1.15; font-weight:650; }
+.intro { margin:9px 0 30px; color:var(--muted); }
+.layout { display:grid; grid-template-columns:280px 1fr; gap:clamp(30px,5vw,62px); align-items:start; }
+h2 { margin:0 0 10px; font-size:14px; letter-spacing:-.015em; }
+button,input { color:inherit; font:inherit; }
+button { cursor:pointer; border:0; background:none; }
+button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+svg { display:block; width:14px; height:14px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
+.defs { position:absolute; width:0; height:0; overflow:hidden; }
+.caption { display:flex; align-items:baseline; justify-content:space-between; }
+code,kbd,.path { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+.caption small { color:var(--muted); font:11px ui-monospace,monospace; }
+.sidebar { width:100%; background:var(--chrome); outline:1px solid var(--rule); outline-offset:-1px; }
+.toolbar { padding:0 12px; height:28px; display:flex; align-items:center; gap:4px; }
+.icon { display:grid; place-items:center; padding:0; width:28px; height:28px; flex:none; color:var(--muted); }
+.icon:hover,.icon[aria-pressed=true],.icon[aria-expanded=true] { color:var(--ink); background:var(--mid); }
+.spacer { flex:1; }
+.git { color:var(--ink); }
+.search { display:flex; gap:8px; align-items:center; height:32px; margin:0 8px 8px; background:var(--high); border:1px solid var(--rule); padding:0 8px; color:var(--muted); }
+.search input { width:100%; min-width:0; border:0; background:none; font:11px ui-monospace,monospace; height:100%; }
+.search kbd { font-size:9px; }
+.tree { min-height:188px; padding-bottom:12px; }
+.row { display:flex; align-items:center; gap:7px; padding:0 8px; height:28px; width:100%; font-size:12px; text-align:left; }
+.row:hover { background:var(--mid); }
+.row[aria-current=true] { background:var(--high); }
+.row .chev { width:10px;height:10px; }
+.row.file { padding-left:25px; }
+.row.nested { margin-left:12px; width:calc(100% - 12px); border-left:1px solid var(--rule); }
+.empty { padding:5px 12px; font-size:12px; color:var(--muted); }
+.restore { display:flex; align-items:center; gap:12px; width:100%; height:28px; font-size:12px; padding:0 17px; }
+[hidden] { display:none !important; }
+.choices { display:grid; gap:2px; }
+.choice { width:100%; display:grid; grid-template-columns:36px 1fr 14px; gap:12px; align-items:center; text-align:left; padding:11px 12px; border:1px solid transparent; }
+.choice[aria-pressed=true] { background:var(--tint); border-color:var(--rule); }
+.choice:hover { background:var(--mid); }
+.choice > svg:first-child { width:30px; height:30px; }
+.choice strong { display:block; font-size:14px; font-weight:600; }
+.choice small { color:var(--muted); font-size:12px; }
+.choice .tick { color:var(--accent); visibility:hidden; }
+.choice[aria-pressed=true] .tick { visibility:visible; }
+.output { margin:12px 0 0; color:var(--muted); font-size:12px; min-height:17px; }
+dialog { width:min(328px,calc(100vw - 32px)); padding:18px; border:1px solid var(--rule); background:var(--surface); color:var(--ink); box-shadow:0 8px 30px #0002; }
+dialog::backdrop { background:#15151240; }
+dialog header { display:flex; align-items:center; justify-content:space-between; }
+dialog h2 { margin:0; font-size:16px; }
+dl { margin:14px 0 20px; font-size:12px; }
+dl div { display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--rule); padding:7px 0; }
+dt { color:var(--muted); } dd { margin:0; }
+.action { background:var(--ink); color:var(--surface); font-size:12px; padding:6px 12px; }
+.menu-wrap { position:relative; }
+.menu { position:absolute; background:var(--surface); border:1px solid var(--rule); padding:3px; z-index:1; right:0; top:28px; width:138px; }
+.menu button { text-align:left; width:100%; font-size:12px; padding:5px 7px; }
+.menu button:hover { background:var(--mid); }
+@media(max-width:620px) { main { padding:0 16px; } .layout { grid-template-columns:min(280px,100%); gap:26px; } .intro { margin-bottom:22px; } }
+</style>
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><defs>
+<symbol id="folder-open" viewBox="0 0 24 24"><path d="M3 17V6a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v1M3 18l2.5-7H22l-3 9H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.3.9-4.6 4.5 1.1 6.3-5.6-3-5.6 3 1.1-6.3L3 9.6l6.2-.9z"/></symbol>
+<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="dots" viewBox="0 0 24 24"><g fill="currentColor"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></g></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+<symbol id="find" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></symbol>
+<symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 15h5"/></symbol>
+<symbol id="check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="no-git" viewBox="0 0 16 16" stroke-width="1.25">
+  <path d="M1.5 9.5 3.8 3.8a1 1 0 0 1 .95-.65h6.5a1 1 0 0 1 .95.65l2.3 5.7"/>
+  <rect x="1.5" y="8.5" width="13" height="4.25" rx="1.2"/><circle cx="11.8" cy="10.65" r=".7" fill="currentColor" stroke="none"/>
+</symbol>
+<symbol id="manual" viewBox="0 0 16 16" stroke-width="1.5">
+  <path d="M4 3v10m0-3.5c4.8 0 8-2.1 8-6.5"/>
+  <g fill="currentColor" stroke="none"><circle cx="4" cy="2.8" r="2"/><circle cx="12" cy="2.8" r="2"/><circle cx="4" cy="13" r="2"/></g>
+</symbol>
+<!-- GitHub mark from primer/octicons, mark-github-16.svg.
+MIT License
+
+Copyright (c) 2026 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<symbol id="automatic" viewBox="0 0 16 16" stroke="none" fill="currentColor"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></symbol>
+</defs></svg>
+<main>
+<h1>Git in the Files sidebar</h1>
+<p class="intro">Choose a state. Click the toolbar icon beside ⋯ to open Git settings.</p>
+<div class="layout">
+<section aria-labelledby="preview-title">
+<div class="caption"><h2 id="preview-title">Sidebar preview</h2><small>280 px</small></div>
+<div class="sidebar">
+<button id="restore" class="restore" hidden></button>
+<div id="pane">
+<div class="toolbar" role="toolbar" aria-label="Files">
+<button class="icon" data-view="tree" title="File tree" aria-label="File tree"></button>
+<button class="icon" data-view="favorites" title="Favorites" aria-label="Favorites"></button>
+<button class="icon" data-view="recent" title="Recent" aria-label="Recent"></button>
+<span class="spacer"></span>
+<button id="git" class="icon git" aria-haspopup="dialog"></button>
+<div class="menu-wrap"><button id="actions" class="icon" aria-label="File actions" title="File actions" aria-expanded="false"></button>
+<div id="menu" class="menu" hidden><button id="find-action">Search files</button><button id="git-action">Git settings…</button></div></div>
+<button id="collapse" class="icon" aria-label="Collapse Files" title="Collapse Files"></button>
+</div>
+<label class="search"><svg aria-hidden="true"><use href="#find"/></svg><input id="query" type="search" aria-label="Search files" placeholder="Search files…" autocomplete="off" spellcheck="false"><kbd>⌘F</kbd></label>
+<div id="tree" class="tree"></div>
+</div></div>
+<p class="output" id="status" role="status"></p>
+</section>
+<section aria-labelledby="icons-title"><h2 id="icons-title">Icon states</h2><div class="choices" id="choices"></div></section>
+</div></main>
+<dialog id="settings" aria-labelledby="settings-title">
+<header><h2 id="settings-title">Git settings</h2><button class="icon" id="close" aria-label="Close settings"></button></header>
+<dl id="details"></dl><button class="action" id="change-state"></button>
+</dialog>
+<script>
+const byId = id => document.getElementById(id);
+const svg = (id, css = '') => '<svg aria-hidden="true" class="' + css + '"><use href="#' + id + '"></use></svg>';
+const modes = {
+  'no-git': {label:'No Git', note:'Files on this device', detail:'This folder has no Git repository.'},
+  manual: {label:'Manual Git', note:'You control commits and pushes', detail:'GitHub connected. Automatic sync is off.'},
+  automatic: {label:'GitHub auto-sync', note:'Mimir commits, pulls, and pushes', detail:'Last synced 2 minutes ago.'}
+};
+const views = {tree:'folder-open', favorites:'star', recent:'clock'};
+const entries = [
+  {name:'docs', folder:true}, {name:'brief.md', parent:'docs', favorite:true},
+  {name:'decisions.md', parent:'docs', recent:2}, {name:'team', folder:true},
+  {name:'research.md', parent:'team', recent:3}, {name:'README.md', favorite:true, recent:1}
+];
+let mode = 'automatic', view = 'tree', selected = 'brief.md';
+let remoteConnected = true;
+const expanded = new Set(['docs']);
+const viewButtons = [...document.querySelectorAll('[data-view]')];
+function chooseMode(next, connected = next !== 'no-git') {
+  mode = next;
+  remoteConnected = connected;
+  const item = modes[mode];
+  const git = byId('git');
+  const label = item.label + ' · ' + (mode === 'manual' && !remoteConnected ? 'Local repository.' : item.detail);
+  git.innerHTML = svg(mode);
+  git.title = label;
+  git.setAttribute('aria-label', 'Git settings. ' + label);
+  byId('status').textContent = label;
+  for (const choice of byId('choices').children) choice.setAttribute('aria-pressed', choice.dataset.mode === mode);
+}
+for (const [id, item] of Object.entries(modes)) {
+  const button = document.createElement('button');
+  button.className = 'choice';
+  button.dataset.mode = id;
+  button.innerHTML = svg(id) + '<span><strong>' + item.label + '</strong><small>' + item.note + '</small></span>' + svg('check','tick');
+  button.onclick = () => chooseMode(id);
+  byId('choices').append(button);
+}
+function renderTree() {
+  const query = byId('query').value.trim().toLowerCase();
+  const tree = byId('tree');
+  tree.replaceChildren();
+  viewButtons.forEach(button => button.setAttribute('aria-pressed', button.dataset.view === view));
+  const rows = entries.filter(entry => {
+    if (!entry.name.toLowerCase().includes(query)) return false;
+    if (view === 'favorites') return entry.favorite;
+    if (view === 'recent') return entry.recent;
+    return query || !entry.parent || expanded.has(entry.parent);
+  });
+  if (view === 'recent') rows.sort((a,b) => a.recent-b.recent);
+  if (!rows.length) tree.innerHTML = '<div class="empty">No matching files.</div>';
+  for (const entry of rows) {
+    const row = document.createElement('button');
+    row.className = 'row' + (entry.folder ? '' : ' file') + (entry.parent && view === 'tree' ? ' nested' : '');
+    if (entry.folder) row.setAttribute('aria-expanded', expanded.has(entry.name));
+    else row.setAttribute('aria-current', selected === entry.name);
+    row.innerHTML = (entry.folder ? svg(expanded.has(entry.name) ? 'down' : 'right','chev') : '') + svg(entry.folder ? 'folder' : 'file') + entry.name;
+    row.onclick = () => {
+      if (entry.folder) { if (expanded.has(entry.name)) expanded.delete(entry.name); else expanded.add(entry.name); }
+      else selected = entry.name;
+      renderTree();
+      [...tree.children].find(button => button.textContent === entry.name)?.focus();
+    };
+    tree.append(row);
+  }
+}
+function closeMenu() { byId('menu').hidden = true; byId('actions').setAttribute('aria-expanded','false'); }
+function showSettings() {
+  closeMenu();
+  const info = [['Folder','ACME']];
+  if (mode === 'no-git') info.push(['Git','Not initialized']);
+  else info.push(['Branch','main'],['Remote',remoteConnected ? 'github.com/abundance/acme' : 'Local only'],['Automatic sync',mode === 'automatic' ? 'On' : 'Off']);
+  byId('details').innerHTML = info.map(([key,value]) => '<div><dt>' + key + '</dt><dd>' + value + '</dd></div>').join('');
+  byId('change-state').textContent = mode === 'no-git' ? 'Initialize local Git' : mode === 'automatic' ? 'Turn off automatic sync' : remoteConnected ? 'Turn on automatic sync' : 'Connect example repository';
+  byId('settings').showModal();
+}
+byId('change-state').onclick = () => {
+  if (mode === 'no-git') chooseMode('manual',false);
+  else if (mode === 'manual' && !remoteConnected) chooseMode('manual',true);
+  else chooseMode(mode === 'automatic' ? 'manual' : 'automatic');
+  byId('settings').close();
+};
+viewButtons.forEach(button => {
+  button.innerHTML = svg(views[button.dataset.view]);
+  button.onclick = () => { view = button.dataset.view; renderTree(); };
+});
+for (const [id, icon] of Object.entries({actions:'dots',collapse:'down',close:'close'})) byId(id).innerHTML = svg(icon);
+byId('restore').innerHTML = svg('folder-open') + 'Files<span class="spacer"></span>' + svg('up');
+byId('restore').setAttribute('aria-label','Expand Files');
+byId('restore').onclick = () => { byId('pane').hidden = false; byId('restore').hidden = true; byId('collapse').focus(); };
+byId('collapse').onclick = () => { closeMenu(); byId('pane').hidden = true; byId('restore').hidden = false; byId('restore').focus(); };
+byId('actions').onclick = () => {
+  const open = byId('menu').hidden;
+  byId('menu').hidden = !open; byId('actions').setAttribute('aria-expanded', open);
+  if (open) byId('find-action').focus();
+};
+document.addEventListener('click', event => { if (!event.target.closest('.menu-wrap')) closeMenu(); });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !byId('menu').hidden) { closeMenu(); byId('actions').focus(); }
+});
+byId('find-action').onclick = () => { closeMenu(); byId('query').focus(); };
+byId('query').oninput = renderTree;
+byId('git').onclick = byId('git-action').onclick = showSettings;
+byId('close').onclick = () => byId('settings').close();
+byId('settings').addEventListener('close', () => byId('git').focus());
+renderTree();
+chooseMode('automatic');
+</script>
+</body></html>
