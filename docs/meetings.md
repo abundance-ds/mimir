@@ -179,15 +179,18 @@ participant choices as You, colleagues, then other people.
 for the renderer and native service. The saved format uses its custom prompt;
 other formats use their built-in prompts.
 
-Standard is a personal brief. Team BLUF (`team`) gives all speakers equal
-weight and covers each substantive topic, decisions, open questions and
-commitments. For this format only, `jobs.rs` omits private notes from the
-agent workspace and does not append them to the summary. This rule follows
+Standard is a personal brief. Team BLUF (`team`) prioritises consequences
+over speaking time or seniority. It groups decisions with their rationale,
+then lists open questions and agreed actions. Its length targets are guidance,
+not output limits. For this format only, `jobs.rs` omits private notes from
+the agent workspace and does not append them to the summary. This rule follows
 the job's format even with custom instructions. It does not publish the result.
 
 Each summary job reads the transcript. Its prompt includes a
 context block, saved as `meeting-context.json` for retries. The block contains
-`TITLE`, `YOU`, `THEM: [names]`, and `PROJECT`. Names come from Graph records.
+`TITLE`, `YOU`, `THEM: [names]`, and `PROJECT`. Team BLUF also receives the
+local start `DATE` when available and `DURATION_MINUTES` for length guidance.
+Names come from Graph records.
 The configured Graph **You** person is excluded from `THEM`. Filed meetings use
 current Graph relations; unfiled meetings use Scribe selections. Retries reuse
 the saved context; a new generation reads current selections. Missing records

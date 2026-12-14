@@ -407,7 +407,9 @@ describe('ScribeSettings', () => {
     expect(wrapper.emitted('save').at(-1)).toEqual([{
       summaryTemplate: 'team', summaryPrompt: summaryPromptFor('team'),
     }])
-    expect(wrapper.get('[data-scribe-summary-prompt]').element.value).toContain('## Open questions')
+    const prompt = wrapper.get('[data-scribe-summary-prompt]').element.value
+    expect(prompt).toBe(summaryPromptFor('team'))
+    expect(prompt).toContain('Discussion and decisions')
     await wrapper.get('[aria-label="Summary CLI agent"]').trigger('click')
     expect(wrapper.findAll('[role="option"]').map(option => option.text())).toEqual(['Team agent'])
     await wrapper.get('[role="option"]').trigger('click')

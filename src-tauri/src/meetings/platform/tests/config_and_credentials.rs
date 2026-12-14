@@ -190,6 +190,7 @@ fn sectioned_summary_defaults_migrate_but_custom_context_survives() {
     for (template, prompt) in ["standard", "brief", "decisions-actions", "detailed"]
         .into_iter()
         .zip(LEGACY_SECTIONED_SUMMARY_PROMPTS)
+        .chain([("team", &LEGACY_TEAM_SUMMARY_PROMPT)])
     {
         let stored = StoredMeetingConfig {
             summary_template: template.into(),

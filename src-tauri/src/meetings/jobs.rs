@@ -457,6 +457,7 @@ fn produce_summary_output(
             &inner.app.state::<crate::business_graph::GraphRuntime>(),
             &meeting,
             self_person_id.as_deref(),
+            template,
         )
     })?;
     let metadata = read_controlled_json::<context::SummaryContext>(&metadata_path)?;
@@ -1733,8 +1734,10 @@ mod tests {
             Path::new("summary.json"),
             instructions,
         );
-        assert!(prompt.contains("## BLUF"));
-        assert!(prompt.contains("## Open questions"));
+        assert!(prompt.contains("Discussion and decisions"));
+        assert!(prompt.contains("Open questions"));
+        assert!(prompt.contains("one checkbox per committed task"));
+        assert!(!prompt.contains("equal consideration"));
         assert!(!prompt.contains("user-notes.txt"));
         assert!(!prompt.contains("Mimir appends"));
         job.definition.payload["preset"] = json!("");

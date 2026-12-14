@@ -13,12 +13,17 @@ pub(super) struct SummaryContext {
     you: String,
     them: Vec<String>,
     project: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    date: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    duration_minutes: Option<f64>,
 }
 
 pub(super) fn resolve(
     graph: &GraphRuntime,
     meeting: &MeetingView,
     self_person_id: Option<&str>,
+    template: &str,
 ) -> Result<SummaryContext, String> {
     let (title, people_ids, project_id) = if let Some(id) = &meeting.graph_node_id {
         let node = require_node(graph, id, "meeting")?;
@@ -69,11 +74,24 @@ pub(super) fn resolve(
     let project = project_id
         .map(|id| require_node(graph, &id, "project").map(|node| node.title))
         .transpose()?;
+    let (date, duration_minutes) = if template == "team" {
+        let date = meeting
+            .started_at
+            .as_deref()
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|start| start.with_timezone(&chrono::Local).date_naive().to_string());
+        let minutes = (meeting.duration_ms as f64 / 6_000.0).round() / 10.0;
+        (date, Some(minutes))
+    } else {
+        (None, None)
+    };
     Ok(SummaryContext {
         title,
         you,
         them,
         project,
+        date,
+        duration_minutes,
     })
 }
 
@@ -153,7 +171,7 @@ mod tests {
     fn selected_people_and_project_reach_summary_input_as_names() {
         let (directory, graph, meeting) = fixture();
         let path = materialize(directory.path(), || {
-            resolve(&graph, &meeting, Some("person-self"))
+            resolve(&graph, &meeting, Some("person-self"), "standard")
         })
         .unwrap();
         let bytes = fs::read_to_string(path).unwrap();
@@ -166,6 +184,26 @@ mod tests {
         );
         assert!(!bytes.contains("Unrelated record body"));
         assert!(!bytes.contains("person-a"));
+    }
+
+    #[test]
+    fn team_brief_uses_the_local_start_date_and_recorded_duration() {
+        use chrono::TimeZone;
+
+        let (_directory, graph, mut meeting) = fixture();
+        let start = chrono::Local
+            .with_ymd_and_hms(2026, 12, 14, 0, 15, 0)
+            .unwrap();
+        meeting.started_at = Some(start.to_utc().to_rfc3339());
+        meeting.duration_ms = 2_923_020;
+        let context = resolve(&graph, &meeting, None, "team").unwrap();
+        let data = serde_json::to_value(context).unwrap();
+        assert_eq!(data["DATE"], "2026-12-14");
+        assert_eq!(data["DURATION_MINUTES"], 48.7);
+
+        meeting.started_at = None;
+        let context = resolve(&graph, &meeting, None, "team").unwrap();
+        assert!(context.date.is_none());
     }
 
     #[test]
@@ -193,13 +231,13 @@ mod tests {
             })
             .unwrap();
         meeting.graph_node_id = Some(node.id);
-        let context = resolve(&graph, &meeting, Some("person-self")).unwrap();
+        let context = resolve(&graph, &meeting, Some("person-self"), "standard").unwrap();
         assert_eq!(context.title, "Updated meeting title");
         assert_eq!(context.them, ["Ben Jones"]);
         assert_eq!(context.project.as_deref(), Some("Client study"));
 
         meeting.id = "different-source".into();
-        assert!(resolve(&graph, &meeting, None)
+        assert!(resolve(&graph, &meeting, None, "standard")
             .unwrap_err()
             .contains("does not belong"));
     }
@@ -208,22 +246,22 @@ mod tests {
     fn multiple_or_missing_selections_are_explicit() {
         let (_directory, graph, mut meeting) = fixture();
         meeting.graph_draft.people_ids = vec!["person-a".into(), "person-b".into()];
-        let context = resolve(&graph, &meeting, None).unwrap();
+        let context = resolve(&graph, &meeting, None, "standard").unwrap();
         assert_eq!(context.them, ["Ana Smith", "Ben Jones"]);
         assert_eq!(context.you, "recording user");
 
         meeting.graph_draft.people_ids.clear();
         meeting.graph_draft.project_id = None;
-        let context = resolve(&graph, &meeting, None).unwrap();
+        let context = resolve(&graph, &meeting, None, "standard").unwrap();
         assert!(context.them.is_empty());
         assert!(context.project.is_none());
 
         meeting.graph_draft.people_ids = vec!["missing-person".into()];
-        assert!(resolve(&graph, &meeting, None)
+        assert!(resolve(&graph, &meeting, None, "standard")
             .unwrap_err()
             .contains("not available"));
         meeting.graph_draft.people_ids = vec!["project-a".into()];
-        assert!(resolve(&graph, &meeting, None)
+        assert!(resolve(&graph, &meeting, None, "standard")
             .unwrap_err()
             .contains("not a person"));
     }
@@ -231,7 +269,10 @@ mod tests {
     #[test]
     fn retry_keeps_context_snapshot_and_new_generation_reads_new_selection() {
         let (directory, graph, mut meeting) = fixture();
-        let path = materialize(directory.path(), || resolve(&graph, &meeting, None)).unwrap();
+        let path = materialize(directory.path(), || {
+            resolve(&graph, &meeting, None, "standard")
+        })
+        .unwrap();
         let before = fs::read(&path).unwrap();
         meeting.graph_draft.people_ids = vec!["person-b".into()];
         materialize(directory.path(), || {
@@ -241,7 +282,10 @@ mod tests {
         assert_eq!(fs::read(path).unwrap(), before);
 
         let next_job = TempDir::new().unwrap();
-        let next = materialize(next_job.path(), || resolve(&graph, &meeting, None)).unwrap();
+        let next = materialize(next_job.path(), || {
+            resolve(&graph, &meeting, None, "standard")
+        })
+        .unwrap();
         assert_eq!(
             read_controlled_json::<SummaryContext>(&next).unwrap().them,
             ["Ben Jones"]
