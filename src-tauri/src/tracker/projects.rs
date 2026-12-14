@@ -182,6 +182,12 @@ mod tests {
         let report = build_report(&store, 1000, 46000, "UTC", Some("Alpha")).unwrap();
         assert_eq!(report.totals["Work"], 45);
         let alpha = report.projects.iter().find(|p| p.key == "Alpha").unwrap();
+        assert_eq!(alpha.daily_seconds["1970-01-01"], 45);
+        assert_eq!(report.days[0].clock_ranges, [[1, 46]]);
+        assert_eq!(report.heatmap[0].work_seconds, 45);
+        let other = build_report(&store, 1000, 46000, "UTC", Some("Beta")).unwrap();
+        assert_eq!(other.heatmap[0].work_seconds, 0);
+        assert_eq!(other.heatmap[0].seconds, 45);
         assert_eq!(
             (alpha.seconds, alpha.direct_seconds, alpha.inferred_seconds),
             (45, 30, 15)
@@ -198,6 +204,8 @@ mod tests {
         let store = TrackerStore::open(&path).unwrap();
         let report = build_report(&store, 1000, 46000, "UTC", Some("Beta")).unwrap();
         assert_eq!(report.sessions[0].seconds, 45);
+        assert_eq!(report.projects[0].daily_seconds["1970-01-01"], 45);
+        assert!(report.projects[1].daily_seconds.is_empty());
         assert_eq!(
             report
                 .projects

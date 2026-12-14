@@ -1,4 +1,17 @@
 {
+  "projects": [
+    {
+      "key": "atlas",
+      "name": "Field Atlas",
+      "seconds": 14400,
+      "inferredSeconds": 0,
+      "directSeconds": 14400,
+      "manualSeconds": 0,
+      "dailySeconds": {
+        "2026-04-01": 14400
+      }
+    }
+  ],
   "startMs": 1775001600000,
   "endMs": 1775088000000,
   "totals": {
@@ -32,14 +45,43 @@
         "AFK": 600,
         "Leisure": 1200,
         "Work": 14400
-      }
+      },
+      "clockRanges": [
+        [
+          32400,
+          39600
+        ],
+        [
+          46800,
+          54000
+        ]
+      ]
     }
   ],
   "heatmap": [
     {
-      "weekday": 3,
+      "weekday": 2,
+      "hour": 9,
+      "seconds": 3600,
+      "workSeconds": 3600
+    },
+    {
+      "weekday": 2,
       "hour": 10,
-      "seconds": 3600
+      "seconds": 3600,
+      "workSeconds": 3600
+    },
+    {
+      "weekday": 2,
+      "hour": 13,
+      "seconds": 3600,
+      "workSeconds": 3600
+    },
+    {
+      "weekday": 2,
+      "hour": 14,
+      "seconds": 3600,
+      "workSeconds": 3600
     }
   ],
   "totalBlocks": 19

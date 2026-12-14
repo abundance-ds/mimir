@@ -1,7 +1,7 @@
 <template>
   <section data-tracker-classifications class="flex min-h-0 flex-1 flex-col bg-surface">
     <header class="flex h-7 items-center gap-2 border-b border-rule-light px-3">
-      <h2 class="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-2">Classification rules</h2>
+      <h2 class="text-[12px] font-semibold text-ink-2">Classification rules</h2>
       <label class="ml-auto flex h-6 min-w-[160px] max-w-[280px] flex-1 items-center border border-rule bg-surface px-2 focus-within:border-accent">
         <IconSearch :size="11" class="text-ink-4" />
         <input autocomplete="off" writingsuggestions="false"
@@ -9,7 +9,7 @@
           data-tracker-classification-search
           type="search"
           placeholder="Find app or domain"
-          class="min-w-0 flex-1 border-0 bg-transparent px-1.5 text-[9px] outline-none placeholder:text-ink-4"
+          class="min-w-0 flex-1 border-0 bg-transparent px-1.5 text-[11px] outline-none placeholder:text-ink-4"
           autocorrect="off"
           autocapitalize="off"
           spellcheck="false"
@@ -17,11 +17,11 @@
       </label>
     </header>
 
-    <div v-if="error" class="border-b border-rem/25 bg-rem/5 px-3 py-2 text-[9px] text-rem" role="alert">{{ error }}</div>
+    <div v-if="error" class="border-b border-rem/25 bg-rem/5 px-3 py-2 text-[11px] text-rem" role="alert">{{ error }}</div>
     <div class="min-h-0 flex-1 overflow-auto">
       <table class="w-full min-w-[650px] table-fixed text-left">
         <thead class="sticky top-0 z-10 bg-chrome-high">
-          <tr class="border-b border-rule-light font-mono text-[9px] uppercase tracking-[0.1em] text-ink-4">
+          <tr class="border-b border-rule-light text-[11px] text-ink-3">
             <th class="w-[240px] px-3 py-2 font-medium">Application key</th>
             <th class="w-[116px] px-2 py-2 font-medium">Category</th>
             <th class="px-2 py-2 font-medium">Subcategory</th>
@@ -33,7 +33,7 @@
           <tr
             v-for="rule in filtered"
             :key="rule.key"
-            class="border-b border-rule-light text-[10px]"
+            class="border-b border-rule-light text-[12px]"
             :data-tracker-classification="rule.key"
           >
             <td class="truncate px-3 py-2 font-mono text-ink-2" :title="rule.classifiedBy === 'correction' ? rule.subcategory : rule.key">{{ rule.classifiedBy === 'correction' ? rule.subcategory : rule.key }}</td>
@@ -49,7 +49,7 @@
               <span v-if="rule.classifiedBy === 'correction'" class="text-ink-3">Past and future matches</span>
               <input v-else autocomplete="off" writingsuggestions="false"
                 :value="draft(rule).subcategory"
-                class="h-7 w-full border border-rule bg-surface px-1.5 text-[10px] text-ink outline-none focus:border-accent"
+                class="h-7 w-full border border-rule bg-surface px-1.5 text-[12px] text-ink outline-none focus:border-accent"
                 placeholder="Uncategorized"
                 autocorrect="off"
                 autocapitalize="off"
@@ -58,7 +58,7 @@
                 @keydown.enter.prevent="save(rule)"
               >
             </td>
-            <td class="px-2 py-2 font-mono text-[9px] text-ink-4">
+            <td class="px-2 py-2 text-[11px] text-ink-4">
               {{ rule.manual ? 'manual' : rule.classifiedBy }}
             </td>
             <td class="px-2 py-1.5">
@@ -66,7 +66,7 @@
                 type="button"
                 data-tracker-classification-save
                 :disabled="saving.has(rule.key) || !changed(rule)"
-                class="h-7 w-full border border-accent/40 px-1.5 text-[9px] font-semibold text-accent hover:bg-accent-soft disabled:border-rule disabled:text-ink-4 disabled:opacity-50"
+                class="h-7 w-full border border-accent/40 px-1.5 text-[11px] font-semibold text-accent hover:bg-accent-soft disabled:border-rule disabled:text-ink-4 disabled:opacity-50"
                 @click="save(rule)"
               >
                 {{ saving.has(rule.key) ? '…' : 'Save' }}
@@ -74,14 +74,14 @@
             </td>
           </tr>
           <tr v-if="!filtered.length">
-            <td colspan="5" class="px-3 py-12 text-center text-[9px] text-ink-4">
+            <td colspan="5" class="px-3 py-12 text-center text-[11px] text-ink-4">
               {{ query ? 'No rule matches this search.' : 'New applications will appear here for classification.' }}
             </td>
           </tr>
         </tbody>
       </table>
     </div>
-    <footer class="flex min-h-9 items-center border-t border-rule-light px-3 text-[9px] text-ink-4">
+    <footer class="flex min-h-9 items-center border-t border-rule-light px-3 text-[11px] text-ink-4">
       Saving updates matching history. Automatic removes this rule. Away, Off, and Break stay unchanged.
       <span class="ml-auto font-mono">{{ filtered.length }}/{{ rules.length }}</span>
     </footer>

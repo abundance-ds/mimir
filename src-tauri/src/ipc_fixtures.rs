@@ -50,8 +50,8 @@ use crate::routines::{
 };
 use crate::tracker::{
     ActivityBlock as TrackerActivityBlock, ActivityCategory, ActivityPage, DailyBucket,
-    DurationBucket, HeatCell, PermissionStatus, TrackerConfig, TrackerMode, TrackerReport,
-    TrackerStatus,
+    DurationBucket, HeatCell, PermissionStatus, ProjectTotal, TrackerConfig, TrackerMode,
+    TrackerReport, TrackerStatus,
 };
 use crate::workspace_files::WorkspaceEntry;
 
@@ -923,7 +923,14 @@ fn tracker_query() -> ActivityPage {
 /// `tracker_report` → `TrackerReport`.
 fn tracker_report() -> TrackerReport {
     TrackerReport {
-        projects: vec![],
+        projects: vec![ProjectTotal {
+            key: "atlas".into(),
+            name: "Field Atlas".into(),
+            seconds: 14_400,
+            direct_seconds: 14_400,
+            daily_seconds: BTreeMap::from([("2026-04-01".into(), 14_400)]),
+            ..Default::default()
+        }],
         sessions: vec![],
         start_ms: 1_775_001_600_000,
         end_ms: 1_775_088_000_000,
@@ -949,17 +956,22 @@ fn tracker_report() -> TrackerReport {
         }],
         days: vec![DailyBucket {
             date: "2026-04-01".into(),
+            clock_ranges: vec![[32_400, 39_600], [46_800, 54_000]],
             totals: BTreeMap::from([
                 ("AFK".into(), 600),
                 ("Leisure".into(), 1_200),
                 ("Work".into(), 14_400),
             ]),
         }],
-        heatmap: vec![HeatCell {
-            weekday: 3,
-            hour: 10,
-            seconds: 3_600,
-        }],
+        heatmap: [9, 10, 13, 14]
+            .into_iter()
+            .map(|hour| HeatCell {
+                weekday: 2,
+                hour,
+                seconds: 3_600,
+                work_seconds: 3_600,
+            })
+            .collect(),
         total_blocks: 19,
     }
 }

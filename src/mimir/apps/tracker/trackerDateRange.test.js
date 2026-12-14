@@ -10,6 +10,16 @@ describe('tracker date ranges', () => {
     expect([previous.getFullYear(), previous.getMonth(), previous.getDate()]).toEqual([2026, 5, 1])
   })
 
+  it('uses complete local calendar years even when the anchor is February 29', () => {
+    const leap = new Date(2024, 1, 29, 17)
+    expect(reportRange('year', leap)).toEqual({
+      startMs: new Date(2024, 0, 1).getTime(),
+      endMs: new Date(2025, 0, 1).getTime(),
+    })
+    expect(moveRangeAnchor(leap, 'year', -1)).toEqual(new Date(2023, 0, 1, 17))
+    expect(moveRangeAnchor(leap, 'year', 1)).toEqual(new Date(2025, 0, 1, 17))
+  })
+
   it('builds day boundaries in the renderer system timezone', () => {
     const range = reportRange('day', new Date(2026, 6, 31, 18, 30))
     const start = new Date(range.startMs)

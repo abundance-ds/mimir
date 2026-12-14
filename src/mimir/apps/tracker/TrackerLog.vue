@@ -1,159 +1,126 @@
 <template>
-  <section data-tracker-log class="border-t border-rule bg-surface">
-    <header class="flex h-7 items-center gap-2 border-b border-rule-light px-3">
-      <h2 class="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-2">Activity evidence</h2>
-      <span class="font-mono text-[9px] tabular-nums text-ink-4">{{ page.total.toLocaleString() }} rows</span>
-      <label class="ml-auto flex h-6 min-w-[150px] max-w-[260px] flex-1 items-center border border-rule bg-surface px-2 focus-within:border-accent">
-        <IconSearch :size="11" class="shrink-0 text-ink-4" />
-        <input autocomplete="off" writingsuggestions="false"
-          :value="search"
-          data-tracker-log-search
-          type="search"
-          placeholder="App, title, category"
-          class="min-w-0 flex-1 border-0 bg-transparent px-1.5 text-[9px] text-ink outline-none placeholder:text-ink-4"
-          autocorrect="off"
-          autocapitalize="off"
-          spellcheck="false"
+  <section data-tracker-log class="text-[12px]">
+    <header class="my-2 flex h-7 items-center justify-between gap-2">
+      <span class="truncate font-medium">Recorded activities</span>
+      <div class="flex h-7 min-w-0 items-center gap-2 border border-rule bg-surface px-2 focus-within:border-accent">
+        <IconSearch :size="13" class="shrink-0 text-ink-3" />
+        <input
+          :value="search" data-tracker-log-search type="search"
+          placeholder="App, title or category" aria-label="Search recorded activities"
+          class="h-full min-w-0 bg-transparent outline-none"
+          autocorrect="off" autocapitalize="off" autocomplete="off" writingsuggestions="false" spellcheck="false"
           @input="$emit('search', $event.target.value)"
         >
-      </label>
-    </header>
-
-    <div class="overflow-x-auto">
-      <table class="w-full min-w-[650px] table-fixed text-left">
-        <thead class="bg-chrome-high">
-          <tr class="border-b border-rule-light font-mono text-[9px] uppercase tracking-[0.1em] text-ink-4">
-            <th class="w-[124px] px-3 py-2 font-medium">Start</th>
-            <th class="w-[72px] px-2 py-2 font-medium">Length</th>
-            <th class="w-[94px] px-2 py-2 font-medium">Kind</th>
-            <th class="w-[150px] px-2 py-2 font-medium">Application</th>
-            <th class="px-2 py-2 font-medium">Evidence</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="block in page.blocks"
-            :key="block.id"
-            :data-tracker-block="block.id"
-            tabindex="0"
-            class="cursor-default border-b border-rule-light text-[10px] text-ink-2 hover:bg-chrome-mid focus:bg-accent-soft focus:outline-none"
-            @click="$emit('select', block)"
-            @keydown.enter.prevent="$emit('select', block)"
-          >
-            <td class="px-3 py-2 font-mono tabular-nums text-ink-3">{{ startLabel(block.startMs) }}</td>
-            <td class="px-2 py-2 font-mono tabular-nums">{{ duration(block.durationSeconds) }}</td>
-            <td class="px-2 py-2">
-              <span v-if="['AFK', 'OFF', 'Break'].includes(block.activity)">{{ block.activity === 'AFK' ? 'Away' : block.activity }}</span>
-              <div v-else :inert="correcting" @click.stop @keydown.stop>
-                <TrackerCategorySelect :model-value="block.activity === 'UNKNOWN' ? 'Pending' : block.activity" :options="['Work', 'Leisure', 'Other']" :aria-label="`Category for ${block.appName || 'activity'}`" @update:model-value="$emit('correct', { block, activity: $event })" />
-              </div>
-            </td>
-            <td class="truncate px-2 py-2" :title="block.appName || block.offReason || ''">
-              <div class="truncate">{{ block.appName || systemLabel(block) }}</div>
-              <div v-if="block.projectKey" class="truncate text-[10px] text-ink-3" :title="projectLabels[block.projectKey]">
-                {{ projectLabels[block.projectKey] }}<span v-if="block.projectSource === 'inferred'"> · inferred</span>
-              </div>
-            </td>
-            <td class="truncate px-2 py-2 text-ink-3" :title="evidence(block)">
-              <div class="truncate">{{ evidence(block) || '—' }}</div>
-              <div v-if="block.windowTitle && block.durationSeconds >= 1800" class="mt-1 whitespace-normal text-[9px] text-ink-4">One saved title · page changes within this interval are not verified</div>
-            </td>
-          </tr>
-          <tr v-if="!page.blocks.length">
-            <td colspan="5" class="px-3 py-10 text-center text-[9px] text-ink-4">
-              No activity matches this range and filter.
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-
-    <footer class="flex h-9 items-center border-t border-rule-light px-3">
-      <span class="font-mono text-[9px] text-ink-4">
-        {{ page.total ? page.offset + 1 : 0 }}–{{ Math.min(page.total, page.offset + page.blocks.length) }} of {{ page.total }}
-      </span>
-      <div class="ml-auto flex items-center">
-        <button
-          type="button"
-          :disabled="page.offset === 0"
-          class="h-6 border border-rule px-2 text-[9px] font-semibold text-ink-3 hover:bg-chrome-mid disabled:opacity-35"
-          @click="$emit('page', Math.max(0, page.offset - page.limit))"
-        >
-          Previous
-        </button>
-        <button
-          type="button"
-          :disabled="page.offset + page.blocks.length >= page.total"
-          class="-ml-px h-6 border border-rule px-2 text-[9px] font-semibold text-ink-3 hover:bg-chrome-mid disabled:opacity-35"
-          @click="$emit('page', page.offset + page.limit)"
-        >
-          Next
-        </button>
       </div>
+    </header>
+    <aside v-if="selectedBlock" ref="inspector" tabindex="-1" data-tracker-block-inspector class="relative bg-accent-soft p-3 pr-9">
+      <button type="button" class="absolute top-2 right-2 p-1" aria-label="Close activity" @click="$emit('select', null)">
+        <IconX :size="14" />
+      </button>
+      <strong>{{ selectedBlock.appName || systemLabel(selectedBlock) }}</strong>
+      <p class="wrap-anywhere text-ink-2">{{ evidence(selectedBlock) }}</p>
+      <p class="text-ink-3">{{ stamp.format(selectedBlock.startMs) }} – {{ stamp.format(selectedBlock.endMs) }} · {{ duration(selectedBlock.durationSeconds) }}</p>
+      <div v-if="editable(selectedBlock)" class="mt-3 flex flex-wrap items-center gap-2" :inert="correcting">
+        <div class="w-36"><TrackerCategorySelect
+          :model-value="category(selectedBlock)" :options="categories" aria-label="Correct activity category"
+          @update:model-value="$emit('correct', { block: selectedBlock, activity: $event })"
+        /></div>
+        <template v-if="Object.keys(projectLabels).length > 1">
+          <span>Project</span>
+          <div class="w-48"><TrackerCategorySelect
+            :model-value="selectedBlock.projectKey || ''" :labels="projectLabels" :options="Object.keys(projectLabels)"
+            aria-label="Assign activity to project" @update:model-value="$emit('assign', [selectedBlock.id], $event, recurring)"
+          /></div>
+          <label v-if="selectedBlock.canMatchProject"><input v-model="recurring" type="checkbox"> Apply to matching past and future activities</label>
+        </template>
+      </div>
+    </aside>
+    <article v-for="block in page.blocks" :key="block.id" :data-tracker-block="block.id" class="activity">
+      <button type="button" class="entry" :aria-expanded="selectedBlock?.id === block.id" @click="$emit('select', block)">
+        <span class="text-ink-3">
+          <span class="block">{{ clock.format(block.startMs) }}</span>
+          <span class="block text-ink-2">{{ duration(block.durationSeconds) }}</span>
+        </span>
+        <span class="min-w-0">
+          <span class="block truncate font-medium">{{ block.appName || systemLabel(block) }}</span>
+          <span v-if="block.projectKey" class="block truncate text-ink-2">
+            {{ projectLabels[block.projectKey] }}<span v-if="block.projectSource === 'inferred'"> · inferred</span>
+          </span>
+          <span class="block truncate text-ink-3">{{ evidence(block) }}</span>
+          <span v-if="block.windowTitle && block.durationSeconds >= 1800" class="block text-ink-3">One saved title · page changes within this interval are not verified</span>
+        </span>
+      </button>
+      <div v-if="editable(block)" :inert="correcting">
+        <TrackerCategorySelect
+          :model-value="category(block)" :options="categories" :aria-label="`Category for ${block.appName || 'activity'}`"
+          @update:model-value="$emit('correct', { block, activity: $event })"
+        />
+      </div>
+      <span v-else class="text-ink-3">{{ systemLabel(block) }}</span>
+    </article>
+    <p v-if="!page.blocks.length" class="py-4 text-ink-3">No matching activities.</p>
+    <footer v-if="page.total > page.limit" class="flex flex-wrap items-center gap-3 border-t border-rule-light py-3">
+      <span class="mr-auto text-ink-3">{{ page.offset + 1 }}–{{ Math.min(page.total, page.offset + page.blocks.length) }} of {{ page.total }}</span>
+      <button type="button" :disabled="page.offset === 0" @click="$emit('page', Math.max(0, page.offset - page.limit))">Previous</button>
+      <button type="button" :disabled="page.offset + page.limit >= page.total" @click="$emit('page', page.offset + page.limit)">Next</button>
     </footer>
   </section>
 </template>
 
 <script setup>
-import { IconSearch } from '@tabler/icons-vue'
+import { nextTick, ref, watch } from 'vue'
+import { IconSearch, IconX } from '@tabler/icons-vue'
 import TrackerCategorySelect from './TrackerCategorySelect.vue'
+import { duration } from './trackerDuration.js'
 
-defineProps({
-  page: {
-    type: Object,
-    default: () => ({ blocks: [], total: 0, offset: 0, limit: 100 }),
-  },
+const props = defineProps({
+  page: { type: Object, default: () => ({ blocks: [], total: 0, offset: 0, limit: 100 }) },
   projectLabels: { type: Object, default: () => ({}) },
+  selectedBlock: Object,
   search: { type: String, default: '' },
   correcting: { type: Boolean, default: false },
 })
+defineEmits(['select', 'search', 'page', 'correct', 'assign'])
+const inspector = ref(null)
+const recurring = ref(false)
+watch(() => props.selectedBlock?.id, async () => {
+  recurring.value = false
+  await nextTick()
+  inspector.value?.focus()
+})
+const categories = ['Work', 'Leisure', 'Other']
+const clock = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
 
-defineEmits(['select', 'search', 'page', 'correct'])
-
-function startLabel(value) {
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(new Date(value))
+function editable(block) {
+  return !['AFK', 'OFF', 'Break'].includes(block.activity)
 }
-
-function duration(seconds) {
-  const minutes = Math.max(0, Math.round(Number(seconds || 0) / 60))
-  if (minutes < 60) return `${minutes}m`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+function category(block) {
+  return block.activity === 'UNKNOWN' ? 'Pending' : block.activity
 }
-
 function evidence(block) {
   return [block.domain, block.subcategory, block.windowTitle].filter(Boolean).join(' · ')
 }
-
 function systemLabel(block) {
   if (block.activity === 'AFK') return 'Away'
   if (block.activity === 'OFF') return ({
     'sampling-gap': 'No samples · duration unverified',
     'foreground-unavailable': 'Foreground unavailable',
-  })[block.offReason] || block.offReason || 'Mimir not collecting'
-  if (block.activity === 'Break') return block.subcategory || 'Break'
-  return 'Unknown application'
-}
-
-function slug(value) {
-  return String(value || 'unknown').toLowerCase()
+  })[block.offReason] || block.offReason || 'Not recorded'
+  return block.activity === 'Break' ? 'Break' : 'Unknown application'
 }
 </script>
 
 <style scoped>
-.block-mark-work { background: var(--color-accent); }
-.block-mark-leisure { background: var(--color-ink-2); }
-.block-mark-other { background: var(--color-add); }
-.block-mark-break { background: var(--color-accent-soft); border-color: var(--color-accent); }
-.block-mark-afk { background: var(--color-rule); }
-.block-mark-off { background: var(--color-chrome); }
-.block-mark-unknown { background: var(--color-rem); }
-button:focus-visible {
-  outline: 1px solid var(--color-accent);
-  outline-offset: -1px;
+.activity, .entry { display: grid; align-items: center; gap: 12px; }
+.activity { border-top: 1px solid var(--color-rule-light); grid-template-columns: minmax(0, 1fr) 108px; padding-block: 8px; }
+.entry { grid-template-columns: 110px minmax(0, 1fr); text-align: left; font-variant-numeric: tabular-nums; }
+.entry:hover { background: var(--color-chrome-mid); }
+button:focus-visible { outline: 1px solid var(--color-accent); outline-offset: -1px; }
+footer button:disabled { opacity: 0.45; }
+@container tracker (max-width: 530px) {
+  .entry { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .entry > :first-child { display: flex; flex-wrap: wrap; gap: 1px 8px; font-size: 11px; }
+  .activity { grid-template-columns: minmax(0, 1fr) 92px; gap: 6px; }
 }
 </style>

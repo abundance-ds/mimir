@@ -5,6 +5,8 @@ export function moveRangeAnchor(value, tab, direction) {
   else if (tab === 'month') {
     date.setDate(1)
     date.setMonth(date.getMonth() + direction)
+  } else if (tab === 'year') {
+    date.setFullYear(date.getFullYear() + direction, 0, 1)
   }
   return date
 }
@@ -21,7 +23,10 @@ export function reportRange(tab, value, now = new Date()) {
   }
   let start
   let end
-  if (tab === 'month') {
+  if (tab === 'year') {
+    start = new Date(anchor.getFullYear(), 0, 1)
+    end = new Date(anchor.getFullYear() + 1, 0, 1)
+  } else if (tab === 'month') {
     start = new Date(anchor.getFullYear(), anchor.getMonth(), 1)
     end = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1)
   } else if (tab === 'week') {
@@ -36,6 +41,22 @@ export function reportRange(tab, value, now = new Date()) {
     end.setDate(end.getDate() + 1)
   }
   return { startMs: start.getTime(), endMs: end.getTime() }
+}
+
+export function rangeLabel(tab, range) {
+  if (tab === 'all') return 'All recorded time'
+  const start = new Date(range.startMs)
+  if (tab === 'year') return String(start.getFullYear())
+  if (tab === 'month') return start.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
+  if (tab === 'day') return start.toLocaleDateString(undefined, { dateStyle: 'full' })
+  const dates = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+  return dates.formatRange(start, range.endMs - 1)
+}
+
+// Native reports use calendar dates in the system timezone, not UTC instants.
+export function dateKey(date) {
+  const two = value => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
 }
 
 function startOfDay(value) {

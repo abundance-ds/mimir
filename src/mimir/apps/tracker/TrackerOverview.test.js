@@ -10,12 +10,9 @@ describe('Tracker active totals', () => {
       AFK: 36000, Break: 1800, OFF: 20000,
     } }
     const wrapper = mount(TrackerOverview, { props: { report } })
-    const metrics = wrapper.findAll('.tracker-metric')
-    expect(metrics[0].text()).toContain('Active4h')
-    expect(metrics[0].text()).toContain('Work + Leisure + Other + Pending')
-    expect(metrics[1].text()).toContain('25% of active time')
-    expect(metrics[3].text()).toContain('Other2h')
-    expect(metrics[4].text()).toContain('Pending30m')
+    expect(wrapper.get('header').text()).toContain('4h active')
+    const rows = wrapper.get('dl').findAll('div').map(row => row.text())
+    expect(rows).toEqual(['Work25%1h', 'Leisure13%30m', 'Other50%2h', 'Pending13%30m', 'Break30m', 'Away10h', 'Not recorded5h 33m'])
     expect(wrapper.text()).toContain('Away')
     expect(wrapper.text()).toContain('Pending')
     wrapper.unmount()

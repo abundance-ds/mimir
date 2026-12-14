@@ -9,7 +9,7 @@
     :aria-controls="open ? listboxId : undefined"
     :aria-activedescendant="open && activeOption != null ? optionId(activeOption) : undefined"
     data-tracker-category-trigger
-    class="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 border border-rule bg-surface px-2 text-left text-[10px] font-medium text-ink-2 hover:bg-chrome-high hover:text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+    class="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 border border-rule bg-surface px-2 text-left text-[11px] font-medium text-ink-2 hover:bg-chrome-high hover:text-ink focus-visible:border-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
     @click="toggle"
     @keydown="onTriggerKeydown"
   >
@@ -41,7 +41,7 @@
         role="option"
         :aria-selected="option === modelValue"
         :data-tracker-category-option="option"
-        class="flex h-7 w-full items-center gap-2 px-2 text-left text-[10px] text-ink-2 hover:bg-chrome-mid hover:text-ink focus-visible:bg-chrome-mid focus-visible:text-ink focus-visible:outline-none"
+        class="flex h-7 w-full items-center gap-2 px-2 text-left text-[11px] text-ink-2 hover:bg-chrome-mid hover:text-ink focus-visible:bg-chrome-mid focus-visible:text-ink focus-visible:outline-none"
         @mouseenter="activeIndex = index"
         @focus="activeIndex = index"
         @click="choose(option)"

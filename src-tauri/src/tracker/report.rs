@@ -2,7 +2,7 @@ use super::{
     model::{ActivityCategory, DailyBucket, DurationBucket, HeatCell, TrackerReport},
     store::TrackerStore,
 };
-use chrono::{DateTime, Datelike, Duration, LocalResult, NaiveDateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, TimeZone, Timelike, Utc};
 use chrono_tz::Tz;
 use std::collections::{BTreeMap, HashMap};
 
@@ -26,7 +26,11 @@ pub fn build_report(
     let mut app_seconds: HashMap<String, (String, i64)> = HashMap::new();
     let mut subcategory_seconds: HashMap<(String, String), i64> = HashMap::new();
     let mut days: BTreeMap<String, BTreeMap<String, i64>> = BTreeMap::new();
-    let mut heatmap: HashMap<(u32, u32), i64> = HashMap::new();
+    // Only the day, week and month charts need clock positions. Allow for DST.
+    let show_clock = end_ms.saturating_sub(start_ms) <= Duration::days(32).num_milliseconds();
+    let mut work_clock = BTreeMap::new();
+    let mut active_clock = BTreeMap::new();
+    let mut heatmap: BTreeMap<(u32, u32), HeatCell> = BTreeMap::new();
     let mut longest_work_streak_seconds = 0;
     let mut current_work_streak_seconds = 0;
     let mut previous_work_end: Option<i64> = None;
@@ -63,6 +67,7 @@ pub fn build_report(
         let seconds = (clipped_end - clipped_start) / 1000;
         *totals.entry(block.activity.as_str().into()).or_default() += seconds;
 
+        let mut project_days = None;
         if block.activity == ActivityCategory::Work {
             let key = block.project_key.as_deref().unwrap_or("");
             let project = projects
@@ -73,6 +78,7 @@ pub fn build_report(
                     ..Default::default()
                 });
             project.seconds += seconds;
+            project_days = Some(&mut project.daily_seconds);
             match block.project_source.as_deref() {
                 Some("direct") => project.direct_seconds += seconds,
                 Some("manual") => project.manual_seconds += seconds,
@@ -145,8 +151,29 @@ pub fn build_report(
                 .or_default() += seconds;
         }
 
+        let scoped_work = block.activity == ActivityCategory::Work
+            && project_filter
+                .is_none_or(|filter| filter == block.project_key.as_deref().unwrap_or(""));
         split_local_hours(clipped_start, clipped_end, timezone, |segment| {
             let date_key = segment.local_start.format("%Y-%m-%d").to_string();
+            if show_clock {
+                match block.activity {
+                    ActivityCategory::Work if scoped_work => {
+                        add_clock_range(&mut work_clock, &date_key, &segment);
+                    }
+                    ActivityCategory::Leisure
+                    | ActivityCategory::Other
+                    | ActivityCategory::Unknown
+                        if project_filter.is_none() && work_clock.is_empty() =>
+                    {
+                        add_clock_range(&mut active_clock, &date_key, &segment);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some(by_day) = &mut project_days {
+                *by_day.entry(date_key.clone()).or_default() += segment.seconds;
+            }
             *days
                 .entry(date_key)
                 .or_default()
@@ -156,12 +183,17 @@ pub fn build_report(
                 block.activity,
                 ActivityCategory::Afk | ActivityCategory::Off
             ) {
-                *heatmap
-                    .entry((
-                        segment.local_start.weekday().num_days_from_monday(),
-                        segment.local_start.hour(),
-                    ))
-                    .or_default() += segment.seconds;
+                let weekday = segment.local_start.weekday().num_days_from_monday();
+                let hour = segment.local_start.hour();
+                let cell = heatmap.entry((weekday, hour)).or_insert_with(|| HeatCell {
+                    weekday,
+                    hour,
+                    ..Default::default()
+                });
+                cell.seconds += segment.seconds;
+                if scoped_work {
+                    cell.work_seconds += segment.seconds;
+                }
             }
         })?;
         Ok(())
@@ -218,6 +250,8 @@ pub fn build_report(
     });
     subcategories.truncate(16);
 
+    // As with the headline, use active time only when the entire report has no Work.
+    let mut clock = if work == 0 { active_clock } else { work_clock };
     let days = days
         .into_iter()
         .map(|(date, mut day_totals)| {
@@ -225,21 +259,12 @@ pub fn build_report(
                 day_totals.entry(category.as_str().to_string()).or_default();
             }
             DailyBucket {
+                clock_ranges: clock.remove(&date).unwrap_or_default(),
                 date,
                 totals: day_totals,
             }
         })
         .collect::<Vec<_>>();
-
-    let mut heatmap = heatmap
-        .into_iter()
-        .map(|((weekday, hour), seconds)| HeatCell {
-            weekday,
-            hour,
-            seconds,
-        })
-        .collect::<Vec<_>>();
-    heatmap.sort_by_key(|cell| (cell.weekday, cell.hour));
 
     let mut projects: Vec<_> = projects.into_values().collect();
     projects.sort_by(|a, b| {
@@ -260,14 +285,26 @@ pub fn build_report(
         top_apps,
         subcategories,
         days,
-        heatmap,
+        heatmap: heatmap.into_values().collect(),
         total_blocks,
     })
 }
 
 struct LocalSegment {
     local_start: DateTime<Tz>,
+    clock_end: u32,
     seconds: i64,
+}
+
+fn add_clock_range(days: &mut BTreeMap<String, Vec<[u32; 2]>>, date: &str, segment: &LocalSegment) {
+    let ranges = days.entry(date.into()).or_default();
+    let start = segment.local_start.num_seconds_from_midnight();
+    let end = segment.clock_end;
+    if let Some(last) = ranges.last_mut().filter(|last| last[1] == start) {
+        last[1] = end;
+    } else {
+        ranges.push([start, end]);
+    }
 }
 
 fn split_local_hours(
@@ -281,13 +318,18 @@ fn split_local_hours(
     })?;
     let end = DateTime::<Utc>::from_timestamp_millis(end_ms)
         .ok_or_else(|| "Tracker block end timestamp is outside the supported range.".to_string())?;
+    let start = cursor;
     while cursor < end {
         let local = cursor.with_timezone(&timezone);
-        let next = next_local_hour(cursor, local.naive_local(), timezone).min(end);
-        let seconds = (next - cursor).num_seconds().max(0);
+        let next = next_clock_boundary(cursor, local, end);
+        // Round elapsed time, not each slice, so the day totals sum to the block.
+        let seconds = (next - start).num_seconds() - (cursor - start).num_seconds();
         if seconds > 0 {
             visitor(LocalSegment {
                 local_start: local,
+                clock_end: local.num_seconds_from_midnight()
+                    + (local.timestamp_subsec_millis() + (next - cursor).num_milliseconds() as u32)
+                        / 1000,
                 seconds,
             });
         }
@@ -299,29 +341,32 @@ fn split_local_hours(
     Ok(())
 }
 
-fn next_local_hour(cursor: DateTime<Utc>, local: NaiveDateTime, timezone: Tz) -> DateTime<Utc> {
-    let hour_start = local
-        .date()
-        .and_hms_opt(local.hour(), 0, 0)
-        .unwrap_or(local);
-    let mut candidate = hour_start + Duration::hours(1);
-    for _ in 0..4 {
-        match timezone.from_local_datetime(&candidate) {
-            LocalResult::Single(value) if value.with_timezone(&Utc) > cursor => {
-                return value.with_timezone(&Utc)
+// Advance on the elapsed clock and re-read local time at the boundary. Resolving
+// the next wall hour directly can skip a repeated hour or fill a missing one.
+fn next_clock_boundary(
+    cursor: DateTime<Utc>,
+    local: DateTime<Tz>,
+    end: DateTime<Utc>,
+) -> DateTime<Utc> {
+    let elapsed = (local.minute() * 60 + local.second()) * 1000 + local.timestamp_subsec_millis();
+    let mut next = (cursor + Duration::milliseconds(i64::from(3_600_000 - elapsed))).min(end);
+
+    // Some zones change offset inside an hour. Split there too, so no segment
+    // crosses a clock change, including one strictly inside a partial hour.
+    let same_offset =
+        |time: DateTime<Utc>| time.with_timezone(&local.timezone()).offset() == local.offset();
+    if !same_offset(next - Duration::milliseconds(1)) {
+        let mut low = cursor;
+        while (next - low).num_milliseconds() > 1 {
+            let middle = low + Duration::milliseconds((next - low).num_milliseconds() / 2);
+            if same_offset(middle) {
+                low = middle;
+            } else {
+                next = middle;
             }
-            LocalResult::Ambiguous(left, right) => {
-                let mut candidates = [left.with_timezone(&Utc), right.with_timezone(&Utc)];
-                candidates.sort();
-                if let Some(value) = candidates.into_iter().find(|value| *value > cursor) {
-                    return value;
-                }
-            }
-            _ => {}
         }
-        candidate += Duration::hours(1);
     }
-    cursor + Duration::hours(1)
+    next
 }
 
 #[cfg(test)]
@@ -364,6 +409,99 @@ mod tests {
         assert_eq!(report.totals["Work"], 3 * 60 * 60);
         assert_eq!(report.days.len(), 1);
         assert_eq!(report.days[0].date, "2026-07-30");
+
+        let overnight = build_report(
+            &store,
+            timestamp("2026-07-29T21:30:00.500Z"),
+            timestamp("2026-07-29T22:30:00.500Z"),
+            "Europe/Berlin",
+            None,
+        )
+        .unwrap();
+        let unassigned = &overnight.projects[0];
+        assert_eq!(unassigned.key, "");
+        assert_eq!(unassigned.daily_seconds["2026-07-29"], 1799);
+        assert_eq!(unassigned.daily_seconds["2026-07-30"], 1801);
+        assert_eq!(unassigned.seconds, 3600);
+        assert_eq!(overnight.days[0].clock_ranges, [[84600, 86400]]);
+        assert_eq!(overnight.days[1].clock_ranges, [[0, 1800]]);
+    }
+
+    #[test]
+    fn clock_ranges_exclude_breaks_and_gaps_and_fall_back_to_activity_before_classification() {
+        let directory = TempDir::new().unwrap();
+        let store = TrackerStore::open(&directory.path().join("tracker.sqlite")).unwrap();
+        let start = timestamp("2026-07-29T00:00:00Z");
+        let at = |hour| start + hour * 3_600_000_i64;
+        for (hour, activity) in [
+            (8, ActivityCategory::Unknown),
+            (9, ActivityCategory::Break),
+            (10, ActivityCategory::Leisure),
+            (12, ActivityCategory::Work),
+            (13, ActivityCategory::Work),
+            (14, ActivityCategory::Afk),
+            (16, ActivityCategory::Work),
+        ] {
+            store
+                .insert_block(NewActivityBlock {
+                    start_ms: at(hour),
+                    end_ms: at(hour + 1),
+                    activity,
+                    subcategory: None,
+                    app_name: None,
+                    bundle_id: None,
+                    domain: None,
+                    window_title: None,
+                    classification_key: None,
+                    source: "test",
+                    off_reason: None,
+                })
+                .unwrap();
+        }
+        let ranges = |hours, filter| {
+            build_report(&store, start, at(hours), "UTC", filter)
+                .unwrap()
+                .days[0]
+                .clock_ranges
+                .clone()
+        };
+        assert_eq!(ranges(12, None), [[28800, 32400], [36000, 39600]]);
+        assert_eq!(ranges(24, None), [[43200, 50400], [57600, 61200]]);
+        assert_eq!(ranges(24, Some("")), ranges(24, None));
+        assert!(ranges(24, Some("other")).is_empty());
+        assert!(ranges(24 * 365, None).is_empty());
+
+        // The yearly overlay needs only the scoped Work totals, not individual ranges.
+        let hours = |filter| {
+            build_report(&store, start, at(24 * 365), "UTC", filter)
+                .unwrap()
+                .heatmap
+                .into_iter()
+                .filter(|cell| cell.work_seconds > 0)
+                .map(|cell| (cell.weekday, cell.hour, cell.work_seconds))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hours(None), [(2, 12, 3600), (2, 13, 3600), (2, 16, 3600)]);
+        assert_eq!(hours(Some("")), hours(None));
+        assert!(hours(Some("other")).is_empty());
+    }
+
+    #[test]
+    fn repeated_hour_uses_the_same_clock_positions_without_losing_elapsed_time() {
+        let mut ranges = BTreeMap::new();
+        let mut seconds = 0;
+        split_local_hours(
+            timestamp("2026-10-25T00:30:00Z"),
+            timestamp("2026-10-25T01:15:00Z"),
+            chrono_tz::Europe::Berlin,
+            |segment| {
+                seconds += segment.seconds;
+                add_clock_range(&mut ranges, "day", &segment);
+            },
+        )
+        .unwrap();
+        assert_eq!(seconds, 2700);
+        assert_eq!(ranges["day"], [[9000, 10800], [7200, 8100]]);
     }
 
     #[test]
@@ -389,6 +527,7 @@ mod tests {
             .unwrap();
         let report = build_report(&store, start, end, "Europe/Berlin", None).unwrap();
         assert_eq!(report.totals["Work"], 2 * 60 * 60);
+        assert_eq!(report.days[0].clock_ranges, [[5400, 7200], [10800, 16200]]);
         assert_eq!(
             report.heatmap.iter().map(|cell| cell.seconds).sum::<i64>(),
             2 * 60 * 60

@@ -146,13 +146,32 @@ and native unit tests do not establish those platform behaviors.
 
 ## Project time
 
-Tracker opens to the current week. Project rows partition Work, including
-**Work without a project**. Select a weekday for the full day, or a project
-for its sessions. Consecutive Work blocks for the same project form a session
-in the selected range. A session is listed under its start date. Select it
-to inspect the activities or change their project. The project detail shows
-time observed in Mimir, time inferred outside Mimir, and manual assignments.
-The activity journal, statistics, and classification status are expandable.
+Tracker opens to the current month. A workday is a local date with positive
+Work time in the selected scope, including a partial day. The average divides
+Work by these days, not by elapsed calendar days. Day, week and month charts
+use `clockRanges` (local seconds from 00:00 to 24:00) for the selected scope.
+Gaps stay empty. A repeated hour can overlap on the chart; durations always
+use elapsed time. Reports longer than 32 days omit these ranges. Year and
+lifetime charts show per-workday averages by month and year. The reference
+line uses the whole period's workday average, not the mean of monthly means.
+
+For weekday profiles, divide each local hour's `heatmap.workSeconds` by the
+number of dates with Work on that weekday in the selected scope. A worked
+Monday with no morning work still counts in Monday morning's denominator.
+Use the same project filter as `clockRanges`. The legacy `heatmap.seconds`
+includes non-work time and is not project-specific. Yearly profiles use
+these hourly aggregates, not raw records or a span from first to last work.
+Pending activity, recording gaps and days without Work do not add workdays.
+If there is activity but no Work, the unfiltered chart shows active time
+instead. This keeps dates available before classification.
+
+Project totals partition Work, including **Work without a project**. Native
+`dailySeconds` splits each project's time at the same local boundaries as
+`days`. The project filter stays in effect across periods. The day journal
+groups contiguous activities by category and, for Work, project. A gap or a
+break ends a work session. The project session list groups sessions by start
+date; do not use that date to attribute work across midnight. A session edit
+applies to the original activities, not just the visible part of a day.
 
 With **Record project time** enabled, the focused document or Scratchpad
 uses its owning workspace. Files, foreground agent sessions, and terminals

@@ -383,6 +383,9 @@ pub struct DurationBucket {
 pub struct DailyBucket {
     pub date: String,
     pub totals: BTreeMap<String, i64>,
+    /// Half-open local clock ranges in seconds, for the current chart scope only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clock_ranges: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -391,6 +394,9 @@ pub struct HeatCell {
     pub weekday: u32,
     pub hour: u32,
     pub seconds: i64,
+    /// Work in this local hour for the selected project, or all Work if unfiltered.
+    #[serde(default)]
+    pub work_seconds: i64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -480,6 +486,8 @@ pub struct ProjectTotal {
     pub inferred_seconds: i64,
     pub direct_seconds: i64,
     pub manual_seconds: i64,
+    #[serde(default)]
+    pub daily_seconds: BTreeMap<String, i64>,
 }
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

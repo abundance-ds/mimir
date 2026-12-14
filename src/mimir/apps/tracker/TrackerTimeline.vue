@@ -1,15 +1,10 @@
 <template>
   <section data-tracker-timeline class="border-b border-rule bg-surface">
     <header class="flex h-7 items-center border-b border-rule-light px-3">
-      <h2 class="font-mono text-[9px] font-semibold uppercase tracking-[0.12em] text-ink-2">
+      <h2 class="text-[12px] font-semibold text-ink-2">
         Recorded timeline
       </h2>
-      <span class="ml-2 font-mono text-[9px] tabular-nums text-ink-4">
-        {{ blocks.length }} block{{ blocks.length === 1 ? '' : 's' }}
-      </span>
-      <span class="ml-auto text-[9px] text-ink-3">
-        {{ rangeLabel }}
-      </span>
+      <span class="ml-auto text-[11px] text-ink-3">{{ formatDate(startMs) }}</span>
     </header>
 
     <div class="px-3 pb-3 pt-2">
@@ -107,7 +102,7 @@
       <span
         v-for="category in visibleCategories"
         :key="category"
-        class="inline-flex items-center gap-1.5 font-mono text-[9px] text-ink-3"
+        class="inline-flex items-center gap-1.5 text-[11px] text-ink-3"
       >
         <span
           class="size-2 border border-rule"
@@ -209,7 +204,7 @@ function percent(value) {
 }
 
 function categoryLabel(category) {
-  return category === 'UNKNOWN' ? 'Pending' : category === 'AFK' ? 'Away' : category
+  return { UNKNOWN: 'Pending', AFK: 'Away', OFF: 'Not recorded' }[category] || category
 }
 
 function laneGeometry(activity) {
@@ -229,9 +224,8 @@ function laneGeometry(activity) {
 .timeline-axis { stroke: var(--color-rule); stroke-width: 1; }
 .timeline-tick { stroke: var(--color-rule-light); stroke-width: 1; }
 .timeline-label {
-  fill: var(--color-ink-4);
-  font-family: var(--font-mono);
-  font-size: 9px;
+  fill: var(--color-ink-3);
+  font-size: 11px;
 }
 .timeline-fill {
   stroke: var(--color-surface);
@@ -262,8 +256,7 @@ function laneGeometry(activity) {
 .timeline-unknown-dot { fill: var(--color-rem); }
 .timeline-segment-label {
   fill: var(--color-accent-ink);
-  font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 11px;
   pointer-events: none;
 }
 .timeline-fill-afk + .timeline-segment-label,

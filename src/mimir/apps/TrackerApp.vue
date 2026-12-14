@@ -3,7 +3,7 @@
     ref="root"
     data-tracker-app
     :data-tracker-mode="tracker.mode"
-    class="tracker-app flex h-full min-h-0 flex-col overflow-hidden bg-surface text-ink"
+    class="tracker-app flex h-full min-h-0 flex-col overflow-hidden bg-chrome-high text-ink"
     tabindex="-1"
   >
     <Teleport :to="actionsHost" :disabled="!actionsHost">
@@ -11,7 +11,7 @@
         <button
           type="button"
           data-tracker-pause
-          class="no-drag h-7 border border-rule px-2 text-[9px] font-semibold text-ink-2 hover:bg-chrome-mid hover:text-ink"
+          class="no-drag h-7 border border-rule px-2 text-[11px] font-semibold text-ink-2 hover:bg-chrome-mid hover:text-ink"
           @click="toggleArmed"
         >
           {{ tracker.armed ? 'Pause' : 'Resume' }}
@@ -20,7 +20,7 @@
           v-if="tracker.mode !== 'break'"
           type="button"
           data-tracker-start-break
-          class="no-drag -ml-px h-7 border border-rule px-2 text-[9px] font-semibold text-ink-2 hover:bg-chrome-mid hover:text-ink"
+          class="no-drag -ml-px h-7 border border-rule px-2 text-[11px] font-semibold text-ink-2 hover:bg-chrome-mid hover:text-ink"
           @click="startBreak(20)"
         >
           Break 20m
@@ -29,7 +29,7 @@
           v-else
           type="button"
           data-tracker-end-break
-          class="no-drag -ml-px h-7 border border-accent/40 bg-accent-soft px-2 text-[9px] font-semibold text-accent hover:bg-chrome-mid hover:text-ink"
+          class="no-drag -ml-px h-7 border border-accent/40 bg-accent-soft px-2 text-[11px] font-semibold text-accent hover:bg-chrome-mid hover:text-ink"
           @click="endBreak"
         >
           End break · {{ duration(tracker.status.breakRemainingSeconds || 0) }}
@@ -48,55 +48,21 @@
     </Teleport>
 
     <div data-tracker-rangebar class="pane-bar">
-      <nav class="flex" aria-label="Tracker range">
+      <nav class="ranges" aria-label="Tracker range">
         <button
-          v-for="tab in tabs"
-          :key="tab.id"
-          type="button"
-          :data-tracker-tab="tab.id"
+          v-for="tab in tabs" :key="tab.id" type="button" :data-tracker-tab="tab.id"
           :aria-current="selectedTab === tab.id ? 'page' : undefined"
-          class="px-3 font-mono text-[10px] font-semibold text-ink-3 hover:bg-chrome-mid hover:text-ink"
-          :class="{ 'bg-surface text-accent': selectedTab === tab.id }"
-          @click="selectTab(tab.id)"
+          @click="selectedTab = tab.id"
         >
           {{ tab.label }}
         </button>
       </nav>
-
-      <div v-if="selectedTab !== 'classifications'" class="ml-auto flex items-center">
-        <button
-          v-if="selectedTab !== 'all'"
-          type="button"
-          aria-label="Previous range"
-          class="grid size-6 place-items-center text-ink-3 hover:bg-chrome-mid hover:text-ink"
-          @click="moveRange(-1)"
-        >
-          <IconChevronLeft :size="13" />
-        </button>
-        <button
-          type="button"
-          data-tracker-range-label
-          class="h-6 truncate px-2 text-center font-mono text-[9px] text-ink-2 hover:bg-chrome-mid"
-          @click="goToday"
-        >
-          {{ rangeTitle }}
-        </button>
-        <button
-          v-if="selectedTab !== 'all'"
-          type="button"
-          aria-label="Next range"
-          class="grid size-6 place-items-center text-ink-3 hover:bg-chrome-mid hover:text-ink"
-          @click="moveRange(1)"
-        >
-          <IconChevronRight :size="13" />
-        </button>
-      </div>
     </div>
 
     <div
       v-if="tracker.error || error"
       data-tracker-error
-      class="flex shrink-0 items-start gap-2 border-b border-rem/25 bg-rem/5 px-3 py-2 text-[9px] text-rem"
+      class="flex shrink-0 items-start gap-2 border-b border-rem/25 bg-rem/5 px-3 py-2 text-[11px] text-rem"
       role="alert"
     >
       <IconAlertTriangle :size="12" class="mt-px shrink-0" />
@@ -111,23 +77,23 @@
     >
       <IconLockAccess :size="14" class="mt-px shrink-0 text-rem" />
       <div class="min-w-0 flex-1">
-        <p class="text-[9px] font-semibold text-ink">Tracker is armed but waiting for Accessibility</p>
-        <p class="mt-0.5 text-[9px] text-ink-3">Grant Mimir access in macOS settings, then return here. Collection begins without a restart.</p>
+        <p class="text-[11px] font-semibold text-ink">Tracker needs Accessibility access</p>
+        <p class="mt-0.5 text-[11px] text-ink-3">Grant Mimir access in macOS settings, then return here. Collection begins without a restart.</p>
       </div>
       <button
         type="button"
-        class="h-6 shrink-0 border border-rem/35 px-2 text-[9px] font-semibold text-rem hover:bg-rem/10"
+        class="h-6 shrink-0 border border-rem/35 px-2 text-[11px] font-semibold text-rem hover:bg-rem/10"
         @click="requestAccess"
       >
         Open settings
       </button>
     </div>
 
-    <div v-if="!tracker.enabled" class="flex items-center gap-3 border-b border-rule px-3 py-2 text-[10px] text-ink-3">
+    <div v-if="!tracker.enabled" class="flex items-center gap-3 border-b border-rule px-3 py-2 text-[11px] text-ink-3">
       Recording is off. Saved history remains available.
       <button type="button" data-tracker-enable-empty class="text-accent hover:underline" @click="enable">Record activity</button>
     </div>
-    <div v-if="correction" class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px]" role="status" data-tracker-correction-result>
+    <div v-if="correction" class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[11px]" role="status" data-tracker-correction-result>
       <span>Updated {{ correction.affected }} matching activities.</span>
       <button type="button" class="text-accent hover:underline" :disabled="correcting" @click="undoCorrection">Undo</button>
       <button type="button" class="text-accent hover:underline" @click="scopeOpen = !scopeOpen">Change scope</button>
@@ -150,102 +116,101 @@
       @saved="loadClassifications"
     />
 
-    <main
-      v-show="selectedTab !== 'classifications'"
-      class="min-h-0 flex-1 overflow-y-auto"
-      data-tracker-report
-    >
-      <TrackerProjectSummary :session-open="!!session" :report="report" :project-key="projectKey" :timezone="tracker.status.config.timezone"
-        @project="selectProject" @session="selectSession" @day="openDay" />
-      <div v-if="projectUndo" class="px-4 py-2 text-xs" role="status">Project updated. <button type="button" class="text-accent" @click="undoProject">Undo</button></div>
-      <TrackerTimeline
-        v-if="selectedTab === 'day' && projectKey === null"
-        :blocks="timelineBlocks"
-        :start-ms="range.startMs"
-        :end-ms="range.endMs"
-        :now-ms="now"
-        @select="selectBlock"
-      />
-
-      <aside
-        ref="inspector" tabindex="-1"
-        v-if="selectedBlock"
-        data-tracker-block-inspector
-        class="tracker-inspector relative grid border-b border-rule bg-accent-soft/40 px-3 py-2"
-      >
-        <div class="min-w-0 pr-7">
-          <p class="truncate text-[9px] font-semibold text-ink">
-            {{ selectedBlock.appName || selectedBlock.activity }}
-            <span class="font-normal text-ink-3">· {{ selectedBlock.subcategory || selectedBlock.domain || selectedBlock.offReason || 'No detail' }}</span>
-          </p>
-          <p class="mt-0.5 truncate font-mono text-[9px] text-ink-4">
-            {{ dateTime(selectedBlock.startMs) }} → {{ dateTime(selectedBlock.endMs) }} ·
-            {{ duration(selectedBlock.durationSeconds) }}
-          </p>
-        </div>
-        <div v-if="!['AFK', 'OFF', 'Break'].includes(selectedBlock.activity)" class="mt-2 max-w-[150px]" :inert="correcting">
-          <TrackerCategorySelect :model-value="selectedBlock.activity === 'UNKNOWN' ? 'Pending' : selectedBlock.activity" :options="['Work', 'Leisure', 'Other']" aria-label="Correct activity category" @update:model-value="correctActivity({ block: selectedBlock, activity: $event })" />
-        </div>
-        <div v-if="!['AFK','OFF','Break'].includes(selectedBlock.activity) && projectOptions.length" class="flex max-w-sm flex-wrap items-center gap-2 text-xs" :inert="correcting">
-          <span>Project</span><div class="w-44"><TrackerCategorySelect :model-value="selectedBlock.projectKey || ''" :labels="projectLabels" :options="Object.keys(projectLabels)" aria-label="Assign activity to project" @update:model-value="assignProject([selectedBlock.id],$event,recurring)" /></div>
-          <label v-if="selectedBlock.canMatchProject"><input v-model="recurring" type="checkbox"> Apply to matching past and future activities</label>
-        </div>
-        <button
-          type="button"
-          aria-label="Close block detail"
-          class="tracker-inspector-close absolute right-2 top-2 grid size-6 place-items-center text-ink-3 hover:bg-chrome-mid"
-          @click="selectedBlock = null"
-        >
-          <IconX :size="12" />
-        </button>
-      </aside>
-
-      <section v-if="session" class="flex flex-wrap items-center gap-3 border-t border-rule px-4 py-2 text-xs">
-        <strong>{{ dateTime(session.startMs) }} · {{ duration(session.seconds) }}</strong>
-        <div class="w-44" :inert="correcting">
-          <TrackerCategorySelect :options="Object.keys(projectLabels)" :labels="projectLabels" :model-value="projectKey" aria-label="Assign session to project" @update:model-value="assignProject(session.blockIds,$event)" />
-        </div>
-        <button type="button" class="text-accent" @click="selectProject(projectKey)">Close session</button>
-      </section>
-      <details :open="journalOpen || selectedTab === 'day'" class="border-t border-rule" @toggle="journalOpen=$event.target.open">
-        <summary class="cursor-pointer px-4 py-3 text-xs font-semibold">Activity journal</summary>
-        <TrackerLog
-          :page="page"
-          :search="search"
-          :project-labels="projectLabels"
-          :correcting="correcting"
-          @correct="correctActivity"
-          @select="selectBlock"
-          @search="setSearch"
-          @page="setOffset"
-        />
-      </details>
-      <details v-if="projectKey === null" class="border-t border-rule">
-        <summary class="cursor-pointer px-4 py-3 text-xs">Activity statistics</summary>
-        <TrackerOverview :report="report" />
-      </details>
-      <details class="border-t border-rule">
-        <summary class="cursor-pointer px-4 py-3 text-xs">Classification status</summary>
-        <div class="flex flex-wrap items-center gap-3 border-b border-rule-light px-3 py-2 text-[10px] text-ink-3" role="status" data-tracker-classification-progress>
-      <span>{{ classificationStatus }}</span>
-      <span v-if="tracker.status.config.classificationEnabled && tracker.classificationProgress.pending" class="text-ink-4">Today runs tomorrow. Classify now includes today.</span>
-      <button type="button" class="ml-auto text-accent hover:underline disabled:opacity-40" :disabled="!tracker.status.config.classificationEnabled || tracker.classificationProgress.running" @click="classifyNow">Classify now</button>
+    <div v-if="projectUndo" class="border-b border-rule-light px-4 py-2 text-[12px]" role="status">
+      Project updated. <button type="button" class="text-accent hover:underline" @click="undoProject">Undo</button>
     </div>
-      </details>
+    <main
+      v-show="selectedTab !== 'classifications'" ref="reportPane" data-tracker-report
+      class="min-h-0 flex-1 overflow-y-auto bg-surface" :aria-busy="loading"
+    >
+      <div class="report">
+        <header class="period">
+          <h2 data-tracker-range-label aria-live="polite">{{ rangeTitle }}</h2>
+          <div v-if="selectedTab !== 'all'" class="flex items-center gap-1">
+            <button type="button" aria-label="Previous range" class="pane-icon-button" @click="moveRange(-1)">
+              <IconChevronLeft :size="17" />
+            </button>
+            <button type="button" aria-label="Next range" class="pane-icon-button" :disabled="currentPeriod" @click="moveRange(1)">
+              <IconChevronRight :size="17" />
+            </button>
+            <button v-if="!currentPeriod" type="button" class="ml-1 text-[12px] text-accent hover:underline" @click="anchor = new Date()">
+              {{ selectedTab === 'day' ? 'Today' : 'This ' + selectedTab }}
+            </button>
+          </div>
+        </header>
+
+        <template v-if="report">
+          <TrackerPatterns
+            v-model:averages="showAverages"
+            :report="report" :previous="previous" :project-key="projectKey" :range="range" :period="selectedTab"
+            @clear="projectKey = null" @open="openPeriod"
+          />
+
+          <TrackerJournal
+            v-if="isDay || projectKey !== null" class="section-gap"
+            :day="isDay" :sessions="sessions" :session="session" :start-ms="range.startMs"
+            :project-key="projectKey" :project-labels="projectLabels"
+            @select="selectSession" @day="openPeriod('day', $event)"
+          >
+            <div class="session-details">
+              <div v-if="session.activity === 'Work' && projectOptions.length" class="flex flex-wrap items-center gap-2 text-[12px]" :inert="correcting">
+                <span>Session project</span>
+                <div class="w-52">
+                  <TrackerCategorySelect
+                    :options="Object.keys(projectLabels)" :labels="projectLabels"
+                    :model-value="session.projectKey ?? projectKey ?? ''" aria-label="Assign session to project"
+                    @update:model-value="assignProject(session.blockIds, $event)"
+                  />
+                </div>
+              </div>
+              <TrackerLog v-bind="logProps" v-on="logEvents" />
+            </div>
+          </TrackerJournal>
+
+          <div v-if="projectKey === null" class="breakdown section-gap">
+            <TrackerProjectSummary :report="report" :day="isDay" @project="projectKey = $event" />
+            <TrackerOverview :report="report" />
+          </div>
+
+          <details v-if="!session" class="section-gap extra" :open="journalOpen" @toggle="toggleLog">
+            <summary>Activity details</summary>
+            <template v-if="journalOpen">
+              <TrackerTimeline
+                v-if="isDay && projectKey === null"
+                :blocks="timelineBlocks" :start-ms="range.startMs" :end-ms="range.endMs"
+                :now-ms="now" @select="selectBlock"
+              />
+              <TrackerLog v-bind="logProps" v-on="logEvents" />
+            </template>
+          </details>
+          <details class="extra">
+            <summary>Classification status</summary>
+            <div class="flex flex-wrap items-center gap-3 pb-3 text-[12px]" role="status" data-tracker-classification-progress>
+              <span>{{ classificationStatus }}</span>
+              <span v-if="tracker.status.config.classificationEnabled && tracker.classificationProgress.pending" class="text-ink-3">
+                Automatic classification starts the next day.
+              </span>
+              <button type="button" class="ml-auto text-accent hover:underline disabled:opacity-40"
+                :disabled="!tracker.status.config.classificationEnabled || tracker.classificationProgress.running" @click="classifyNow">
+                Classify now
+              </button>
+            </div>
+          </details>
+        </template>
+        <p v-else-if="loading" role="status" class="py-6 text-[13px] text-ink-3">Loading activity…</p>
+      </div>
     </main>
   </section>
 </template>
 
 <script setup>
-import { Teleport, nextTick, computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Teleport, computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   IconAlertTriangle,
   IconChevronLeft,
   IconChevronRight,
-  IconTimeline,
   IconLockAccess,
   IconRefresh,
-  IconX,
 } from '@tabler/icons-vue'
 import { useTrackerStore } from '../../stores/tracker.js'
 import TrackerClassifications from './tracker/TrackerClassifications.vue'
@@ -256,7 +221,10 @@ import { duration } from './tracker/trackerDuration.js'
 import TrackerProjectSummary from './tracker/TrackerProjectSummary.vue'
 import TrackerOverview from './tracker/TrackerOverview.vue'
 import TrackerTimeline from './tracker/TrackerTimeline.vue'
-import { moveRangeAnchor, reportRange } from './tracker/trackerDateRange.js'
+import TrackerPatterns from './tracker/TrackerPatterns.vue'
+import TrackerJournal from './tracker/TrackerJournal.vue'
+import { daySessions } from './tracker/trackerJournal.js'
+import { moveRangeAnchor, rangeLabel, reportRange } from './tracker/trackerDateRange.js'
 import { usePaneChrome } from '../composables/usePaneChrome.js'
 
 const props = defineProps({
@@ -265,23 +233,22 @@ const props = defineProps({
 
 const tracker = useTrackerStore()
 const root = ref(null)
-const selectedTab = ref('week')
+const reportPane = ref(null)
+const selectedTab = ref('month')
+const isDay = computed(() => selectedTab.value === 'day')
 const projectKey = ref(null)
 const session = ref(null)
 const projectUndo = ref('')
 const projectRules = ref([])
-const recurring = ref(false)
 const journalOpen = ref(false)
-const projectOptions = computed(() => (report.value.projects || []).filter((p) => p.key))
+const projectOptions = computed(() => (report.value?.projects || []).filter((p) => p.key))
 const projectLabels = computed(() =>
   Object.fromEntries([...projectOptions.value.map((p) => [p.key, p.name]), ['', 'Without a project']]),
 )
-function selectProject(key) {
-  projectKey.value = key
-  resetJournal()
-  void refreshData()
-}
 function resetJournal() {
+  window.clearTimeout(searchTimer)
+  pageGeneration++
+  page.value = undefined
   session.value = null
   selectedBlock.value = null
   search.value = ''
@@ -291,14 +258,16 @@ function resetJournal() {
 function selectSession(value) {
   resetJournal()
   session.value = value
-  journalOpen.value = true
-  void refreshData()
+  if (value) void loadPage()
 }
-async function selectBlock(block) {
+function toggleLog(event) {
+  if (session.value || journalOpen.value === event.target.open) return
+  resetJournal()
+  journalOpen.value = event.target.open
+  if (journalOpen.value) void loadPage()
+}
+function selectBlock(block) {
   selectedBlock.value = block
-  recurring.value = false
-  await nextTick()
-  inspector.value?.focus()
 }
 async function assignProject(ids, key, match = false) {
   if (correcting.value) return
@@ -306,7 +275,7 @@ async function assignProject(ids, key, match = false) {
   try {
     projectUndo.value = await editTrackerProject(ids, key, match)
     selectedBlock.value = null
-    session.value = null
+    if (session.value) resetJournal()
     await refreshData()
   } catch (cause) {
     error.value = message(cause)
@@ -330,12 +299,22 @@ const loading = ref(false)
 const error = ref('')
 const ready = ref(false)
 const selectedBlock = ref(null)
-const inspector = ref(null)
 const search = ref('')
 const offset = ref(0)
-const report = ref(emptyReport())
-const page = ref({ blocks: [], total: 0, offset: 0, limit: 100 })
-const timelineBlocks = ref([])
+const report = shallowRef(null)
+const previous = shallowRef(null)
+const showAverages = ref(false)
+const page = shallowRef()
+const timelineBlocks = shallowRef([])
+const sessions = computed(() => isDay.value
+  ? daySessions(timelineBlocks.value, range.value)
+  : report.value?.sessions || [])
+const logProps = computed(() => ({
+  page: page.value, search: search.value, projectLabels: projectLabels.value,
+  correcting: correcting.value, selectedBlock: selectedBlock.value,
+}))
+const logEvents = { select: selectBlock, correct: correctActivity, search: setSearch, page: setOffset, assign: assignProject }
+let pageGeneration = 0
 const rules = ref([])
 let refreshGeneration = 0
 let searchTimer = null
@@ -345,11 +324,13 @@ const tabs = [
   { id: 'day', label: 'Day' },
   { id: 'week', label: 'Week' },
   { id: 'month', label: 'Month' },
-  { id: 'all', label: 'All' },
+  { id: 'year', label: 'Year' },
+  { id: 'all', label: 'All time' },
   { id: 'classifications', label: 'Rules' },
 ]
 const range = computed(() => reportRange(selectedTab.value, anchor.value))
-const rangeTitle = computed(() => formatRangeTitle(selectedTab.value, range.value))
+const currentPeriod = computed(() => range.value.startMs <= now.value && range.value.endMs > now.value)
+const rangeTitle = computed(() => rangeLabel(selectedTab.value, range.value))
 const correction = ref(null)
 const correctionInput = ref(null)
 const correcting = ref(false)
@@ -405,10 +386,10 @@ async function classifyNow() {
 }
 
 const statusLine = computed(() => {
-  if (!tracker.enabled) return 'Disabled · no collector running'
+  if (!tracker.enabled) return 'Recording off'
   if (tracker.mode === 'break') return `Break · ${duration(tracker.status.breakRemainingSeconds || 0)} remaining`
   if (tracker.mode === 'needs-access') return 'Needs Accessibility · no window evidence yet'
-  if (tracker.mode === 'paused') return 'Paused · history retained'
+  if (tracker.mode === 'paused') return 'Recording paused'
   if (tracker.mode === 'unsupported') return 'This collector currently requires macOS'
   if (tracker.mode === 'error') return tracker.status.diagnostic || 'Collector needs attention'
   const current = tracker.status.current
@@ -420,7 +401,7 @@ const statusLine = computed(() => {
   }
   return current
     ? `${current.activity} · ${current.domain || current.appName || current.subcategory || 'system'}`
-    : 'Armed · waiting for first observation'
+    : 'Waiting for activity'
 })
 const { actionsHost } = usePaneChrome({
   active: () => props.active,
@@ -431,12 +412,19 @@ watch(
   [
     () => range.value.startMs,
     () => range.value.endMs,
-    () => selectedTab.value,
+    selectedTab,
+    projectKey,
   ],
-  () => {
+  ([start, end, tab], [oldStart, oldEnd, oldTab]) => {
+    resetJournal()
+    refreshGeneration++
+    if (reportPane.value) reportPane.value.scrollTop = 0
+    const changedPeriod = start !== oldStart || end !== oldEnd || tab !== oldTab
+    if (changedPeriod) previous.value = null
+    report.value = null
     if (!ready.value || !props.active) return
-    if (selectedTab.value === 'classifications') void loadClassifications()
-    else void refreshData()
+    if (tab === 'classifications') void loadClassifications()
+    else void refreshData({ compare: changedPeriod || !previous.value })
   },
 )
 watch(() => tracker.status.revision, () => {
@@ -463,14 +451,16 @@ onMounted(async () => {
   tickTimer = window.setInterval(() => {
     now.value = Date.now()
     if (props.active) void tracker.refreshClassificationProgress().catch(cause => { error.value = message(cause) })
-    if (props.active && tracker.enabled && ['day','week','month'].includes(selectedTab.value) && now.value >= range.value.startMs && now.value < range.value.endMs) {
-      void refreshData({ quiet: true })
+    if (props.active && tracker.enabled && ['day', 'week', 'month'].includes(selectedTab.value) && currentPeriod.value) {
+      void refreshData({ quiet: true, compare: false })
     }
   }, 30_000)
 })
 
 onUnmounted(() => {
   disposed = true
+  pageGeneration++
+  refreshGeneration++
   window.clearInterval(tickTimer)
   window.clearTimeout(searchTimer)
 })
@@ -487,12 +477,45 @@ async function refreshAll() {
   else await refreshData()
 }
 
-async function refreshData({ quiet = false } = {}) {
+async function refreshData({ quiet = false, compare = true } = {}) {
   const generation = ++refreshGeneration
   if (!quiet) loading.value = true
   error.value = ''
+  const timezone = tracker.status.config.timezone
   try {
-    const query = {
+    const [nextReport, blocks] = await Promise.all([
+      tracker.report({ ...range.value, timezone, projectKey: projectKey.value }),
+      isDay.value ? loadTimeline(range.value, projectKey.value) : [],
+    ])
+    if (generation !== refreshGeneration) return
+    report.value = nextReport
+    timelineBlocks.value = blocks
+    if (session.value) {
+      const current = sessions.value.find(row => row.startMs === session.value.startMs)
+      if (!current || current.blockIds.join() !== session.value.blockIds.join()) resetJournal()
+      else session.value = { ...session.value, ...current }
+    }
+    if (journalOpen.value || session.value) void loadPage()
+    loading.value = false
+
+    // The comparison is secondary. Never delay the current chart or re-scan
+    // last month on a timer, a session click, or a search in the activity log.
+    if (compare && ['week', 'month', 'year'].includes(selectedTab.value)) {
+      const prior = reportRange(selectedTab.value, range.value.startMs - 1)
+      const result = await tracker.report({ ...prior, timezone })
+      if (generation === refreshGeneration) previous.value = result
+    }
+  } catch (cause) {
+    if (generation === refreshGeneration) error.value = message(cause)
+  } finally {
+    if (generation === refreshGeneration) loading.value = false
+  }
+}
+
+async function loadPage() {
+  const generation = ++pageGeneration
+  try {
+    const next = await tracker.query({
       startMs: session.value?.startMs ?? range.value.startMs,
       endMs: session.value?.endMs ?? range.value.endMs,
       projectKey: projectKey.value,
@@ -500,31 +523,15 @@ async function refreshData({ quiet = false } = {}) {
       search: search.value.trim() || null,
       offset: offset.value,
       limit: 100,
-    }
-    const requests = [
-      tracker.report({
-        startMs: range.value.startMs,
-        endMs: range.value.endMs,
-        timezone: tracker.status.config.timezone, projectKey:projectKey.value,
-      }),
-      tracker.query(query),
-    ]
-    if (selectedTab.value === 'day' && projectKey.value === null) {
-      requests.push(loadTimeline(range.value))
-    }
-    const [nextReport, nextPage, timelinePage] = await Promise.all(requests)
-    if (generation !== refreshGeneration) return
-    report.value = nextReport
-    page.value = nextPage
-    timelineBlocks.value = timelinePage || []
+    })
+    if (generation !== pageGeneration) return
+    page.value = next
     if (selectedBlock.value) {
-      selectedBlock.value = [...nextPage.blocks, ...timelineBlocks.value]
+      selectedBlock.value = [...next.blocks, ...timelineBlocks.value]
         .find(block => block.id === selectedBlock.value.id) || null
     }
   } catch (cause) {
-    if (generation === refreshGeneration) error.value = message(cause)
-  } finally {
-    if (generation === refreshGeneration) loading.value = false
+    if (generation === pageGeneration) error.value = message(cause)
   }
 }
 
@@ -549,41 +556,26 @@ async function loadClassifications() {
   }
 }
 
-function selectTab(tab) {
-  resetJournal()
-  selectedTab.value = tab
-  selectedBlock.value = null
-  offset.value = 0
-
-}
-
 function moveRange(direction) {
-  resetJournal()
   anchor.value = moveRangeAnchor(anchor.value, selectedTab.value, direction)
-  offset.value = 0
 }
 
-function openDay(day) {
-  resetJournal()
-  anchor.value = new Date(day + 'T12:00:00')
-  selectedTab.value = 'day'
-}
-function goToday() {
-  resetJournal()
-  anchor.value = new Date()
-  offset.value = 0
+function openPeriod(tab, start) {
+  const bounds = reportRange(tab, start)
+  anchor.value = new Date(bounds.startMs <= now.value && now.value < bounds.endMs ? now.value : start)
+  selectedTab.value = tab
 }
 
 function setSearch(value) {
   search.value = value
   offset.value = 0
   window.clearTimeout(searchTimer)
-  searchTimer = window.setTimeout(() => refreshData(), 180)
+  searchTimer = window.setTimeout(loadPage, 180)
 }
 
 function setOffset(value) {
   offset.value = Math.max(0, Number(value || 0))
-  void refreshData()
+  void loadPage()
 }
 
 async function saveClassification(update) {
@@ -592,7 +584,7 @@ async function saveClassification(update) {
   if (selectedTab.value !== 'classifications') await refreshData({ quiet: true })
 }
 
-async function loadTimeline(value) {
+async function loadTimeline(value, projectKey) {
   const blocks = []
   let nextOffset = 0
   let total = 0
@@ -600,6 +592,7 @@ async function loadTimeline(value) {
     const next = await tracker.query({
       startMs: value.startMs,
       endMs: value.endMs,
+      projectKey,
       categories: [],
       search: null,
       offset: nextOffset,
@@ -648,49 +641,6 @@ function dismissError() {
   tracker.clearError()
 }
 
-function formatRangeTitle(tab, value) {
-  if (tab === 'all') return 'All recorded time'
-  const start = new Date(value.startMs)
-  const end = new Date(value.endMs - 1)
-  if (tab === 'day') {
-    return new Intl.DateTimeFormat(undefined, {
-      weekday: 'short',
-      month: 'short',
-      day: 'numeric',
-    }).format(start)
-  }
-  if (tab === 'month') {
-    return new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(start)
-  }
-  const formatter = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
-  return `${formatter.format(start)}–${formatter.format(end)}`
-}
-
-function dateTime(value) {
-  return new Intl.DateTimeFormat(undefined, {
-    month: 'short',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).format(new Date(value))
-}
-
-
-function emptyReport() {
-  return {
-    totals: {},
-    days: [],
-    topApps: [],
-    subcategories: [],
-    heatmap: [],
-    totalTrackedSeconds: 0,
-    longestWorkStreakSeconds: 0,
-    workLeisureRatio: null,
-    totalBlocks: 0,
-  }
-}
-
 function message(cause) {
   return cause instanceof Error ? cause.message : String(cause || 'Tracker data could not load.')
 }
@@ -699,13 +649,22 @@ function message(cause) {
 <style scoped>
 .tracker-app { container: tracker / inline-size; }
 
-@container tracker (min-width: 520px) {
-  .tracker-inspector {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-  }
-  .tracker-inspector > div { padding-right: 0; }
-  .tracker-inspector-close { position: static; }
+.ranges { display: flex; align-self: stretch; width: 100%; }
+.ranges button { padding-inline: clamp(6px, 2cqw, 14px); color: var(--color-ink-3); }
+.ranges button:last-child { margin-left: auto; }
+.ranges button:hover { background: var(--color-chrome-mid); color: var(--color-ink); }
+.ranges button[aria-current] { color: var(--color-ink); font-weight: 600; background: var(--color-accent-soft); border-bottom: 2px solid var(--color-accent); }
+.report { max-width: 1020px; margin-inline: auto; padding: clamp(16px, 5cqw, 44px); }
+.period { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.period h2 { font-size: clamp(18px, 3cqw, 22px); font-weight: 600; letter-spacing: -0.02em; }
+.section-gap { margin-top: clamp(24px, 5cqw, 38px); }
+.session-details { padding: 14px 0 16px; }
+.breakdown { display: grid; align-items: start; gap: 28px; }
+.extra { border-top: 1px solid var(--color-rule-light); }
+.extra summary { padding: 14px 0; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--color-ink-2); }
+.extra summary:hover { color: var(--color-accent); }
+@container tracker (min-width: 790px) {
+  .breakdown { grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 6cqw; }
 }
 
 button:focus-visible {
