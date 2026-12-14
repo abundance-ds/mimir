@@ -116,8 +116,10 @@ describe('TrackerApp', () => {
     expect(wrapper.get('[data-tracker-projects]').text()).toContain('Work by project')
     expect(wrapper.find('[data-timeline]').exists()).toBe(false)
     expect(wrapper.get('[data-tracker-tab="month"]').attributes('aria-current')).toBe('page')
-    expect(wrapper.get('[data-tracker-headline]').text()).toContain('4h per workday')
-    expect(trackerReport).toHaveBeenCalledTimes(2)
+    const headline = wrapper.get('[data-tracker-headline]')
+    expect(headline.get('.average').text()).toBe('4h')
+    expect(headline.text()).toContain('per workday')
+    expect(trackerReport).toHaveBeenCalledTimes(1)
     expect(trackerQuery).not.toHaveBeenCalled()
 
     wrapper.unmount()
@@ -166,19 +168,30 @@ describe('TrackerApp', () => {
     wrapper.unmount()
   })
 
-  it('ignores a late comparison after navigation and does not request comparisons for all time', async () => {
-    let resolvePrevious
-    trackerReport.mockResolvedValueOnce(loadIpcFixture('tracker_report'))
-      .mockImplementationOnce(() => new Promise(resolve => { resolvePrevious = resolve }))
+  it('requests only the selected period and ignores late replies during week navigation', async () => {
     const wrapper = mountTracker()
     await flushPromises()
-    expect(wrapper.find('[data-tracker-comparison]').exists()).toBe(false)
-    await wrapper.get('[data-tracker-tab="all"]').trigger('click')
-    await flushPromises()
-    resolvePrevious(loadIpcFixture('tracker_report'))
+    for (const tab of ['all', 'year', 'week']) {
+      trackerReport.mockClear()
+      await wrapper.get(`[data-tracker-tab="${tab}"]`).trigger('click')
+      await flushPromises()
+      expect(trackerReport).toHaveBeenCalledTimes(1)
+      expect(wrapper.get('[data-tracker-headline]').text()).not.toContain('Previous')
+    }
+    const [week] = trackerReport.mock.calls[0]
+    let resolveEarlierWeek
+    trackerReport.mockImplementationOnce(() => new Promise(resolve => { resolveEarlierWeek = resolve }))
+    await wrapper.get('[aria-label="Previous range"]').trigger('click')
+    expect(trackerReport).toHaveBeenNthCalledWith(2, expect.objectContaining({ endMs: week.startMs }))
+    await wrapper.get('[aria-label="Next range"]').trigger('click')
     await flushPromises()
     expect(trackerReport).toHaveBeenCalledTimes(3)
-    expect(wrapper.find('[data-tracker-comparison]').exists()).toBe(false)
+    expect(trackerReport).toHaveBeenLastCalledWith(week)
+    const lateReport = loadIpcFixture('tracker_report')
+    lateReport.totals.Work = 3600
+    resolveEarlierWeek(lateReport)
+    await flushPromises()
+    expect(wrapper.get('[data-tracker-headline] .average').text()).toBe('4h')
     wrapper.unmount()
   })
 

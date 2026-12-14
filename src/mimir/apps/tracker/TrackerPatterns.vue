@@ -8,7 +8,7 @@
     </div>
 
     <div class="headline" data-tracker-headline>
-      <div v-if="pattern.seconds">
+      <template v-if="pattern.seconds">
         <p class="flex flex-wrap items-baseline gap-x-2">
           <strong class="average">{{ duration(day ? pattern.seconds : pattern.average) }}</strong>
           <span class="text-[15px] text-ink-2">{{ day ? 'of work' : 'per workday' }}</span>
@@ -19,17 +19,13 @@
         <p v-else-if="projectKey === null" class="mt-1 text-ink-2">
           {{ duration(activeTime(report.totals)) }} active<span v-if="report.totals.Leisure"> · {{ duration(report.totals.Leisure) }} leisure</span>
         </p>
-      </div>
-      <div v-else>
+      </template>
+      <template v-else>
         <p v-if="projectKey === null && activeTime(report.totals)" class="mb-1 text-[15px] text-ink-2">
           <strong class="average text-ink">{{ duration(activeTime(report.totals)) }}</strong> active
         </p>
         <p class="text-ink-2">{{ emptyTitle }}</p>
-      </div>
-      <div v-if="comparison?.count && pattern.count" class="comparison" data-tracker-comparison>
-        <span>{{ previousLabel }}</span>
-        <strong>{{ duration(comparison.average) }} per workday · {{ workdays(comparison.count) }}</strong>
-      </div>
+      </template>
     </div>
     <p v-if="projectKey === null && report.totals.UNKNOWN" class="mt-2 text-[12px] text-ink-3">
       {{ duration(report.totals.UNKNOWN) }} pending classification
@@ -54,18 +50,26 @@
     <div v-if="!day && (pattern.count || activityOnly)" class="chart" data-tracker-chart>
       <header class="chart-head">
         <h3 class="font-semibold">{{ chartTitle }}</h3>
-        <span v-if="!clock && highlight" class="text-ink-2">{{ describe(highlight) }}</span>
-        <label v-if="canGroup" class="toggle">
-          <input v-model="averages" type="checkbox" data-tracker-averages>
-          Weekday averages
-        </label>
+        <span v-if="!showWeekdays && !clock && highlight" class="text-ink-2">{{ describe(highlight) }}</span>
+        <div v-if="canShowWeekdays" class="view-switch" role="radiogroup" aria-label="Work chart">
+          <label>
+            <input v-model="averages" type="radio" :name="viewGroup" :value="false" data-tracker-view="timeline">
+            <span>Timeline</span>
+          </label>
+          <label>
+            <input v-model="averages" type="radio" :name="viewGroup" :value="true" data-tracker-view="weekdays">
+            <span>Weekday averages</span>
+          </label>
+        </div>
       </header>
-      <div v-if="!clock" class="plot" :class="[period, { comparing: overlay }]" @mouseleave="hovered = null">
+      <TrackerClockRows v-if="showWeekdays" :averages="weekdays" />
+      <TrackerClockRows
+        v-else-if="clock" :period="period" :title="clockTitle" :days="dailyRows"
+        @day="$emit('open', 'day', $event)"
+      />
+      <div v-else class="plot" :class="period" @mouseleave="hovered = null">
         <div v-for="n in [0, 1, 2, 3]" :key="n" aria-hidden="true" class="guide" :style="{ bottom: height(step * n) }">
           <span>{{ n ? duration(step * n) : '0' }}</span>
-        </div>
-        <div v-if="overlay" class="mean" data-tracker-mean :style="{ bottom: height(pattern.average) }">
-          <span>{{ duration(pattern.average) }} avg.</span>
         </div>
         <button
           v-for="(bar, i) of bars" :key="bar.key" type="button" class="column"
@@ -80,17 +84,12 @@
           <span class="label" :class="{ minor: minorTick(i) }">{{ bar.label }}</span>
         </button>
       </div>
-      <TrackerClockRows
-        v-if="clock || overlay"
-        :period="period" :title="clockTitle" :days="clock ? dailyRows : []"
-        :averages="overlay ? weekdays : []" @day="$emit('open', 'day', $event)"
-      />
     </div>
   </section>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { IconChevronLeft } from '@tabler/icons-vue'
 import { duration } from './trackerDuration.js'
 import TrackerClockRows from './TrackerClockRows.vue'
@@ -98,7 +97,6 @@ import { activeTime, chartBars, clockDescription, clockPosition as position, hou
 
 const props = defineProps({
   report: { type: Object, required: true },
-  previous: Object,
   period: { type: String, required: true },
   range: { type: Object, required: true },
   projectKey: { type: String, default: null },
@@ -106,13 +104,6 @@ const props = defineProps({
 defineEmits(['open', 'clear'])
 const day = computed(() => props.period === 'day')
 const pattern = computed(() => workPattern(props.report, props.projectKey))
-const comparison = computed(() => props.previous && workPattern(props.previous, props.projectKey))
-const previousLabel = computed(() => {
-  if (props.period === 'week') return 'Previous week'
-  const date = new Date(props.range.startMs - 1)
-  if (props.period === 'year') return `Previous year: ${date.getFullYear()}`
-  return `Previous month: ${date.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}`
-})
 const emptyTitle = computed(() => {
   if (props.projectKey !== null) return 'No work recorded for this project'
   return activeTime(props.report.totals) ? 'No work recorded' : 'No activity recorded'
@@ -120,20 +111,21 @@ const emptyTitle = computed(() => {
 // On a first day of recording, activity can still be awaiting classification.
 // Keep those dates accessible without treating pending time as work.
 const activityOnly = computed(() => props.projectKey === null && !pattern.value.count && activeTime(props.report.totals) > 0)
-const canGroup = computed(() => props.period !== 'week' && !activityOnly.value)
+const viewGroup = useId()
+const averages = defineModel('averages', { type: Boolean, default: false })
+const canShowWeekdays = computed(() => ['month', 'year', 'all'].includes(props.period) && pattern.value.count > 0)
+const showWeekdays = computed(() => canShowWeekdays.value && averages.value)
 const clock = computed(() => props.period === 'week' || props.period === 'month')
 const dayRanges = computed(() => props.report.days[0]?.clockRanges || [])
 const clockTitle = computed(() => activityOnly.value ? 'Active hours' : 'Work hours')
 const chartTitle = computed(() => {
-  if (clock.value) return clockTitle.value
+  if (showWeekdays.value || clock.value) return clockTitle.value
   if (activityOnly.value) return 'Average per active day'
   return props.period === 'year' ? 'Monthly averages' : 'Yearly averages'
 })
-const averages = defineModel('averages', { type: Boolean, default: false })
-const overlay = computed(() => canGroup.value && averages.value)
 const hovered = ref(null)
 const focused = ref(null)
-watch([() => props.period, () => props.projectKey], () => {
+watch([() => props.period, () => props.projectKey, showWeekdays], () => {
   hovered.value = focused.value = null
 })
 const weekdays = computed(() => weekdayAverages(pattern.value.days, props.report.heatmap))
@@ -184,7 +176,7 @@ function describe(bar) {
 
 <style scoped>
 section { font-size: 13px; font-variant-numeric: tabular-nums; }
-.headline, .chart-head, .other-totals {
+.chart-head, .other-totals {
   display: flex;
   align-items: end;
   justify-content: space-between;
@@ -193,17 +185,28 @@ section { font-size: 13px; font-variant-numeric: tabular-nums; }
 }
 .headline { margin-top: 20px; }
 .average { font-size: clamp(32px, 6cqw, 46px); letter-spacing: -0.035em; font-weight: 600; line-height: 1.15; }
-.comparison, .other-totals { color: var(--color-ink-3); font-size: 12px; }
-.comparison strong { display: block; font-size: 13px; color: var(--color-ink-2); font-weight: 500; }
-.other-totals { margin-top: 12px; justify-content: start; }
+.other-totals { margin-top: 12px; justify-content: start; color: var(--color-ink-3); font-size: 12px; }
 .other-totals div { display: flex; gap: 5px; }
 .other-totals dd { color: var(--color-ink); }
 .chart { margin-top: 26px; }
 .chart-head { align-items: center; font-size: 12px; }
-.toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--color-ink-2); }
-.toggle:hover { color: var(--color-ink); }
-.toggle input { accent-color: var(--color-accent); }
-.toggle input:focus-visible { outline: 1px solid var(--color-accent); outline-offset: 2px; }
+.view-switch { display: flex; border: 1px solid var(--color-rule); }
+.view-switch label { position: relative; }
+.view-switch label + label { border-left: 1px solid var(--color-rule); }
+.view-switch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.view-switch span {
+  display: block;
+  padding: 4px 10px;
+  color: var(--color-ink-2);
+  white-space: nowrap;
+}
+.view-switch input:hover + span { color: var(--color-ink); background: var(--color-chrome-mid); }
+.view-switch input:checked + span {
+  color: var(--color-ink);
+  background: var(--color-accent-soft);
+  font-weight: 600;
+}
+.view-switch input:focus-visible + span { outline: 1px solid var(--color-accent); outline-offset: -1px; }
 .plot {
   display: flex;
   position: relative;
@@ -211,9 +214,6 @@ section { font-size: 13px; font-variant-numeric: tabular-nums; }
   margin: 20px 2px 34px 32px;
   padding: 0;
 }
-.plot.comparing { margin-right: 64px; }
-.mean { position: absolute; z-index: 1; width: 100%; border-top: 1px dashed var(--color-ink); pointer-events: none; }
-.mean span { position: absolute; left: calc(100% + 6px); transform: translateY(-50%); width: 58px; color: var(--color-ink-2); font-size: 11px; }
 .day-clock { padding-bottom: 24px; }
 .segment { position: absolute; background: var(--color-accent); pointer-events: none; }
 .day-clock { margin-top: 20px; }
@@ -231,11 +231,15 @@ section { font-size: 13px; font-variant-numeric: tabular-nums; }
 .label { position: absolute; top: calc(100% + 6px); font-size: 11px; color: var(--color-ink-3); }
 .zero { font-size: 11px; color: var(--color-ink-3); }
 button:focus-visible { outline: 1px solid var(--color-accent); outline-offset: 2px; }
-@container tracker (max-width: 740px) { .all .minor, .year.comparing .minor { display: none; } }
-@container tracker (max-width: 520px) {
-  .year .minor { display: none; }
+@container tracker (max-width: 740px) {
+  .all .minor { display: none; }
   .chart-head { gap: 6px 12px; }
   .chart-head > span { order: 1; width: 100%; }
-  .comparison strong { font-size: inherit; }
+}
+@container tracker (max-width: 520px) {
+  .year .minor { display: none; }
+}
+@container tracker (max-width: 355px) {
+  .chart-head h3 { width: 100%; }
 }
 </style>

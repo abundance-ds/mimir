@@ -142,7 +142,7 @@
         <template v-if="report">
           <TrackerPatterns
             v-model:averages="showAverages"
-            :report="report" :previous="previous" :project-key="projectKey" :range="range" :period="selectedTab"
+            :report="report" :project-key="projectKey" :range="range" :period="selectedTab"
             @clear="projectKey = null" @open="openPeriod"
           />
 
@@ -302,7 +302,6 @@ const selectedBlock = ref(null)
 const search = ref('')
 const offset = ref(0)
 const report = shallowRef(null)
-const previous = shallowRef(null)
 const showAverages = ref(false)
 const page = shallowRef()
 const timelineBlocks = shallowRef([])
@@ -415,16 +414,14 @@ watch(
     selectedTab,
     projectKey,
   ],
-  ([start, end, tab], [oldStart, oldEnd, oldTab]) => {
+  () => {
     resetJournal()
     refreshGeneration++
     if (reportPane.value) reportPane.value.scrollTop = 0
-    const changedPeriod = start !== oldStart || end !== oldEnd || tab !== oldTab
-    if (changedPeriod) previous.value = null
     report.value = null
     if (!ready.value || !props.active) return
-    if (tab === 'classifications') void loadClassifications()
-    else void refreshData({ compare: changedPeriod || !previous.value })
+    if (selectedTab.value === 'classifications') void loadClassifications()
+    else void refreshData()
   },
 )
 watch(() => tracker.status.revision, () => {
@@ -452,7 +449,7 @@ onMounted(async () => {
     now.value = Date.now()
     if (props.active) void tracker.refreshClassificationProgress().catch(cause => { error.value = message(cause) })
     if (props.active && tracker.enabled && ['day', 'week', 'month'].includes(selectedTab.value) && currentPeriod.value) {
-      void refreshData({ quiet: true, compare: false })
+      void refreshData({ quiet: true })
     }
   }, 30_000)
 })
@@ -477,7 +474,7 @@ async function refreshAll() {
   else await refreshData()
 }
 
-async function refreshData({ quiet = false, compare = true } = {}) {
+async function refreshData({ quiet = false } = {}) {
   const generation = ++refreshGeneration
   if (!quiet) loading.value = true
   error.value = ''
@@ -496,15 +493,6 @@ async function refreshData({ quiet = false, compare = true } = {}) {
       else session.value = { ...session.value, ...current }
     }
     if (journalOpen.value || session.value) void loadPage()
-    loading.value = false
-
-    // The comparison is secondary. Never delay the current chart or re-scan
-    // last month on a timer, a session click, or a search in the activity log.
-    if (compare && ['week', 'month', 'year'].includes(selectedTab.value)) {
-      const prior = reportRange(selectedTab.value, range.value.startMs - 1)
-      const result = await tracker.report({ ...prior, timezone })
-      if (generation === refreshGeneration) previous.value = result
-    }
   } catch (cause) {
     if (generation === refreshGeneration) error.value = message(cause)
   } finally {

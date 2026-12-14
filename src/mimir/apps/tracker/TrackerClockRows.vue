@@ -35,11 +35,7 @@
       </ul>
     </section>
 
-    <section v-if="days.length" :data-tracker-clock="period" :aria-label="title">
-      <p v-if="averages.length" class="key legend">
-        <span><i class="actual-key" />Recorded work</span>
-        <span><i class="average-key" />Weekday average</span>
-      </p>
+    <section v-else :data-tracker-clock="period" :aria-label="title">
       <div class="line axis" aria-hidden="true">
         <span>Day</span>
         <div class="ticks"><span v-for="hour in ticks" :key="hour" class="guide">{{ hourLabel(hour) }}</span></div>
@@ -47,7 +43,7 @@
       </div>
       <button
         v-for="row in days" :key="row.key" type="button" class="line day-row"
-        :class="{ monday: row.weekday === 0, overlay: averages.length && row.value }"
+        :class="{ monday: row.weekday === 0 }"
         :data-tracker-bar="row.key" :disabled="!row.active" :aria-label="`${row.title} · ${total(row)}`"
         :aria-description="row.clockRanges?.length ? clockDescription(row.clockRanges, title) : undefined"
         :tabindex="row.key === tabStop ? 0 : -1"
@@ -57,9 +53,6 @@
       >
         <span>{{ row.label }}</span>
         <span class="track" aria-hidden="true">
-          <span v-if="averages.length && row.value" class="profile">
-            <i v-for="(seconds, hour) in averages[row.weekday].hours" :key="hour" class="heat" :data-level="level(seconds)" />
-          </span>
           <i v-for="([start, end], index) in row.clockRanges" :key="index" class="segment"
             :style="{ left: clockPosition(start), width: clockPosition(end - start) }" />
         </span>
@@ -75,10 +68,10 @@ import { clockDescription, clockPosition, hourLabel } from './trackerPatterns.js
 import { duration } from './trackerDuration.js'
 
 const props = defineProps({
-  period: { type: String, required: true },
-  title: { type: String, required: true },
-  days: { type: Array, required: true },
-  averages: { type: Array, required: true },
+  period: String,
+  title: String,
+  days: { type: Array, default: () => [] },
+  averages: { type: Array, default: () => [] },
 })
 defineEmits(['day'])
 const ticks = [0, 6, 12, 18, 24]
@@ -190,11 +183,7 @@ function moveFocus(event, direction) {
 .heat[data-level="3"] { --strength: 76%; }
 .heat[data-level="4"] { --strength: 100%; }
 button.heat:enabled:hover, button.heat:focus-visible { outline: 1px solid var(--color-ink); outline-offset: -1px; }
-.overlay .profile { position: absolute; inset: 0 0 auto; height: 10px; gap: 1px; }
-.overlay .heat[data-level="0"] { background: transparent; }
-.segment { position: absolute; top: 3px; bottom: 3px; min-width: 1px; background: var(--color-accent); }
-.overlay .segment { top: auto; height: 6px; bottom: 0; }
-.track > * { z-index: 1; }
+.segment { position: absolute; z-index: 1; top: 3px; bottom: 3px; min-width: 1px; background: var(--color-accent); }
 .key { margin: 12px 0 4px; color: var(--color-ink-3); font-size: 11px; }
 .heat-key, .scale { display: flex; align-items: center; }
 .heat-key { justify-content: space-between; gap: 8px; }
@@ -202,10 +191,6 @@ button.heat:enabled:hover, button.heat:focus-visible { outline: 1px solid var(--
 .scale i { width: 11px; height: 11px; }
 .scale i:first-child { margin-left: 3px; }
 .scale i:last-child { margin-right: 3px; }
-.legend { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
-.legend span { display: flex; gap: 5px; align-items: center; }
-.actual-key, .average-key { width: 14px; height: 6px; background: var(--color-accent); }
-.average-key { height: 10px; background: var(--color-add); }
 @container tracker (max-width: 485px) {
   .line { grid-template-columns: 58px minmax(0, 1fr) 54px; gap: 7px; font-size: 11px; }
   .axis { font-size: 10px; }

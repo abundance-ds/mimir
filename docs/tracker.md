@@ -152,8 +152,8 @@ Work by these days, not by elapsed calendar days. Day, week and month charts
 use `clockRanges` (local seconds from 00:00 to 24:00) for the selected scope.
 Gaps stay empty. A repeated hour can overlap on the chart; durations always
 use elapsed time. Reports longer than 32 days omit these ranges. Year and
-lifetime charts show per-workday averages by month and year. The reference
-line uses the whole period's workday average, not the mean of monthly means.
+lifetime timelines show per-workday averages by month and year. The headline
+uses the whole period's workday average, not the mean of monthly means.
 
 For weekday profiles, divide each local hour's `heatmap.workSeconds` by the
 number of dates with Work on that weekday in the selected scope. A worked
@@ -161,10 +161,11 @@ Monday with no morning work still counts in Monday morning's denominator.
 Use the same project filter as `clockRanges`. The legacy `heatmap.seconds`
 includes non-work time and is not project-specific. Yearly profiles use
 these hourly aggregates, not raw records or a span from first to last work.
-Each weekday has 24 equal cells. The weekday grid and month overlay share
-one scale: zero, then four 15-minute bands. A weekday without Work has
-outlined cells, not zeroes. Pointer and keyboard readings show the actual
-average, even if a repeated local hour exceeds the 60-minute scale.
+The weekday grid replaces the timeline for month, year and lifetime reports.
+It uses 24 equal cells per day and a fixed scale: zero, then four 15-minute
+bands. A weekday without Work has outlined cells, not zeroes. Pointer and
+keyboard readings show the actual average, even if a repeated local hour
+exceeds the 60-minute scale.
 Pending activity, recording gaps and days without Work do not add workdays.
 If there is activity but no Work, the unfiltered chart shows active time
 instead. This keeps dates available before classification.

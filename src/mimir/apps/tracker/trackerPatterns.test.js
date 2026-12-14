@@ -5,6 +5,8 @@ import { chartBars, weekdayAverages, workPattern } from './trackerPatterns.js'
 import { reportRange } from './trackerDateRange.js'
 
 const hour = 3600
+const timeline = '[data-tracker-view="timeline"]'
+const weekdays = '[data-tracker-view="weekdays"]'
 const report = {
   totals: { Work: 12 * hour, UNKNOWN: hour, Leisure: 3 * hour },
   days: [
@@ -103,7 +105,7 @@ describe('Work patterns', () => {
       heatmap: [9, 15, 16].map(hour => ({ weekday: 0, hour, workSeconds: 3600 })),
     }
     const wrapper = mount(TrackerPatterns, { props: {
-      report: current, previous: report, period, range: reportRange(period, date),
+      report: current, period, range: reportRange(period, date),
     } })
     const grid = wrapper.get('[data-tracker-clock]')
     expect(grid.get('.guide').text()).toBe('00:00')
@@ -117,22 +119,21 @@ describe('Work patterns', () => {
     await row.trigger('click')
     expect(wrapper.emitted('open')).toEqual([['day', date.getTime()]])
     if (period === 'month') {
-      const previous = new Date(2026, 10, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' })
-      expect(wrapper.get('[data-tracker-comparison]').text()).toContain(`Previous month: ${previous}`)
-      await wrapper.get('[data-tracker-averages]').setValue(true)
-      expect(row.findAll('.segment')).toHaveLength(2)
-      const shades = node => node.findAll('.profile .heat').map(cell => cell.attributes('data-level'))
-      const monday = wrapper.get('[data-tracker-weekdays] li')
-      expect(shades(row)).toHaveLength(24)
-      expect(shades(row)).toEqual(shades(monday))
-      expect(shades(row)[9]).toBe('4')
-      expect(shades(row)[12]).toBe('0')
+      expect(wrapper.get(timeline).element.checked).toBe(true)
+      expect(wrapper.find('[data-tracker-weekdays]').exists()).toBe(false)
+      await wrapper.get(weekdays).setValue()
+      expect(wrapper.find('[data-tracker-clock]').exists()).toBe(false)
+      expect(wrapper.find('[data-tracker-bar]').exists()).toBe(false)
       expect(wrapper.findAll('[data-tracker-weekdays] li')).toHaveLength(7)
-      expect(wrapper.find('[data-tracker-bar="2026-12-01"] .profile').exists()).toBe(false)
-      await wrapper.get('[data-tracker-averages]').setValue(false)
-      expect(row.find('.profile').exists()).toBe(false)
+      const monday = wrapper.get('[data-tracker-weekdays] li').findAll('[data-hour]')
+      expect(monday).toHaveLength(24)
+      expect(monday[9].attributes('data-level')).toBe('4')
+      expect(monday[12].attributes('data-level')).toBe('0')
+      await wrapper.get(timeline).setValue()
+      expect(wrapper.find('[data-tracker-weekdays]').exists()).toBe(false)
+      expect(wrapper.findAll('[data-tracker-clock] .segment')).toHaveLength(2)
     } else {
-      expect(wrapper.find('[data-tracker-averages]').exists()).toBe(false)
+      expect(wrapper.find(weekdays).exists()).toBe(false)
     }
     wrapper.unmount()
   })
@@ -161,26 +162,44 @@ describe('Work patterns', () => {
     const heatmap = [{ weekday: 0, hour: 8, workSeconds: 3600 }]
     await wrapper.setProps({ projectKey: 'one', report: { ...report, heatmap } })
     expect(wrapper.get('[data-tracker-headline]').text()).toContain('2h 30m')
-    await wrapper.get('[data-tracker-averages]').setValue(true)
-    expect(wrapper.get('[data-tracker-mean]').text()).toContain('2h 30m')
-    expect(wrapper.findAll('[data-tracker-bar]')).toHaveLength(12)
+    await wrapper.get(weekdays).setValue()
+    expect(wrapper.get(weekdays).element.checked).toBe(true)
+    expect(wrapper.find('[data-tracker-bar]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('Monthly averages')
     const eight = wrapper.get('[data-weekday="0"][data-hour="8"]')
     expect(eight.attributes('data-level')).toBe('2')
     expect(eight.attributes('aria-label')).toContain('08:00–09:00 · 30 min')
     expect(wrapper.get('[data-weekday="1"][data-hour="8"]').attributes('data-level')).toBe('empty')
     expect(wrapper.findAll('li')).toHaveLength(7)
     expect(wrapper.get('li').text()).toContain('2h 30m')
+    await wrapper.get(timeline).setValue()
+    expect(wrapper.find('[data-tracker-weekdays]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-tracker-bar]')).toHaveLength(12)
     await wrapper.get('[data-tracker-clear-project]').trigger('click')
     expect(wrapper.emitted('clear')).toHaveLength(1)
     wrapper.unmount()
   })
 
+  it('keeps the weekday choice for All time and shows only a timeline for Week', async () => {
+    const props = { report, period: 'all', range: reportRange('all', null, new Date(2025, 0, 1)), averages: true }
+    const wrapper = mount(TrackerPatterns, { props })
+    expect(wrapper.get(weekdays).element.checked).toBe(true)
+    expect(wrapper.find('[data-tracker-bar]').exists()).toBe(false)
+    await wrapper.setProps({ period: 'week', range: reportRange('week', new Date(2024, 0, 1)) })
+    expect(wrapper.find(weekdays).exists()).toBe(false)
+    expect(wrapper.find('[data-tracker-weekdays]').exists()).toBe(false)
+    expect(wrapper.get('[data-tracker-clock="week"]').findAll('[data-tracker-bar]')).toHaveLength(7)
+    expect(wrapper.emitted('update:averages')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('does not present missing or unclassified time as a zero-hour workday', () => {
     const empty = { days: [{ date: '2024-01-03', totals: { UNKNOWN: hour } }], totals: { UNKNOWN: hour } }
-    const wrapper = mount(TrackerPatterns, { props: { report: empty, previous: report, period: 'year', range } })
+    const wrapper = mount(TrackerPatterns, { props: { report: empty, period: 'year', range, averages: true } })
+    expect(wrapper.find(weekdays).exists()).toBe(false)
+    expect(wrapper.find('[data-tracker-weekdays]').exists()).toBe(false)
     expect(wrapper.text()).toContain('1h active')
     expect(wrapper.text()).toContain('1h pending')
-    expect(wrapper.find('[data-tracker-comparison]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('per workday')
     expect(wrapper.get('[data-tracker-bar="2024-01"]').element.disabled).toBe(false)
     expect(wrapper.get('[data-tracker-bar="2024-02"]').element.disabled).toBe(true)
