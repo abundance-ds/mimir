@@ -536,6 +536,16 @@ describe('QuickOpen', () => {
     expect(wrapper.get('[data-quick-open-group="History"]').text()).toContain('h:')
   })
 
+  it.each(['root', 'projects'])('puts the project name first and the scope icon last in %s results', async initialView => {
+    const wrapper = render(true, { props: { initialView, projects: [
+      { name: 'Atlas', path: '/work/repo', project: { id: 'atlas', scopeId: 'team:main' } },
+    ] } })
+    await flushPromises()
+    const row = wrapper.get('[data-quick-open-type="project"]').element
+    expect(row.firstElementChild.textContent.trim()).toMatch(/^Atlas/)
+    expect(row.lastElementChild.getAttribute('aria-label')).toBe('Team')
+  })
+
   it('switches a project directly from p: results', async () => {
     const wrapper = render()
     const input = wrapper.get('[data-quick-open-input]')

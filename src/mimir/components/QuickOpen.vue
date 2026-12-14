@@ -119,12 +119,11 @@
                 @click="activate(result)"
               >
                 <span
+                  v-if="result.type !== 'project'"
                   class="grid size-7 shrink-0 place-items-center text-ink-3"
                   :class="{ 'mt-0.5': result.type === 'history' }"
                 >
-                  <ProjectScopeIcon v-if="result.type === 'project'" :scope="result.projectScope" />
                   <component
-                    v-else
                     :is="iconFor(result.icon)"
                     :size="15"
                     :stroke-width="1.7"
@@ -134,7 +133,8 @@
                 </span>
                 <span class="min-w-0 flex-1">
                   <span class="flex min-w-0 items-baseline gap-2">
-                    <span class="min-w-0 flex-1 truncate text-[11px] font-medium text-ink">
+                    <span class="min-w-0 truncate text-[11px] font-medium text-ink"
+                      :class="result.type === 'project' ? 'flex-3' : 'flex-1'">
                       {{ result.title }}
                     </span>
                     <span
@@ -145,7 +145,7 @@
                       {{ result.project }}
                     </span>
                     <span v-if="result.type === 'project'" dir="rtl" :title="result.path"
-                      class="max-w-[48%] shrink-0 truncate font-mono text-[10px] text-ink-3">
+                      class="min-w-0 max-w-max flex-2 truncate font-mono text-[10px] text-ink-3">
                       <bdi dir="ltr">{{ result.meta }}</bdi>
                     </span>
                     <span v-else class="max-w-[48%] shrink-0 truncate font-mono text-[9px] text-ink-3">{{ result.meta }}</span>
@@ -174,6 +174,7 @@
                 >
                   {{ result.verb }}
                 </span>
+                <ProjectScopeIcon v-if="result.type === 'project'" :scope="result.projectScope" class="text-ink-4" />
               </button>
             </template>
 

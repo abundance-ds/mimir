@@ -125,7 +125,7 @@
           >
             <template v-if="option.type === 'project'">
               <span
-                class="min-w-0 flex-1 truncate text-[11px] font-medium"
+                class="min-w-0 flex-3 truncate text-[11px] font-medium"
                 :class="option.disabled ? 'text-ink-4' : 'text-ink'"
               >
                 {{ option.title }}
@@ -133,7 +133,7 @@
               <span
                 v-if="!option.split"
                 dir="rtl"
-                class="ml-3 max-w-[55%] shrink-0 truncate font-mono text-[10px]"
+                class="ml-3 min-w-0 max-w-max flex-2 truncate font-mono text-[10px]"
                 :class="option.disabled ? 'text-rem' : 'text-ink-4'"
               >
                 <bdi dir="ltr">{{ option.meta }}</bdi>
