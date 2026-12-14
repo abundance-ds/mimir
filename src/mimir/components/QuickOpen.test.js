@@ -546,6 +546,26 @@ describe('QuickOpen', () => {
     expect(row.lastElementChild.getAttribute('aria-label')).toBe('Team')
   })
 
+  it('shows the selected action in the footer without repeating it on every row', async () => {
+    const wrapper = render(true, { props: { initialView: 'projects' } })
+    const input = wrapper.get('[data-quick-open-input]')
+    const check = verb => {
+      const selected = wrapper.get('[data-quick-open-row][aria-selected="true"]')
+      expect(selected.attributes('aria-description')).toBe(verb)
+      expect(selected.text()).not.toMatch(new RegExp(`${verb}$`))
+      expect(wrapper.text()).toContain(`↵ ${verb}`)
+    }
+    check('Switch')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    check('Open')
+    await input.trigger('keydown', { key: 'ArrowDown' })
+    check('Create')
+    await input.setValue('f:a.md')
+    check('Open in Editor')
+    await input.setValue('p:missing')
+    expect(wrapper.text()).not.toContain('↵')
+  })
+
   it('switches a project directly from p: results', async () => {
     const wrapper = render()
     const input = wrapper.get('[data-quick-open-input]')

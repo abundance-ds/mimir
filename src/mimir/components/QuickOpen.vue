@@ -101,8 +101,9 @@
                 :id="result.optionId"
                 role="option"
                 :aria-selected="index === selectedIndex"
+                :aria-description="result.verb"
                 :tabindex="index === selectedIndex ? 0 : -1"
-                class="group flex w-full gap-2.5 px-3 text-left hover:bg-chrome-mid"
+                class="flex w-full gap-2.5 px-3 text-left hover:bg-chrome-mid"
                 :class="[
                   result.type === 'history'
                     ? 'min-h-[72px] items-start py-2.5'
@@ -168,12 +169,6 @@
                     {{ result.snippet }}
                   </span>
                 </span>
-                <span
-                  class="shrink-0 font-mono text-[8px] uppercase tracking-[0.06em] text-ink-4 group-hover:text-ink-2"
-                  :class="{ 'mt-1': result.type === 'history' }"
-                >
-                  {{ result.verb }}
-                </span>
                 <ProjectScopeIcon v-if="result.type === 'project'" :scope="result.projectScope" class="text-ink-4" />
               </button>
             </template>
@@ -214,7 +209,7 @@
           <div class="flex h-7 shrink-0 items-center gap-3 border-t border-rule bg-chrome-high px-3 font-mono text-[9px] text-ink-3">
             <button v-if="!inNewActivityView" type="button" data-quick-open-new-tab class="px-1 text-ink hover:bg-chrome-mid focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent" @click="enterNewActivityView">New tab</button>
             <span>↑↓ select</span>
-            <span>↵ {{ selectedResult?.verb || 'open' }}</span>
+            <span v-if="selectedResult">↵ {{ selectedResult.verb }}</span>
             <span class="ml-auto">
               {{ inNewActivityView ? 'Esc back · choose a source' : 'a: activities · p: projects · f: files · g: graph · n: new · h: history' }}
             </span>
