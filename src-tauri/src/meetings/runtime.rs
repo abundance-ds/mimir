@@ -288,15 +288,17 @@ pub(crate) fn validate_microphone_device_id(value: &str) -> Result<(), String> {
 }
 
 fn require_summary_template(value: &str) -> Result<(), MeetingRuntimeError> {
-    summary_template_instructions(value).ok_or_else(|| {
-        MeetingRuntimeError::Validation(
-            "summary format must be standard, brief, decisions-actions, or detailed".into(),
-        )
-    })?;
+    summary_template_instructions(value)
+        .ok_or_else(|| MeetingRuntimeError::Validation("Choose a valid summary format.".into()))?;
     Ok(())
 }
 
 fn require_summary_preset(value: &str) -> Result<(), MeetingRuntimeError> {
+    if value.trim().is_empty() {
+        return Err(MeetingRuntimeError::Validation(
+            "Choose a CLI agent for the summary.".into(),
+        ));
+    }
     if value.len() > 200 || value.chars().any(char::is_control) || value.trim() != value {
         return Err(MeetingRuntimeError::Validation(
             "summary CLI agent preset is invalid".into(),

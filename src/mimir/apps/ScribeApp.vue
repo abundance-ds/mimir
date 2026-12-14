@@ -378,19 +378,25 @@
                   <IconChevronRight :size="12" />
                 </button>
               </div>
-              <button
-                v-else-if="detailTab === 'summary' && canRunSummary && (detailMeeting.summary || filedNode)"
-                type="button"
-                data-scribe-regenerate-summary
-                class="scribe-tab-action ml-auto"
-                :disabled="summaryRunPending || filingPending || filedSaving"
-                :aria-label="summaryActionLabel"
-                :title="summaryActionLabel"
-                @click="openSummaryDialog"
-              >
-                <IconRefresh :size="12" />
-                <span class="scribe-responsive-label">{{ summaryActionLabel }}</span>
-              </button>
+              <div v-else-if="detailTab === 'summary' && canRunSummary && (detailMeeting.summary || filedNode)" class="scribe-tab-actions min-w-0">
+                <span
+                  v-if="lastSummaryAgent"
+                  class="truncate text-[10px] text-ink-3"
+                  :title="`Last summary: ${lastSummaryAgent}`"
+                >{{ lastSummaryAgent }}</span>
+                <button
+                  type="button"
+                  data-scribe-regenerate-summary
+                  class="scribe-tab-action shrink-0"
+                  :disabled="summaryRunPending || filingPending || filedSaving"
+                  :aria-label="summaryActionLabel"
+                  :title="summaryActionLabel"
+                  @click="openSummaryDialog"
+                >
+                  <IconRefresh :size="12" />
+                  <span class="scribe-responsive-label">{{ summaryActionLabel }}</span>
+                </button>
+              </div>
             </div>
 
             <section
@@ -815,7 +821,7 @@
       :open="summaryDialogOpen"
       mode="summary"
       :format="summaryTask"
-      :formats="summaryTaskOptions"
+      :formats="SUMMARY_TEMPLATE_OPTIONS"
       :agent="summaryAgent"
       :agents="summaryAgentOptions"
       :prompt="summaryPromptDraft"
@@ -832,10 +838,9 @@
       :open="agentDialogOpen"
       mode="agent"
       :agent="summaryAgent"
-      :agents="summaryAgentOptions"
+      :agents="interactiveAgentOptions"
       :prompt="customTaskPrompt"
       :busy="customActivityPending"
-      :agent-available="Boolean(selectedSummaryAgentPreset)"
       :action-label="customActivityPending ? 'Opening…' : 'Open Activity'"
       @close="closeFollowUpDialog"
       @update:agent="summaryAgent = $event"
@@ -865,6 +870,7 @@ import {
   IconX,
 } from '@tabler/icons-vue'
 import { confirm } from '@tauri-apps/plugin-dialog'
+import { useActivitiesStore } from '../../stores/activities.js'
 import { useActivityRuntimeStore } from '../../stores/activityRuntime.js'
 import { useMeetingsStore } from '../../stores/meetings.js'
 import { useLaunchersStore } from '../../stores/launchers.js'
@@ -882,6 +888,8 @@ import ScribeMeetingContext from './scribe/ScribeMeetingContext.vue'
 import ScribeFollowUpDialog from './scribe/ScribeFollowUpDialog.vue'
 import ScribeCreateEntityDialog from './scribe/ScribeCreateEntityDialog.vue'
 import {
+  SUMMARY_TEMPLATE_OPTIONS,
+  summaryAgentLabel,
   summaryAgentOptions as buildSummaryAgentOptions,
   summaryPromptFor,
 } from './scribe/summaryRecipes.js'
@@ -901,6 +909,7 @@ const emit = defineEmits([
 const meetings = useMeetingsStore()
 const launchers = useLaunchersStore()
 const settings = useSettingsStore()
+const activities = useActivitiesStore()
 const activityRuntime = useActivityRuntimeStore()
 const scribeRoot = ref(null)
 const notesEditor = ref(null)
@@ -951,25 +960,13 @@ const detailTabs = [
   { id: 'summary', label: 'Summary' },
 ]
 const liveTabs = detailTabs.slice(0, 2)
-const summaryTaskOptions = Object.freeze([
-  { value: 'standard', label: 'Standard' },
-  { value: 'brief', label: 'Brief' },
-  { value: 'decisions-actions', label: 'Decisions + actions' },
-])
-const availableSummaryAgents = computed(() => launchers.availablePresets.filter(
-  preset => preset.kind === 'agent',
-))
-const summaryAgentOptions = computed(() => buildSummaryAgentOptions(
-  availableSummaryAgents.value,
-  summaryAgent.value,
-))
+const summaryAgentOptions = computed(() => buildSummaryAgentOptions(launchers.availablePresets))
+const interactiveAgentOptions = computed(() => buildSummaryAgentOptions(launchers.availablePresets, true))
 const workspaceProjectId = computed(() => (
   String(cachedWorkspaceConfig(props.workspacePath)?.project || '').trim()
 ))
-const selectedSummaryAgentPreset = computed(() => (
-  availableSummaryAgents.value.find(preset => preset.id === summaryAgent.value)
-  || (!summaryAgent.value ? availableSummaryAgents.value[0] : null)
-  || null
+const selectedSummaryAgentPreset = computed(() => launchers.availablePresets.find(
+  preset => preset.kind === 'agent' && preset.id === summaryAgent.value,
 ))
 let timer = null
 let meetingSearchTimer = null
@@ -1041,6 +1038,10 @@ const summaryRequestPending = computed(() => Boolean(
   detailMeeting.value && meetings.pending[`summary:${detailMeeting.value.id}`],
 ))
 const summaryPhase = computed(() => meetingSummaryPhase(detailMeeting.value))
+const lastSummaryAgent = computed(() => {
+  const job = detailMeeting.value?.jobs?.findLast(job => job.kind === 'title-summary' && job.status === 'succeeded')
+  return job?.activityId ? summaryAgentLabel(activities.byId(job.activityId)) : ''
+})
 const summaryRunPending = computed(() => (
   summaryRequestPending.value || ['queued', 'running'].includes(summaryPhase.value)
 ))
@@ -1772,7 +1773,7 @@ async function deleteMeetingById(id) {
 }
 
 function resetSummaryRunDraft() {
-  const template = summaryTaskOptions.some(option => (
+  const template = SUMMARY_TEMPLATE_OPTIONS.some(option => (
     option.value === meetings.config.summaryTemplate
   ))
     ? meetings.config.summaryTemplate
@@ -1799,7 +1800,8 @@ function openAgentDialog() {
 }
 
 async function runSummary() {
-  if (!detailMeeting.value) return
+  if (!detailMeeting.value || summaryRunPending.value
+    || !summaryAgentOptions.value.some(option => option.value === summaryAgent.value)) return
   actionError.value = ''
   try {
     await flushNotes()
@@ -1993,6 +1995,10 @@ function summaryStatus(meeting) {
     }
   }
   const phase = meetingSummaryPhase(meeting)
+  if (phase === 'not-started' && meeting.transcriptFinal && meeting.segmentCount > 0
+    && meetings.config.summaryEnabled && !meetings.config.summaryPreset) {
+    return 'Choose an agent when you create the summary, or set a default in Settings → Scribe.'
+  }
   if (phase === 'failed') {
     const detail = safeFailureDetail(latestMeetingJob(meeting, 'title-summary')?.error)
     return `Summary failed.${detail ? ` ${detail}` : ''}`

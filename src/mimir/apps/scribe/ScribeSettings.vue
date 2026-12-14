@@ -462,10 +462,13 @@
             <ScribeSelect
               :model-value="config.summaryPreset || ''"
               :options="summaryAgentOptions"
-              :disabled="configPending"
+              :disabled="configPending || !summaryAgentOptions.length"
               aria-label="Summary CLI agent"
               @update:model-value="save({ summaryPreset: $event })"
             />
+            <p v-if="!summaryAgentSelected" class="mt-1 text-[10px] text-ink-3">
+              {{ summaryAgentOptions.length ? 'Choose a CLI agent to start summaries after meetings.' : 'Set up a CLI agent in Settings → Agents to create summaries.' }}
+            </p>
           </div>
         </div>
         <div v-if="config.summaryEnabled" class="mt-3">
@@ -634,12 +637,15 @@ const summaryPromptChanged = computed(() => (
 const summaryAgentOptions = computed(() => buildSummaryAgentOptions(
   props.summaryAgents.map(option => ({
     id: option.id ?? option.value,
+    agentId: option.agentId,
     title: option.title ?? option.label,
     kind: 'agent',
     enabled: option.enabled !== false,
     available: option.available !== false,
   })),
-  props.config.summaryPreset,
+))
+const summaryAgentSelected = computed(() => summaryAgentOptions.value.some(
+  option => option.value === props.config.summaryPreset,
 ))
 const retentionOptions = [
   { value: '0', label: 'Delete after final transcript' },

@@ -285,6 +285,27 @@ fn config_is_atomic_quarantined_and_custom_urls_are_strict() {
 }
 
 #[test]
+fn team_template_does_not_inherit_the_personal_prompt() {
+    let fixture = fixture();
+    assert!(!fixture.platform.hook_config().unwrap().summary_enabled);
+    fixture
+        .platform
+        .update_config(&MeetingConfigPatch {
+            summary_template: Some("team".into()),
+            summary_preset: Some("team-agent".into()),
+            ..Default::default()
+        })
+        .unwrap();
+    let hooks = fixture.platform.hook_config().unwrap();
+    assert!(hooks.summary_enabled);
+    assert_eq!(hooks.summary_template, "team");
+    assert_eq!(
+        hooks.summary_prompt,
+        super::super::runtime::summary_template_instructions("team").unwrap()
+    );
+}
+
+#[test]
 fn hook_configuration_never_reads_the_transcription_credential() {
     let fixture = fixture();
     fixture

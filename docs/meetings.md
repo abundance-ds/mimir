@@ -146,8 +146,13 @@ Lifecycle: `Detected → Recording → Stopping → Finalizing → Completed`, w
   and schema-validated output inside the meeting directory.
 - Notes and transcript are untrusted data. They are never interpolated into a
   command or treated as authority for deletion or Graph mutation.
-- Summary format, prompt, and agent are frozen into each job. Failures remain
-  retryable and do not turn a completed recording into a capture failure.
+- Summary jobs freeze the format, prompt and launcher preset ID. Scribe never
+  selects a launcher by availability. An empty preset (including the old
+  automatic setting) skips automatic summary creation without blocking Stop
+  or recovery. A one-off run needs an explicit preset. A missing or hidden
+  launcher cannot receive the transcript. Display the CLI and explicit model
+  from the recorded Activity, not current launcher settings. Without a model
+  argument, report the CLI default rather than guessing its identity.
 - Permanent deletion saves a durable tombstone. Renderer updates exclude
   pending and accepted deletions, including late save responses and search
   results.
@@ -174,7 +179,13 @@ participant choices as You, colleagues, then other people.
 for the renderer and native service. The saved format uses its custom prompt;
 other formats use their built-in prompts.
 
-Each summary job reads the transcript and user notes. Its prompt includes a
+Standard is a personal brief. Team BLUF (`team`) gives all speakers equal
+weight and covers each substantive topic, decisions, open questions and
+commitments. For this format only, `jobs.rs` omits private notes from the
+agent workspace and does not append them to the summary. This rule follows
+the job's format even with custom instructions. It does not publish the result.
+
+Each summary job reads the transcript. Its prompt includes a
 context block, saved as `meeting-context.json` for retries. The block contains
 `TITLE`, `YOU`, `THEM: [names]`, and `PROJECT`. Names come from Graph records.
 The configured Graph **You** person is excluded from `THEM`. Filed meetings use
@@ -191,6 +202,11 @@ search covers stopped meetings. Live meetings are read-only. Agents
 cannot start, mute, stop, grant permission, manage credentials or models,
 export, or mutate Graph. Permanent deletion requires the exact id, current
 reviewed title, and explicit audio or meeting scope.
+
+`summaryTruncated` describes only the returned text. A library preview is
+limited to 2,000 characters. The first transcript page supplies the full
+saved summary and clears the flag. The flag never describes transcript
+coverage or the generation limit.
 
 `meetings_prepare` accepts optional `title` and `workspace_path`. It uses the
 same preparation path as the UI and creates no recording or Graph node.

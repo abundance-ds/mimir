@@ -918,6 +918,8 @@ describe('meetings store', () => {
       meetings: [{
         id: 'long-meeting',
         title: 'Long meeting',
+        summary: 'Preview',
+        summaryTruncated: true,
         lifecycle: 'ready',
         transcriptRevision: 1,
         transcriptFinal: true,
@@ -947,6 +949,8 @@ describe('meetings store', () => {
 
     expect(store.selectedMeeting.segments).toHaveLength(250)
     expect(store.selectedMeeting.transcriptTotalSegments).toBe(100_000)
+    expect(store.selectedMeeting.summary).toBe('Bounded.')
+    expect(store.selectedMeeting.summaryTruncated).toBe(false)
     expect(Object.keys(store.transcriptWindows)).toEqual(['long-meeting'])
   })
 

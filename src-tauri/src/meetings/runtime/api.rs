@@ -238,7 +238,8 @@ pub struct MeetingHookConfig {
 impl From<&MeetingConfig> for MeetingHookConfig {
     fn from(config: &MeetingConfig) -> Self {
         Self {
-            summary_enabled: config.summary_enabled,
+            // An empty legacy preset must not route a transcript to an arbitrary CLI.
+            summary_enabled: config.summary_enabled && !config.summary_preset.trim().is_empty(),
             summary_template: config.summary_template.clone(),
             summary_prompt: config.summary_prompt.clone(),
             summary_preset: config.summary_preset.clone(),

@@ -1019,6 +1019,7 @@ function withTranscriptWindow(meeting, window) {
     ...meeting,
     segments: detail.segments,
     summary: detail.summaryLoaded ? detail.summary : meeting.summary,
+    summaryTruncated: !detail.summaryLoaded && Boolean(meeting.summaryTruncated),
     transcriptLoading: detail.loading,
     transcriptError: detail.error,
     transcriptTotalSegments: detail.totalSegments,

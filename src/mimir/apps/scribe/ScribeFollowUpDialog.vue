@@ -14,7 +14,7 @@
         aria-modal="true"
         :aria-labelledby="titleId"
         :aria-busy="busy"
-        @submit.prevent="$emit('submit')"
+        @submit.prevent="canSubmit && $emit('submit')"
         @keydown.esc.prevent.stop="$emit('close')"
         @keydown.tab="trapFocus"
       >
@@ -27,7 +27,7 @@
 
         <div class="follow-up-body">
           <div v-if="mode === 'summary'" class="follow-up-routing">
-            <label>
+            <div class="follow-up-field">
               <span>Format</span>
               <ScribeSelect
                 :model-value="format"
@@ -36,29 +36,34 @@
                 aria-label="Summary format"
                 @update:model-value="$emit('update:format', $event)"
               />
-            </label>
-            <label>
+            </div>
+            <div class="follow-up-field">
               <span>Agent</span>
               <ScribeSelect
                 :model-value="agent"
                 :options="agents"
-                :disabled="busy"
+                :disabled="busy || !agents.length"
                 aria-label="Summary agent"
                 @update:model-value="$emit('update:agent', $event)"
               />
-            </label>
+            </div>
           </div>
 
-          <label v-else class="follow-up-field">
+          <div v-else class="follow-up-field">
             <span>Agent</span>
             <ScribeSelect
               :model-value="agent"
               :options="agents"
-              :disabled="busy"
+              :disabled="busy || !agents.length"
               aria-label="Custom task agent"
               @update:model-value="$emit('update:agent', $event)"
             />
-          </label>
+          </div>
+
+          <p v-if="agentNotice" class="mt-2 text-[10px] text-ink-3" role="status">{{ agentNotice }}</p>
+          <p v-if="mode === 'summary' && format === 'team'" class="mt-2 text-[10px] text-ink-3">
+            Team BLUF excludes personal notes.
+          </p>
 
           <button
             v-if="mode === 'summary'"
@@ -86,10 +91,6 @@
               @input="$emit('update:prompt', $event.target.value)"
             />
           </label>
-
-          <p v-if="mode === 'agent' && !agentAvailable" class="follow-up-error" role="status">
-            Configure a CLI agent before you open a follow-up Activity.
-          </p>
         </div>
 
         <footer class="follow-up-footer">
@@ -98,7 +99,7 @@
             type="submit"
             data-scribe-follow-up-submit
             class="follow-up-submit"
-            :disabled="busy || (mode === 'agent' && !agentAvailable)"
+            :disabled="!canSubmit"
           >
             {{ actionLabel }}
           </button>
@@ -122,7 +123,6 @@ const props = defineProps({
   agents: { type: Array, default: () => [] },
   prompt: { type: String, default: '' },
   busy: { type: Boolean, default: false },
-  agentAvailable: { type: Boolean, default: true },
   actionLabel: { type: String, default: 'Create' },
 })
 
@@ -130,6 +130,15 @@ defineEmits(['close', 'submit', 'update:format', 'update:agent', 'update:prompt'
 const dialog = ref(null)
 const promptOpen = ref(false)
 const titleId = 'scribe-follow-up-title'
+const agentNotice = computed(() => {
+  if (!props.agents.length) return 'Set up a CLI agent in Settings → Agents.'
+  if (!props.agent) return 'Choose a CLI agent.'
+  if (!props.agents.some(option => option.value === props.agent)) return 'The saved agent is unavailable. Choose another agent.'
+  return ''
+})
+const canSubmit = computed(() => (
+  !props.busy && !agentNotice.value && (props.mode === 'agent' || Boolean(props.prompt.trim()))
+))
 const title = computed(() => (
   props.mode === 'agent'
     ? 'Ask agent'
@@ -145,7 +154,7 @@ watch(() => props.open, async open => {
 
 function trapFocus(event) {
   const focusable = [...(dialog.value?.querySelectorAll(
-    'button:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    'button:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
   ) || [])]
   if (!focusable.length) return
   const first = focusable[0]
@@ -172,8 +181,10 @@ function trapFocus(event) {
 }
 
 .follow-up-dialog {
-  width: min(460px, calc(100vw - 24px));
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
   border: 1px solid var(--color-rule);
   border-radius: 5px;
   background: var(--color-surface);
@@ -219,6 +230,7 @@ function trapFocus(event) {
 }
 
 .follow-up-body {
+  overflow-y: auto;
   padding: 13px;
 }
 
@@ -230,9 +242,9 @@ function trapFocus(event) {
 
 .follow-up-field {
   display: block;
+  min-width: 0;
 }
 
-.follow-up-routing label > span,
 .follow-up-field > span {
   display: block;
   margin-bottom: 5px;
@@ -279,12 +291,6 @@ function trapFocus(event) {
 .follow-up-prompt textarea:focus-visible {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 1px var(--color-accent);
-}
-
-.follow-up-error {
-  margin-top: 8px;
-  color: var(--color-rem);
-  font-size: 10px;
 }
 
 .follow-up-footer {

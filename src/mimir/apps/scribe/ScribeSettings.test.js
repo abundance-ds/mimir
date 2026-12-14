@@ -388,6 +388,33 @@ describe('ScribeSettings', () => {
     })])
   })
 
+  it('offers Team BLUF and requires an explicit available summary agent', async () => {
+    const wrapper = mount(ScribeSettings, {
+      props: {
+        embedded: true, config,
+        permissions: { microphone: 'granted', systemAudio: 'granted' },
+        summaryAgents: [
+          { id: 'hidden', title: 'Hidden', enabled: false },
+          { id: 'missing', title: 'Missing', available: false },
+          { id: 'gemini', title: 'Interactive', agentId: 'gemini' },
+          { id: 'pi-team', title: 'Team agent', agentId: 'pi' },
+        ],
+      },
+    })
+    expect(wrapper.text()).toContain('Choose a CLI agent')
+    await wrapper.get('[aria-label="Summary format"]').trigger('click')
+    await wrapper.findAll('[role="option"]').find(option => option.text() === 'Team BLUF').trigger('click')
+    expect(wrapper.emitted('save').at(-1)).toEqual([{
+      summaryTemplate: 'team', summaryPrompt: summaryPromptFor('team'),
+    }])
+    expect(wrapper.get('[data-scribe-summary-prompt]').element.value).toContain('## Open questions')
+    await wrapper.get('[aria-label="Summary CLI agent"]').trigger('click')
+    expect(wrapper.findAll('[role="option"]').map(option => option.text())).toEqual(['Team agent'])
+    await wrapper.get('[role="option"]').trigger('click')
+    expect(wrapper.emitted('save').at(-1)).toEqual([{ summaryPreset: 'pi-team' }])
+    wrapper.unmount()
+  })
+
   it('keeps settings labels and hosted disclosure without product-tour prose', () => {
     const wrapper = mount(ScribeSettings, {
       props: {

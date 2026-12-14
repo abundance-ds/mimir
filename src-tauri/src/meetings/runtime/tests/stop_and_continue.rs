@@ -557,6 +557,50 @@ fn per_run_summary_uses_exact_recipe_without_mutating_global_defaults() {
 }
 
 #[test]
+fn unconfigured_agent_does_not_block_stop_or_start_an_implicit_summary() {
+    let fixture = make_fixture();
+    fixture
+        .runtime
+        .update_config(MeetingConfigPatch {
+            summary_preset: Some(String::new()),
+            ..Default::default()
+        })
+        .unwrap();
+    let id = fixture
+        .runtime
+        .start(start_request(&fixture.runtime, "no-agent"))
+        .unwrap()
+        .active_meeting_id
+        .unwrap();
+    let stopped = fixture.runtime.stop(&id).unwrap();
+    assert_eq!(stopped.meetings[0].lifecycle, "ready");
+    assert!(stopped.meetings[0].transcript_final);
+    assert!(stopped.meetings[0].jobs.is_empty());
+    assert!(fixture.runtime.retry_job(&id, "title-summary").is_err());
+    let mut recipe = MeetingSummaryRunRequest {
+        template: "team".into(),
+        prompt: summary_template_instructions("team").unwrap().into(),
+        preset: " ".into(),
+    };
+    assert!(fixture.runtime.run_summary(&id, recipe.clone()).is_err());
+    assert!(fixture.store.list_jobs(&id).unwrap().is_empty());
+    recipe.preset = "team-agent".into();
+    fixture.runtime.run_summary(&id, recipe.clone()).unwrap();
+    let jobs = fixture.store.list_jobs(&id).unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert_eq!(jobs[0].definition.payload["template"], "team");
+    assert_eq!(jobs[0].definition.payload["instructions"], recipe.prompt);
+    assert_eq!(jobs[0].definition.payload["preset"], "team-agent");
+    assert!(fixture
+        .runtime
+        .snapshot()
+        .unwrap()
+        .config
+        .summary_preset
+        .is_empty());
+}
+
+#[test]
 fn silent_terminal_meeting_completes_without_summary_job() {
     let store = Arc::new(MeetingStore::open_in_memory().unwrap());
     let runtime = MeetingRuntime::new(

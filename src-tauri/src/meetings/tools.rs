@@ -257,6 +257,7 @@ fn get_projection(
     );
     if let Some(summary) = page.as_ref().and_then(|page| page.summary.as_ref()) {
         object.insert("summary".into(), Value::String(summary.clone()));
+        object.insert("summaryTruncated".into(), Value::Bool(false));
     }
     let returned = page.as_ref().map_or(0, |page| page.segments.len());
     let total = page
@@ -315,6 +316,7 @@ fn get_projection_since(
     );
     if let Some(summary) = page.as_ref().and_then(|page| page.summary.as_ref()) {
         object.insert("summary".into(), Value::String(summary.clone()));
+        object.insert("summaryTruncated".into(), Value::Bool(false));
     }
     let returned = page.as_ref().map_or(0, |page| page.segments.len());
     let total = page
@@ -407,6 +409,7 @@ fn meeting_metadata(meeting: &MeetingView) -> Result<Value, ToolError> {
         "transcriptRevision",
         "transcriptFinal",
         "summary",
+        "summaryTruncated",
         "summaryState",
         "kgState",
         "updatedAt",
@@ -1435,6 +1438,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(fetched["id"], "meeting-000");
+        assert_eq!(fetched["summaryTruncated"], true);
+        assert_eq!(fetched["summary"].as_str().unwrap().chars().count(), 2_000);
+        let preview = meeting_metadata(&runtime.meeting("meeting-000").unwrap()).unwrap();
+        assert_eq!(preview["summaryTruncated"], true);
+        let detail = execute(
+            &runtime,
+            "meetings.get",
+            json!({"meeting_id": "meeting-000", "transcript_limit": 1}),
+        )
+        .unwrap();
+        assert_eq!(detail["summary"], full_summary);
+        assert_eq!(detail["summaryTruncated"], false);
 
         let updated = execute(
             &runtime,

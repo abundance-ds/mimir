@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import summaryPrompts from '../../src-tauri/resources/meeting-summary-prompts.json'
 
 export const MEETING_EVENT = 'mimir://meeting-event'
 export const MEETING_PLATFORM_CHANGED_EVENT = 'mimir://meeting-platform-changed'
@@ -267,13 +268,14 @@ export async function retryMeetingJob(meetingId, jobKind) {
 
 export async function runMeetingSummary(meetingId, request = {}) {
   const template = String(request.template || '').trim()
-  if (!['standard', 'brief', 'decisions-actions', 'detailed'].includes(template)) {
+  if (!Object.hasOwn(summaryPrompts, template)) {
     throw new Error('Choose a valid summary format.')
   }
   const prompt = String(request.prompt ?? '')
   if (!prompt.trim()) throw new Error('Enter a summary prompt.')
   if ([...prompt].length > 16_000) throw new Error('Summary prompt cannot exceed 16000 characters.')
   const preset = String(request.preset || '').trim()
+  if (!preset) throw new Error('Choose a CLI agent for the summary.')
   return normalizeMeetingSnapshot(await invoke('meetings_run_summary', {
     meetingId: requiredId(meetingId, 'meeting'),
     request: { template, prompt, preset },
@@ -716,7 +718,7 @@ function serializeConfigPatch(patch) {
   if ('summaryEnabled' in source) serialized.summaryEnabled = Boolean(source.summaryEnabled)
   if ('summaryTemplate' in source) {
     const template = String(source.summaryTemplate || '').trim()
-    if (!['standard', 'brief', 'decisions-actions', 'detailed'].includes(template)) {
+    if (!Object.hasOwn(summaryPrompts, template)) {
       throw new Error('Choose a valid summary format.')
     }
     serialized.summaryTemplate = template

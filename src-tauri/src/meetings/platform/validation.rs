@@ -56,9 +56,8 @@ pub(super) fn validate_meeting_config(config: &MeetingConfig) -> Result<(), Stri
         ConfigIdentifier::new(config.custom_model.clone(), "custom model id")
             .map_err(|error| error.to_string())?;
     }
-    crate::meetings::runtime::summary_template_instructions(&config.summary_template).ok_or_else(
-        || "Summary format must be standard, brief, decisions-actions, or detailed".to_string(),
-    )?;
+    crate::meetings::runtime::summary_template_instructions(&config.summary_template)
+        .ok_or_else(|| "Choose a valid summary format.".to_string())?;
     crate::meetings::runtime::require_summary_prompt(&config.summary_prompt)
         .map_err(|error| error.to_string())?;
     for (label, value) in [

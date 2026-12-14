@@ -1,11 +1,12 @@
 <template>
-  <div ref="root" class="scribe-select">
+  <div ref="root" class="scribe-select" @keydown.tab="close()" @keydown.esc="onEscape">
     <button
       ref="trigger"
       type="button"
       role="combobox"
       aria-haspopup="listbox"
       :aria-label="ariaLabel"
+      :title="selectedOption?.label"
       :aria-expanded="open"
       :aria-controls="open ? listboxId : undefined"
       :aria-activedescendant="open ? optionId(activeIndex) : undefined"
@@ -27,6 +28,7 @@
       role="listbox"
       :aria-label="ariaLabel"
       class="scribe-select-listbox"
+      :style="floatingStyles"
       @keydown="onListboxKeydown"
     >
       <button
@@ -36,6 +38,8 @@
         :ref="element => setOptionRef(element, index)"
         type="button"
         role="option"
+        :title="option.label"
+        tabindex="-1"
         :aria-selected="option.value === modelValue"
         class="scribe-select-option"
         :class="{ 'bg-accent-soft': option.value === modelValue }"
@@ -56,7 +60,8 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { autoUpdate, flip, offset, shift, size, useFloating } from '@floating-ui/vue'
 import { IconCheck, IconChevronDown } from '@tabler/icons-vue'
 
 const props = defineProps({
@@ -70,13 +75,35 @@ const emit = defineEmits(['update:modelValue'])
 const root = ref(null)
 const trigger = ref(null)
 const listbox = ref(null)
-const optionRefs = ref([])
 const open = ref(false)
+// Stay in the dialog's focus scope, but position against the viewport rather
+// than clipping the list to a scrollable dialog body.
+const { floatingStyles, isPositioned } = useFloating(trigger, listbox, {
+  open,
+  placement: 'bottom-start',
+  strategy: 'fixed',
+  whileElementsMounted: autoUpdate,
+  middleware: [
+    offset(2), flip({ padding: 8 }), shift({ padding: 8 }),
+    size({
+      padding: 8,
+      apply({ elements, rects, availableHeight }) {
+        elements.floating.style.width = `${rects.reference.width}px`
+        elements.floating.style.maxHeight = `${Math.max(0, Math.min(192, availableHeight))}px`
+      },
+    }),
+  ],
+})
+const optionRefs = ref([])
 const activeIndex = ref(0)
 const listboxId = `scribe-select-${useId().replaceAll(':', '')}`
 const selectedOption = computed(() => (
   props.options.find(option => option.value === props.modelValue)
 ))
+
+watch(isPositioned, positioned => {
+  if (positioned) optionRefs.value[activeIndex.value]?.scrollIntoView({ block: 'nearest' })
+}, { flush: 'post' })
 
 function optionId(index) {
   return `${listboxId}-option-${index}`
@@ -130,6 +157,13 @@ function move(delta) {
   nextTick(focusActive)
 }
 
+function onEscape(event) {
+  if (!open.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  close({ restoreFocus: true })
+}
+
 function onTriggerKeydown(event) {
   if (props.disabled) return
   if (['ArrowDown', 'ArrowUp'].includes(event.key)) {
@@ -148,11 +182,6 @@ function onTriggerKeydown(event) {
 }
 
 function onListboxKeydown(event) {
-  if (event.key === 'Escape') {
-    event.preventDefault()
-    close({ restoreFocus: true })
-    return
-  }
   if (event.key === 'ArrowDown') {
     event.preventDefault()
     move(1)
@@ -211,15 +240,12 @@ onBeforeUnmount(() => close())
 }
 
 .scribe-select-listbox {
-  position: absolute;
+  position: fixed;
   z-index: 30;
-  top: calc(100% + 2px);
-  left: 0;
-  width: 100%;
-  max-height: 192px;
   overflow-y: auto;
   border: 1px solid var(--color-rule);
   background: var(--color-surface);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-ink) 12%, transparent);
 }
 
 .scribe-select-option {

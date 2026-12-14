@@ -115,6 +115,15 @@ impl MeetingPlatformPort for NativeMeetingPlatform {
         }
         if let Some(value) = &patch.summary_template {
             config.summary_template = value.trim().to_string();
+            if patch.summary_prompt.is_none()
+                && config.summary_template != previous_config.summary_template
+            {
+                config.summary_prompt = crate::meetings::runtime::summary_template_instructions(
+                    &config.summary_template,
+                )
+                .ok_or_else(|| "Choose a valid summary format.".to_string())?
+                .into();
+            }
         }
         if let Some(value) = &patch.summary_prompt {
             config.summary_prompt = value.clone();

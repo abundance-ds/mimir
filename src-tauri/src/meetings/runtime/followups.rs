@@ -22,11 +22,16 @@ impl MeetingRuntime {
         }
         match decision {
             "create-draft" => {
+                let config = self.hook_config()?;
+                if config.kg_preset.trim().is_empty() {
+                    return Err(MeetingRuntimeError::Validation(
+                        "Choose a CLI agent for the knowledge-graph draft.".into(),
+                    ));
+                }
                 self.inner
                     .platform
                     .set_kg_decision(meeting_id, decision)
                     .map_err(|message| port_error("knowledge-graph decision", message))?;
-                let config = self.platform_projection()?.config;
                 self.enqueue_kg_job(meeting_id, meeting.transcript_revision, &config.kg_preset)?;
             }
             "not-now" | "never" => {
@@ -100,7 +105,7 @@ impl MeetingRuntime {
         }
         if job.state == JobState::Succeeded && job.definition.kind == FollowUpJobKind::Summary {
             let config = self.platform_projection()?.config;
-            if config.kg_prompt == "always-draft" {
+            if config.kg_prompt == "always-draft" && !config.kg_preset.trim().is_empty() {
                 let meeting = self.inner.store.get_meeting(&job.definition.meeting_id)?;
                 self.enqueue_kg_job(
                     &job.definition.meeting_id,
@@ -165,6 +170,7 @@ impl MeetingRuntime {
                 ));
             }
             let config = self.hook_config()?;
+            require_summary_preset(&config.summary_preset)?;
             self.summary_job_draft(
                 meeting_id,
                 meeting.transcript_revision,

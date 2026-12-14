@@ -20,7 +20,11 @@ impl Default for FakePlatform {
         Self {
             state: Mutex::new(FakePlatformState {
                 projection: MeetingPlatformProjection {
-                    config: MeetingConfig::default(),
+                    config: MeetingConfig {
+                        summary_preset: "test-summary".into(),
+                        kg_preset: "test-graph".into(),
+                        ..MeetingConfig::default()
+                    },
                     permissions: MeetingPermissions {
                         microphone: "granted".into(),
                         system_audio: "granted".into(),

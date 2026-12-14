@@ -336,6 +336,21 @@ describe('meetings service', () => {
     })).rejects.toThrow('summary prompt')
   })
 
+  it('accepts team summaries but never requests one without a CLI preset', async () => {
+    vi.mocked(invoke).mockResolvedValue({ revision: 4, meetings: [] })
+    const recipe = { template: 'team', prompt: 'Summarise the discussion for everyone.' }
+    await expect(runMeetingSummary('reviewed', { ...recipe, preset: ' ' })).rejects.toThrow('CLI agent')
+    expect(invoke).not.toHaveBeenCalled()
+    await runMeetingSummary('reviewed', { ...recipe, preset: 'pi-team' })
+    expect(invoke).toHaveBeenCalledWith('meetings_run_summary', {
+      meetingId: 'reviewed', request: { ...recipe, preset: 'pi-team' },
+    })
+    await updateMeetingsConfig({ summaryTemplate: 'team', summaryPreset: 'pi-team' })
+    expect(invoke).toHaveBeenCalledWith('meetings_update_config', {
+      patch: { summaryTemplate: 'team', summaryPreset: 'pi-team' },
+    })
+  })
+
   it('searches the complete native meeting library and bounds transcript evidence', async () => {
     vi.mocked(invoke).mockResolvedValue([{
       meeting: { id: 'm1', title: 'Launch review', lifecycle: 'ready' },

@@ -126,7 +126,7 @@ pub struct MeetingHookLaunch {
     pub transcript_revision: u64,
     pub title: String,
     pub prompt: String,
-    pub preset_id: Option<String>,
+    pub preset_id: String,
     pub workspace: String,
     pub env: BTreeMap<String, String>,
 }
@@ -507,30 +507,7 @@ impl RoutineRuntime {
             .into_iter()
             .map(|preset| (preset.id.clone(), preset))
             .collect::<BTreeMap<_, _>>();
-        let resolved = if let Some(preset_id) = request
-            .preset_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            resolve_meeting_hook(&request, preset_id, &presets, &self.inner.config)?
-        } else {
-            presets
-                .values()
-                .filter(|preset| {
-                    preset.kind == LauncherKind::Agent
-                        && preset.agent_id.as_deref().is_some_and(|agent| {
-                            matches!(agent, "codex" | "claude" | "pi")
-                        })
-                })
-                .find_map(|preset| {
-                    resolve_meeting_hook(&request, &preset.id, &presets, &self.inner.config).ok()
-                })
-                .ok_or_else(|| {
-                    "No installed headless Codex, Claude, or Pi launcher is available for the meeting follow-up. Configure one under Settings → Agents."
-                        .to_string()
-                })?
-        };
+        let resolved = resolve_meeting_hook(&request, &presets, &self.inner.config)?;
         self.spawn_meeting_hook(&resolved, &request)
     }
 
@@ -1490,6 +1467,9 @@ fn resolve_effective_routine(
 }
 
 fn validate_meeting_hook(request: &MeetingHookLaunch) -> Result<(), String> {
+    if request.preset_id.trim().is_empty() {
+        return Err("Choose a CLI agent for the meeting follow-up.".into());
+    }
     for (label, value, maximum) in [
         ("meeting id", request.meeting_id.as_str(), 200),
         ("hook id", request.hook_id.as_str(), 80),
@@ -1534,10 +1514,17 @@ fn validate_meeting_hook(request: &MeetingHookLaunch) -> Result<(), String> {
 
 fn resolve_meeting_hook(
     request: &MeetingHookLaunch,
-    preset_id: &str,
     presets: &BTreeMap<String, LauncherPreset>,
     config: &RoutineRuntimeConfig,
 ) -> Result<ResolvedRoutine, String> {
+    if !presets
+        .get(&request.preset_id)
+        .is_some_and(|preset| preset.enabled)
+    {
+        return Err(
+            "The selected CLI agent is unavailable. Choose another agent in Scribe.".into(),
+        );
+    }
     let definition = RoutineDefinition {
         id: format!("meeting-{}", request.hook_id),
         title: request.title.clone(),
@@ -1545,7 +1532,7 @@ fn resolve_meeting_hook(
         schedule: None,
         timezone: "UTC".into(),
         agent: None,
-        preset: preset_id.into(),
+        preset: request.preset_id.clone(),
         prompt: request.prompt.clone(),
         overlap: RoutineOverlap::Parallel,
         missed: Default::default(),
@@ -2571,6 +2558,30 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn meeting_hook_never_falls_back_to_another_or_hidden_agent() {
+        let harness = Harness::new();
+        let mut hidden = harness.preset();
+        hidden.id = "hidden".into();
+        hidden.enabled = false;
+        harness.write_presets(vec![harness.preset(), hidden]);
+        let runtime = harness.runtime();
+        for id in ["", "  ", "missing", "hidden"] {
+            let result = runtime.launch_meeting_hook(MeetingHookLaunch {
+                meeting_id: "meeting-1".into(),
+                hook_id: "title-summary".into(),
+                transcript_revision: 1,
+                title: "Meeting summary".into(),
+                prompt: "Summarise the meeting.".into(),
+                preset_id: id.into(),
+                workspace: harness.workspace.to_string_lossy().into_owned(),
+                env: BTreeMap::new(),
+            });
+            assert!(result.unwrap_err().contains("CLI agent"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn meeting_hook_uses_exact_argv_and_durable_meeting_provenance() {
         let harness = Harness::new();
         harness.write_presets(vec![harness.preset()]);
@@ -2583,7 +2594,7 @@ mod tests {
                 transcript_revision: 9,
                 title: "Meeting follow-up".into(),
                 prompt: prompt.into(),
-                preset_id: Some("review-agent".into()),
+                preset_id: "review-agent".into(),
                 workspace: harness.workspace.to_string_lossy().into_owned(),
                 env: BTreeMap::from([
                     (MEETING_NOTES_PATH_ENV.into(), "user-notes.txt".into()),
@@ -2709,7 +2720,7 @@ mod tests {
             transcript_revision: 1,
             title: "Meeting follow-up".into(),
             prompt: prompt.into(),
-            preset_id: None,
+            preset_id: "review-agent".into(),
             workspace: workspace.path().to_string_lossy().into_owned(),
             env: BTreeMap::from([("LD_PRELOAD".into(), "/tmp/injected".into())]),
         };

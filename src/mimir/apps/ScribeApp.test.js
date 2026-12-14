@@ -8,6 +8,7 @@ import { useMeetingsStore } from '../../stores/meetings.js'
 import { getGraphNode, updateGraphNode, listenForGraphChanges } from '../../services/businessGraph.js'
 import { summaryHash } from '../../services/filedMeeting.js'
 import { useLaunchersStore } from '../../stores/launchers.js'
+import { useActivitiesStore } from '../../stores/activities.js'
 import {
   deleteMeeting,
   dismissMeetingCandidate,
@@ -118,7 +119,7 @@ function snapshot(overrides = {}) {
       localModel: 'whisper-small',
       summaryEnabled: true,
       summaryTemplate: 'standard',
-      summaryPreset: '',
+      summaryPreset: 'codex',
       kgPrompt: 'ask',
       kgPreset: '',
       retentionDays: 30,
@@ -182,6 +183,7 @@ function activeFollowUpDialog(wrapper, mode) {
 describe('ScribeApp', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    useLaunchersStore().presets = [{ id: 'codex', title: 'Codex', kind: 'agent', binary: '/usr/bin/codex', args: [] }]
     vi.mocked(confirm).mockReset().mockResolvedValue(true)
     vi.mocked(getGraphNode).mockReset().mockResolvedValue(null)
     vi.mocked(updateGraphNode).mockReset()
@@ -206,6 +208,7 @@ describe('ScribeApp', () => {
     vi.mocked(dismissMeetingCandidate).mockReset()
     vi.mocked(deleteMeeting).mockReset()
     vi.mocked(updateMeeting).mockReset()
+    vi.mocked(updateMeetingsConfig).mockReset()
     vi.mocked(fileMeetingToGraph).mockReset().mockResolvedValue({ id: 'graph-m1', kind: 'meeting' })
     vi.mocked(startMeeting).mockReset()
     vi.mocked(stopMeeting).mockReset()
@@ -917,8 +920,9 @@ describe('ScribeApp', () => {
     expect(dialog).toBeTruthy()
     expect(dialog.props('prompt')).toBe(savedPrompt)
     expect(dialog.props('formats').map(option => option.label)).toEqual([
-      'Standard',
-      'Brief',
+      'Standard · balanced',
+      'Team BLUF',
+      'Brief · executive',
       'Decisions + actions',
     ])
     dialog.vm.$emit('update:format', 'brief')
@@ -934,7 +938,7 @@ describe('ScribeApp', () => {
     await vi.waitFor(() => expect(runMeetingSummary).toHaveBeenCalledWith('m1', {
       template: 'brief',
       prompt: 'Fine-tuned summary prompt',
-      preset: '',
+      preset: 'codex',
     }))
     expect(retryMeetingJob).not.toHaveBeenCalled()
   })
@@ -970,6 +974,10 @@ describe('ScribeApp', () => {
     await wrapper.get('[data-scribe-detail-overflow]').trigger('click')
     await wrapper.get('[data-scribe-ask-agent]').trigger('click')
     expect(activeFollowUpDialog(wrapper, 'agent').props('prompt')).toBe('Challenge the release plan.')
+    activeFollowUpDialog(wrapper, 'agent').vm.$emit('submit')
+    await flushPromises()
+    expect(launchPreset).not.toHaveBeenCalled()
+    activeFollowUpDialog(wrapper, 'agent').vm.$emit('update:agent', 'codex-review')
     await flushPromises()
     activeFollowUpDialog(wrapper, 'agent').vm.$emit('submit')
 
@@ -1064,6 +1072,41 @@ describe('ScribeApp', () => {
     wrapper.unmount()
   })
 
+  it('requires a choice for legacy automatic settings and runs Team BLUF without changing defaults', async () => {
+    const reviewed = meeting({
+      summary: 'Initial summary.', summaryState: 'succeeded',
+      jobs: [{ kind: 'title-summary', status: 'succeeded', activityId: 'original-activity' }],
+    })
+    useActivitiesStore().records = [{
+      id: 'original-activity', source: { launcherId: 'pi' },
+      launch: { args: ['--print', '--model', 'original-model', 'Summarise the meeting.'] },
+    }]
+    vi.mocked(loadMeetingSnapshot).mockResolvedValue(snapshot({
+      meetings: [reviewed], config: { ...snapshot().config, summaryPreset: '' },
+    }))
+    vi.mocked(loadMeetingTranscriptPage).mockResolvedValue(transcriptPage({ summary: reviewed.summary }))
+    const wrapper = mount(ScribeApp, { props: { active: true } })
+    await vi.waitFor(() => expect(wrapper.get('[data-scribe-meeting-row]').exists()).toBe(true))
+    await wrapper.get('[data-scribe-meeting-row]').trigger('click')
+    expect(wrapper.text()).toContain('Pi · original-model')
+    await wrapper.get('[data-scribe-regenerate-summary]').trigger('click')
+    const dialog = activeFollowUpDialog(wrapper, 'summary')
+    expect(dialog.props('agent')).toBe('')
+    expect(dialog.props('agents')).toEqual([{ value: 'codex', label: 'Codex' }])
+    dialog.vm.$emit('update:format', 'team')
+    dialog.vm.$emit('submit')
+    await flushPromises()
+    expect(runMeetingSummary).not.toHaveBeenCalled()
+    expect(dialog.props('prompt')).toBe(summaryPromptFor('team'))
+    dialog.vm.$emit('update:agent', 'codex')
+    dialog.vm.$emit('submit')
+    await vi.waitFor(() => expect(runMeetingSummary).toHaveBeenCalledWith('m1', {
+      template: 'team', prompt: summaryPromptFor('team'), preset: 'codex',
+    }))
+    expect(updateMeetingsConfig).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('runs a per-meeting preset draft without mutating global settings or showing KG UI', async () => {
     const reviewed = meeting({
       summary: 'Decision captured.',
@@ -1084,7 +1127,7 @@ describe('ScribeApp', () => {
     await vi.waitFor(() => expect(runMeetingSummary).toHaveBeenCalledWith('m1', {
       template: 'decisions-actions',
       prompt: summaryPromptFor('decisions-actions'),
-      preset: '',
+      preset: 'codex',
     }))
     expect(retryMeetingJob).not.toHaveBeenCalled()
     expect(wrapper.find('[data-scribe-kg-offer]').exists()).toBe(false)
