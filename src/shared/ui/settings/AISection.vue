@@ -82,29 +82,49 @@
         <span class="setting-desc">Which model generates completions</span>
       </div>
       <div style="position: relative" ref="ghostDropdownRef">
-        <button class="ghost-picker-trigger" @click="ghostModelOpen = !ghostModelOpen">
+        <button
+          ref="ghostTriggerRef"
+          type="button"
+          class="ghost-picker-trigger"
+          aria-haspopup="listbox"
+          :aria-expanded="ghostModelOpen"
+          aria-label="Ghost suggestions model"
+          @click="ghostModelOpen = !ghostModelOpen"
+          @keydown="onGhostTriggerKeydown"
+        >
           <component v-if="ghostProviderIcon" :is="ghostProviderIcon" :size="11" class="ghost-picker-icon" />
           <span>{{ ghostModelLabel }}</span>
           <IconChevronDown :size="12" />
         </button>
-        <div v-if="ghostModelOpen" class="ghost-picker-dropdown">
+        <div
+          v-if="ghostModelOpen"
+          ref="ghostListRef"
+          class="ghost-picker-dropdown"
+          role="listbox"
+          aria-label="Ghost suggestions model"
+          @keydown="onGhostListKeydown"
+        >
           <button
-            v-for="model in flatGhostModels"
+            v-for="(model, index) in flatGhostModels"
             :key="model.id"
+            type="button"
+            role="option"
             class="ghost-picker-option"
-            :class="{ selected: settings.aiGhostModel === model.id }"
+            :class="{ selected: model.id === activeGhostModelId, 'group-start': model._groupStart && index > 0 }"
+            :aria-selected="model.id === activeGhostModelId"
             :disabled="model.disabled"
             @click="!model.disabled && selectGhostModel(model.id)"
           >
             <component v-if="model.icon" :is="model.icon" :size="11" class="ghost-option-icon" />
             <span class="ghost-option-name">{{ model.displayName }}</span>
+            <span v-if="model.savedOnly" class="ghost-option-tag">Saved</span>
           </button>
         </div>
       </div>
     </div>
 
     <!-- Inline rewrite -->
-    <div class="setting-row last">
+    <div class="setting-row" :class="{ last: !settings.aiInlineRewrite }">
       <div class="setting-label">
         AI rewrite
         <span class="setting-desc">Rewrite selected text with AI (&#x2318;K)</span>
@@ -118,15 +138,42 @@
       </button>
     </div>
 
+    <!-- Inline rewrite model sub-row -->
+    <div v-if="settings.aiInlineRewrite" class="setting-row sub-row last" data-inline-model-row>
+      <div class="setting-label">
+        Model
+        <span class="setting-desc">Which model rewrites text</span>
+      </div>
+      <ModelPicker
+        class="settings-model-picker"
+        data-inline-model-picker
+        :modelId="activeInlineModelId"
+        :selectedModel="selectedInlineModel"
+        :models="inlineModels"
+        :triggerLabel="inlineModelLabel"
+        ariaLabel="AI rewrite model"
+        @update:modelId="selectInlineModel"
+      />
+    </div>
+
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useSettingsStore } from '../../../stores/settings.js'
 import { getAiKeyStatus, setAiApiKey, getModelRegistry } from '../../../services/ai/client.js'
-import { findModel, ghostModels, modelDisplayName, providerConfigured, resolveGhostDefault } from '../../../services/ai/modelControls.js'
-import { IconChevronDown, IconCheck, IconInfoCircle } from '@tabler/icons-vue'
+import {
+  findModel,
+  ghostMenuItems,
+  isLegacyAutoModel,
+  modelDisplayName,
+  modelMenuItems,
+  providerConfigured,
+  resolveLegacyAutoModel,
+} from '../../../services/ai/modelControls.js'
+import { IconChevronDown, IconInfoCircle } from '@tabler/icons-vue'
+import ModelPicker from '../ModelPicker.vue'
 import IconProviderAnthropic from '../../icons/IconProviderAnthropic.vue'
 import IconProviderOpenAI from '../../icons/IconProviderOpenAI.vue'
 import IconProviderGoogle from '../../icons/IconProviderGoogle.vue'
@@ -194,36 +241,53 @@ async function saveKey(providerId) {
   }
 }
 
-// ─── Ghost model ───
+// ─── Ghost & Inline models ───
 
 const ghostModelOpen = ref(false)
 const ghostDropdownRef = ref(null)
+const ghostTriggerRef = ref(null)
+const ghostListRef = ref(null)
 const registry = ref(null)
 const keyStatuses = ref([])
 
+const effectiveGhostModelId = computed(() => (
+  isLegacyAutoModel(settings.aiGhostModel)
+    ? (resolveLegacyAutoModel(registry.value, keyStatuses.value, 'ghost')?.id || '')
+    : settings.aiGhostModel
+))
+
+const selectedGhostModel = computed(() => findModel(registry.value, effectiveGhostModelId.value))
+const activeGhostModelId = computed(() => selectedGhostModel.value?.id || effectiveGhostModelId.value || '')
+
 const flatGhostModels = computed(() => {
   if (!registry.value) return []
-  const models = ghostModels(registry.value)
-  return models.map((model) => ({
-    id: model.id,
-    displayName: model.shortLabel || modelDisplayName(model),
-    provider: model.provider,
-    icon: providerIconMap[model.provider] || null,
-    disabled: !providerConfigured(keyStatuses.value, model.provider),
-  }))
+  const items = ghostMenuItems(registry.value, keyStatuses.value, effectiveGhostModelId.value)
+  let lastProvider = null
+  let sawSaved = false
+  return items.map((model, index) => {
+    const groupStart = model.savedOnly
+      ? false
+      : (index > 0 && sawSaved && lastProvider === null)
+        || (lastProvider !== null && model.provider !== lastProvider)
+    if (model.savedOnly) sawSaved = true
+    else lastProvider = model.provider
+    return {
+      id: model.id,
+      displayName: model.shortLabel || modelDisplayName(model),
+      provider: model.provider,
+      icon: providerIconMap[model.provider] || null,
+      disabled: model.disabled,
+      savedOnly: Boolean(model.savedOnly),
+      _groupStart: groupStart,
+    }
+  })
 })
-
-const ghostIsAuto = computed(() => !settings.aiGhostModel || settings.aiGhostModel === 'auto')
-const selectedGhostModel = computed(() => ghostIsAuto.value
-  ? resolveGhostDefault(registry.value, keyStatuses.value)
-  : findModel(registry.value, settings.aiGhostModel))
 
 const ghostModelLabel = computed(() => {
   const model = selectedGhostModel.value
   if (!registry.value) return 'Loading models…'
-  if (!model) return ghostIsAuto.value ? 'Auto · No key configured' : 'Saved model unavailable'
+  if (!model) return 'Saved model unavailable'
   const name = model.shortLabel || modelDisplayName(model)
-  if (ghostIsAuto.value) return `Auto · ${name}`
   return providerConfigured(keyStatuses.value, model.provider) ? name : `${name} · No key configured`
 })
 
@@ -234,6 +298,101 @@ const ghostProviderIcon = computed(() => {
 function selectGhostModel(id) {
   settings.set('aiGhostModel', id)
   ghostModelOpen.value = false
+  ghostTriggerRef.value?.focus()
+}
+
+function enabledGhostOptions() {
+  if (!ghostListRef.value) return []
+  return Array.from(ghostListRef.value.querySelectorAll('.ghost-picker-option:not(:disabled)'))
+}
+
+function focusGhostOption(index) {
+  const options = enabledGhostOptions()
+  if (!options.length) return
+  const clamped = ((index % options.length) + options.length) % options.length
+  options[clamped]?.focus()
+}
+
+function onGhostTriggerKeydown(event) {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault()
+    if (!ghostModelOpen.value) ghostModelOpen.value = true
+    nextTick(() => {
+      const options = enabledGhostOptions()
+      const currentIndex = options.findIndex((element) => element.getAttribute('aria-selected') === 'true')
+      if (currentIndex >= 0) focusGhostOption(currentIndex)
+      else focusGhostOption(event.key === 'ArrowUp' ? options.length - 1 : 0)
+    })
+  } else if (event.key === 'Escape' && ghostModelOpen.value) {
+    event.preventDefault()
+    ghostModelOpen.value = false
+  }
+}
+
+function onGhostListKeydown(event) {
+  const options = enabledGhostOptions()
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    ghostModelOpen.value = false
+    ghostTriggerRef.value?.focus()
+    return
+  }
+  if (event.key === 'Tab') {
+    ghostModelOpen.value = false
+    return
+  }
+  if (!options.length) return
+  const currentIndex = options.indexOf(document.activeElement)
+  if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    focusGhostOption(currentIndex < 0 ? 0 : currentIndex + 1)
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    focusGhostOption(currentIndex < 0 ? options.length - 1 : currentIndex - 1)
+  } else if (event.key === 'Home') {
+    event.preventDefault()
+    focusGhostOption(0)
+  } else if (event.key === 'End') {
+    event.preventDefault()
+    focusGhostOption(options.length - 1)
+  }
+}
+
+const effectiveInlineModelId = computed(() => (
+  isLegacyAutoModel(settings.aiInlineModel)
+    ? (resolveLegacyAutoModel(registry.value, keyStatuses.value, 'rewrite')?.id || '')
+    : settings.aiInlineModel
+))
+
+const selectedInlineModel = computed(() => findModel(registry.value, effectiveInlineModelId.value))
+const activeInlineModelId = computed(() => selectedInlineModel.value?.id || effectiveInlineModelId.value || '')
+
+const inlineModels = computed(() => (
+  registry.value ? modelMenuItems(registry.value, keyStatuses.value, effectiveInlineModelId.value) : []
+))
+
+const inlineModelLabel = computed(() => {
+  const model = selectedInlineModel.value
+  if (!registry.value) return 'Loading models…'
+  if (!model) return 'Saved model unavailable'
+  const name = modelDisplayName(model)
+  return providerConfigured(keyStatuses.value, model.provider) ? name : `${name} · No key configured`
+})
+
+function selectInlineModel(id) {
+  settings.set('aiInlineModel', id)
+}
+
+function migrateLegacyAutoSettings(reg, keys) {
+  if (isLegacyAutoModel(settings.aiGhostModel)) {
+    const migratedGhost = resolveLegacyAutoModel(reg, keys, 'ghost')
+    if (migratedGhost) settings.set('aiGhostModel', migratedGhost.id)
+  }
+  if (isLegacyAutoModel(settings.aiInlineModel)) {
+    const migratedInline = resolveLegacyAutoModel(reg, keys, 'rewrite')
+    if (migratedInline) settings.set('aiInlineModel', migratedInline.id)
+  }
 }
 
 // ─── Lifecycle ───
@@ -251,6 +410,7 @@ onMounted(async () => {
     registry.value = reg
     keyStatuses.value = keys
     for (const s of keys) keyStatus[s.provider] = s
+    migrateLegacyAutoSettings(reg, keys)
   }
 })
 
@@ -435,6 +595,10 @@ onUnmounted(() => {
 .ghost-picker-trigger:hover {
   background: var(--color-chrome-high);
 }
+.ghost-picker-trigger:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
 .ghost-picker-icon {
   flex-shrink: 0;
   color: var(--color-ink-3);
@@ -448,7 +612,7 @@ onUnmounted(() => {
   border: 1px solid var(--color-rule);
   border-radius: 6px;
   padding: 5px;
-  width: 200px;
+  min-width: 228px;
   z-index: 20;
   box-shadow: 0 8px 30px rgba(0,0,0,.18);
 }
@@ -462,11 +626,20 @@ onUnmounted(() => {
   font-size: 12px;
   text-align: left;
 }
+.ghost-picker-option.group-start {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-rule-light);
+}
 .ghost-picker-option:hover {
   background: var(--color-chrome-high);
 }
+.ghost-picker-option:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
+}
 .ghost-picker-option.selected {
-  background: var(--color-accent-tint);
+  background: var(--color-accent-soft);
   color: var(--color-accent);
   font-weight: 600;
 }
@@ -479,10 +652,26 @@ onUnmounted(() => {
 }
 .ghost-option-name {
   font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+.ghost-option-tag {
+  margin-left: auto;
+  font-family: var(--font-sans);
+  font-size: 9px;
+  font-weight: 500;
+  color: var(--color-ink-3);
 }
 .ghost-option-icon {
   flex-shrink: 0;
   color: var(--color-ink-3);
+}
+
+.settings-model-picker :deep(.picker-trigger) {
+  border: 1px solid var(--color-rule-light);
+  background: var(--color-surface);
+}
+.settings-model-picker :deep(.picker-trigger:hover) {
+  background: var(--color-chrome-high);
 }
 
 .mt {

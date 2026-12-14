@@ -10,6 +10,9 @@ const STORAGE_KEY = 'mimir:editor:settings:v1'
 
 const DARK_THEMES = ['slate', 'slate-contrast', 'monokai', 'dracula', 'zenith', 'synthwave']
 
+export const DEFAULT_AI_GHOST_MODEL = 'claude-haiku-5-5'
+export const DEFAULT_AI_INLINE_MODEL = 'claude-sonnet-5-5'
+
 const DEFAULTS = {
   agentsTemplate: AGENTS_STARTER,
   workbenchZoom: DEFAULT_WORKBENCH_ZOOM,
@@ -25,9 +28,9 @@ const DEFAULTS = {
   editorToolbarMode: 'top',
   editorLivePreview: true,
   aiGhostSuggestions: true,
-  aiGhostModel: 'auto',
+  aiGhostModel: DEFAULT_AI_GHOST_MODEL,
   aiInlineRewrite: true,
-  aiInlineModel: 'auto',
+  aiInlineModel: DEFAULT_AI_INLINE_MODEL,
   mimirTerminalFontSize: 12,
   recentAppIds: [],
   activityNavigator: {

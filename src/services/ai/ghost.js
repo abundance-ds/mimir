@@ -1,6 +1,7 @@
 import { generateAiText } from './client'
 import { escapePromptXml } from './context'
 import { mapAiError } from './errors.js'
+import { isLegacyAutoModel } from './modelControls.js'
 import { useSettingsStore } from '../../stores/settings.js'
 
 export async function requestGhostSuggestions({ before, after, documentId, fallback = [] }) {
@@ -27,9 +28,10 @@ Rules:
   try {
     const settings = useSettingsStore()
     const ghostModel = settings.aiGhostModel
+    const legacyAuto = isLegacyAutoModel(ghostModel)
     const result = await generateAiText({
       feature: 'ghost',
-      modelId: ghostModel || undefined,
+      modelId: legacyAuto ? undefined : ghostModel,
       documentId,
       system,
       messages: [{ role: 'user', content: user }],
@@ -37,6 +39,9 @@ Rules:
       maxOutputTokens: 700,
       temperature: 0.35,
     })
+    if (legacyAuto && result?.modelId && typeof settings.set === 'function') {
+      settings.set('aiGhostModel', result.modelId)
+    }
     const suggestions = result.json?.suggestions
     const clean = cleanSuggestions(suggestions)
     if (clean.length) {

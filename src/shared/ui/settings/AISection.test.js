@@ -15,11 +15,16 @@ import AISection from './AISection.vue'
 import catalog from '../../../../src-tauri/resources/ai-models.json'
 
 const registry = {
-  defaults: { ghost: ['gpt-mini', 'claude-haiku', 'claude-fast'] },
+  defaults: {
+    ghost: ['gpt-mini', 'claude-haiku-5-5', 'claude-fast'],
+    rewrite: ['claude-sonnet-5-5', 'gpt-main-test'],
+  },
   models: [
-    { id: 'gpt-mini', provider: 'openai', displayName: 'GPT Mini', shortLabel: 'Mini' },
-    { id: 'claude-haiku', provider: 'anthropic', displayName: 'Claude Haiku', shortLabel: 'Haiku' },
-    { id: 'claude-fast', provider: 'anthropic', displayName: 'Claude Fast', shortLabel: 'Fast' },
+    { id: 'gpt-mini', provider: 'openai', displayName: 'GPT Mini', shortLabel: 'Mini', capabilities: { streaming: true, tools: true } },
+    { id: 'gpt-main-test', provider: 'openai', displayName: 'GPT Main', capabilities: { streaming: true, tools: true } },
+    { id: 'claude-sonnet-5-5', provider: 'anthropic', displayName: 'Claude Sonnet 5.5', shortLabel: 'Sonnet 5.5', capabilities: { streaming: true, tools: true } },
+    { id: 'claude-haiku-5-5', provider: 'anthropic', displayName: 'Claude Haiku 5.5', shortLabel: 'Haiku 5.5', capabilities: { streaming: true, tools: true } },
+    { id: 'claude-fast', provider: 'anthropic', displayName: 'Claude Fast', shortLabel: 'Fast', capabilities: { streaming: true, tools: true } },
   ],
 }
 
@@ -136,24 +141,28 @@ describe('AISection', () => {
     expect(setAiApiKey).toHaveBeenCalledWith('anthropic', 'sk-ant-new')
   })
 
-  it('resolves Auto after the first provider key is saved without changing the setting', async () => {
+  it('migrates legacy saved auto once to a concrete model for the configured provider', async () => {
     getAiKeyStatus.mockResolvedValue(statuses({
-      anthropic: { configured: false }, google: { configured: false },
-    }))
-    const { wrapper, store } = await render()
-    expect(store.aiGhostModel).toBe('auto')
-    const row = wrapper.findAll('.key-row')[1]
-    getAiKeyStatus.mockResolvedValue(statuses({
-      anthropic: { configured: false }, google: { configured: false },
+      anthropic: { configured: false },
+      google: { configured: false },
       openai: { configured: true, keyEnv: 'PROVIDER_KEY_FROM_BACKEND' },
     }))
-    await row.get('.key-input').setValue('test-key')
-    await row.get('.key-save-btn').trigger('click')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useSettingsStore()
+    store.set('aiGhostModel', 'auto')
+    store.set('aiInlineModel', 'auto')
+
+    const wrapper = mount(AISection, { global: { plugins: [pinia] } })
     await flushPromises()
 
-    expect(store.aiGhostModel).toBe('auto')
-    expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Auto · Mini')
-    expect(row.get('.key-envvar').text()).toBe('PROVIDER_KEY_FROM_BACKEND')
+    expect(store.aiGhostModel).toBe('gpt-mini')
+    expect(store.aiInlineModel).toBe('gpt-main-test')
+    expect(wrapper.get('.ghost-picker-trigger').text()).toBe('Mini')
+    expect(wrapper.get('.ghost-picker-trigger').text()).not.toContain('Auto')
+    expect(wrapper.get('[data-inline-model-picker] .picker-label').text()).toBe('GPT Main')
+    expect(wrapper.findAll('.key-row')[1].get('.key-envvar').text()).toBe('PROVIDER_KEY_FROM_BACKEND')
+    wrapper.unmount()
   })
 
   it('removes a configured key and refreshes provider availability', async () => {
@@ -194,12 +203,15 @@ describe('AISection', () => {
     expect(row.get('.key-message').text()).toContain('Failed to save key.')
   })
 
-  it('shows the Auto default without changing the saved setting', async () => {
+  it('shows concrete default model names without Auto', async () => {
     const { wrapper, store } = await render()
 
-    // gpt-mini is first in the registry order but openai has no key.
-    expect(store.aiGhostModel).toBe('auto')
-    expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Auto · Haiku')
+    expect(store.aiGhostModel).toBe('claude-haiku-5-5')
+    expect(store.aiInlineModel).toBe('claude-sonnet-5-5')
+    expect(wrapper.get('.ghost-picker-trigger').text()).toBe('Haiku 5.5')
+    expect(wrapper.get('.ghost-picker-trigger').text()).not.toContain('Auto')
+    expect(wrapper.get('[data-inline-model-picker] .picker-label').text()).toBe('Claude Sonnet 5.5')
+    wrapper.unmount()
   })
 
   it('keeps an explicit ghost model choice that is still usable', async () => {
@@ -213,6 +225,7 @@ describe('AISection', () => {
 
     expect(store.aiGhostModel).toBe('claude-fast')
     expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Fast')
+    wrapper.unmount()
   })
 
   it('resolves an old app nickname without rewriting the saved choice', async () => {
@@ -230,34 +243,39 @@ describe('AISection', () => {
 
     expect(store.aiGhostModel).toBe('old-claude-fast')
     expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Fast')
+    wrapper.unmount()
   })
 
-  it('lists ghost models, disables unconfigured providers, and applies a selection', async () => {
+  it('lists ghost models grouped by provider, disables unconfigured providers, and applies a selection', async () => {
     const { wrapper, store } = await render()
 
     await wrapper.get('.ghost-picker-trigger').trigger('click')
     const options = wrapper.findAll('.ghost-picker-option')
     expect(options).toHaveLength(3)
-    expect(options[0].text()).toContain('Mini')
-    expect(options[0].attributes('disabled')).toBeDefined()
-    expect(options[1].classes()).not.toContain('selected')
-    expect(options[2].attributes('disabled')).toBeUndefined()
+    const miniOption = options.find(option => option.text().includes('Mini'))
+    const haikuOption = options.find(option => option.text().includes('Haiku 5.5'))
+    const fastOption = options.find(option => option.text().includes('Fast'))
+    expect(miniOption.attributes('disabled')).toBeDefined()
+    expect(haikuOption.classes()).toContain('selected')
+    expect(fastOption.attributes('disabled')).toBeUndefined()
 
-    await options[0].trigger('click')
-    expect(store.aiGhostModel).toBe('auto') // disabled option is inert
+    await miniOption.trigger('click')
+    expect(store.aiGhostModel).toBe('claude-haiku-5-5') // disabled option is inert
     expect(wrapper.find('.ghost-picker-dropdown').exists()).toBe(true)
 
-    await options[2].trigger('click')
+    await fastOption.trigger('click')
     expect(store.aiGhostModel).toBe('claude-fast')
     expect(wrapper.find('.ghost-picker-dropdown').exists()).toBe(false)
     expect(wrapper.get('.ghost-picker-trigger').text()).toContain('Fast')
+    wrapper.unmount()
   })
 
   it.each([
     ['claude-haiku-4-5-20251001', 'anthropic', 'Haiku 4.5'],
     ['gemini-3.1-flash-lite', 'google', 'Flash-Lite'],
+    ['gemini-flash-lite-latest', 'google', 'Flash-Lite Latest'],
     ['gpt-5.4-nano', 'openai', 'GPT-5.4 nano'],
-  ])('keeps and displays the saved %s until the user selects another model', async (id, provider, label) => {
+  ])('keeps and shows only the active saved %s beside current choices until replaced', async (id, provider, label) => {
     getModelRegistry.mockResolvedValue(catalog)
     getAiKeyStatus.mockResolvedValue(statuses({ openai: { configured: true } }))
     const pinia = createPinia()
@@ -279,11 +297,53 @@ describe('AISection', () => {
 
     await wrapper.get('.ghost-picker-trigger').trigger('click')
     const options = wrapper.findAll('.ghost-picker-option')
-    expect(options.some(option => option.text() === label)).toBe(false)
+    expect(options[0].text()).toContain(label)
+    expect(options[0].text()).toContain('Saved')
+    // Only the active saved hidden model appears, not other hidden models.
+    expect(options).toHaveLength(7)
     const available = options.find(option => option.attributes('disabled') === undefined)
     await available.trigger('click')
     expect(store.aiGhostModel).not.toBe(id)
     expect(catalog.models.find(model => model.id === store.aiGhostModel)?.hidden).not.toBe(true)
+
+    // Re-opening after choosing a current model no longer shows the retired model.
+    await wrapper.get('.ghost-picker-trigger').trigger('click')
+    const refreshed = wrapper.findAll('.ghost-picker-option')
+    expect(refreshed).toHaveLength(6)
+    expect(refreshed.some(option => option.get('.ghost-option-name').text() === label)).toBe(false)
+    expect(refreshed.some(option => option.text().includes('Saved'))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('lets users select the AI rewrite model from Settings and shows an active saved old model until replaced', async () => {
+    getModelRegistry.mockResolvedValue(catalog)
+    getAiKeyStatus.mockResolvedValue(statuses({ openai: { configured: true } }))
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const store = useSettingsStore()
+    store.set('aiInlineModel', 'gpt-6.1-sol')
+
+    const wrapper = mount(AISection, { global: { plugins: [pinia] } })
+    await flushPromises()
+
+    const trigger = wrapper.get('[data-inline-model-picker] .picker-trigger')
+    expect(trigger.text()).toContain('GPT-6.1 Sol')
+
+    await trigger.trigger('click')
+    const options = wrapper.findAll('[data-inline-model-picker] .picker-option')
+    expect(options[0].text()).toContain('GPT-6.1 Sol')
+    expect(options[0].text()).toContain('Saved')
+    expect(options).toHaveLength(14)
+
+    const nextOption = options.find(option => option.text().includes('Gemini 4 Hydrogen'))
+    await nextOption.trigger('click')
+    await nextTick()
+    expect(store.aiInlineModel).toBe('gemini-4-hydrogen')
+
+    await trigger.trigger('click')
+    const refreshed = wrapper.findAll('[data-inline-model-picker] .picker-option')
+    expect(refreshed).toHaveLength(13)
+    expect(refreshed.some(option => option.text().includes('GPT-6.1 Sol'))).toBe(false)
     wrapper.unmount()
   })
 
@@ -325,9 +385,12 @@ describe('AISection', () => {
 
     const rewriteToggle = wrapper.findAll('.toggle-switch')[1]
     expect(store.aiInlineRewrite).toBe(true)
+    expect(wrapper.find('[data-inline-model-picker]').exists()).toBe(true)
     await rewriteToggle.trigger('click')
     expect(store.aiInlineRewrite).toBe(false)
+    expect(wrapper.find('[data-inline-model-picker]').exists()).toBe(false)
     await rewriteToggle.trigger('click')
     expect(store.aiInlineRewrite).toBe(true)
+    expect(wrapper.find('[data-inline-model-picker]').exists()).toBe(true)
   })
 })

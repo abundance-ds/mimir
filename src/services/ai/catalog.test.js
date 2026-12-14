@@ -22,8 +22,8 @@ afterEach(() => vi.restoreAllMocks())
 describe('embedded AI catalog', () => {
   it.each([
     ['anthropic', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
-    ['google', 'gemini-flash-latest', 'gemini-flash-lite-latest'],
-    ['openai', 'gpt-6.1-sol', 'gpt-6-luna'],
+    ['google', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    ['openai', 'gpt-6.2-sol', 'gpt-6-luna'],
   ])('selects %s defaults when only that provider has a key', (provider, inline, ghost) => {
     const keys = [{ provider, configured: true }]
     expect(resolveConcreteModel(registry, keys, 'auto', 'rewrite')?.id).toBe(inline)
@@ -31,13 +31,31 @@ describe('embedded AI catalog', () => {
     expect(ghostModels(registry).find(model => model.provider === provider)?.id).toBe(ghost)
   })
 
-  it('keeps fixed Google choices beside the moving aliases', () => {
-    const keys = [{ provider: 'google', configured: true }]
-    for (const id of ['gemini-3.8-flash', 'gemini-3.5-flash-lite']) {
-      expect(resolveConcreteModel(registry, keys, id, 'rewrite')?.id).toBe(id)
-    }
-    expect(ghostModels(registry).filter(model => model.provider === 'google').map(model => model.id))
-      .toEqual(['gemini-flash-lite-latest', 'gemini-3.5-flash-lite'])
+  it('offers the expected visible Rewrite and Ghost model lineups', () => {
+    const keys = ['anthropic', 'google', 'openai'].map(provider => ({ provider, configured: true }))
+    expect(modelMenuItems(registry, keys).map(model => model.id)).toEqual([
+      'claude-fable-5-2',
+      'claude-opus-5-5',
+      'claude-sonnet-5-5',
+      'claude-haiku-5-5',
+      'gemini-4-carbon',
+      'gemini-4-neon',
+      'gemini-4-hydrogen',
+      'gemini-3.8-flash',
+      'gemini-3.5-flash-lite',
+      'gpt-6.3-astra',
+      'gpt-6.2-sol',
+      'gpt-6.1-terra',
+      'gpt-6-luna',
+    ])
+    expect(ghostModels(registry).map(model => model.id)).toEqual([
+      'claude-haiku-5-5',
+      'gemini-3.5-flash-lite',
+      'gpt-6-luna',
+      'claude-sonnet-5-5',
+      'gemini-4-hydrogen',
+      'gpt-6.1-terra',
+    ])
   })
 
   it('resolves all saved model IDs before creating an SDK model', () => {
@@ -98,10 +116,10 @@ describe('embedded AI catalog', () => {
     const body = JSON.parse(init.body)
     if (model.provider === 'google') {
       expect(url).toContain(`/models/${model.model}:streamGenerateContent`)
-      expect(body.generationConfig.maxOutputTokens).toBe(model.id === 'gemini-4-argon' ? 32768 : 2000)
+      expect(body.generationConfig.maxOutputTokens).toBe(model.minOutputTokens || 2000)
       expect(body.generationConfig.thinkingConfig.thinkingLevel).toBe(model.control.default)
       expect(body.tools[0].functionDeclarations.map(tool => tool.name)).toContain('suggest_edit')
-      if (model.id === 'gemini-4-argon') expect(body.generationConfig).not.toHaveProperty('temperature')
+      if (model.capabilities.temperature === false) expect(body.generationConfig).not.toHaveProperty('temperature')
     } else {
       expect(body.model).toBe(model.model)
       expect(body.tools.map(tool => tool.name)).toContain('suggest_edit')

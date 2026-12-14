@@ -56,10 +56,10 @@ const ModelPickerStub = defineComponent({
 function registry() {
   return {
     models: [
-      { id: 'cheap', provider: 'openai', capabilities: { streaming: true, tools: true } },
-      { id: 'best-rewrite', provider: 'anthropic', capabilities: { streaming: true, tools: true } },
+      { id: 'cheap', provider: 'openai', displayName: 'Cheap', capabilities: { streaming: true, tools: true } },
+      { id: 'claude-sonnet-5-5', provider: 'anthropic', displayName: 'Claude Sonnet 5.5', capabilities: { streaming: true, tools: true } },
     ],
-    defaults: { rewrite: ['best-rewrite', 'cheap'] },
+    defaults: { rewrite: ['claude-sonnet-5-5', 'cheap'] },
   }
 }
 
@@ -102,19 +102,50 @@ describe('InlineAI', () => {
     mocks.sendError = null
   })
 
-  it('keeps Auto stored while resolving the registry rewrite default per request', async () => {
+  it('uses the explicit default model without storing auto', async () => {
     const wrapper = render()
     const settings = useSettingsStore()
     await flushPromises()
 
-    expect(settings.aiInlineModel).toBe('auto')
-    expect(wrapper.get('[data-model-picker]').attributes('data-model-id')).toBe('best-rewrite')
+    expect(settings.aiInlineModel).toBe('claude-sonnet-5-5')
+    expect(wrapper.get('[data-model-picker]').attributes('data-model-id')).toBe('claude-sonnet-5-5')
     expect(wrapper.get('[data-inline-ai-scope]').text()).toBe('3 words')
 
     await enterInstruction(wrapper)
     expect(mocks.chats[0].sendMessage).toHaveBeenCalledWith({ text: 'Make this clearer' })
-    expect(mocks.getConfig().modelId).toBe('best-rewrite')
-    expect(settings.aiInlineModel).toBe('auto')
+    expect(mocks.getConfig().modelId).toBe('claude-sonnet-5-5')
+    expect(settings.aiInlineModel).toBe('claude-sonnet-5-5')
+  })
+
+  it('migrates legacy saved auto once to a concrete model for the configured provider', async () => {
+    mocks.statuses = [
+      { provider: 'openai', configured: true },
+      { provider: 'anthropic', configured: false },
+    ]
+    const wrapper = render()
+    const settings = useSettingsStore()
+    settings.set('aiInlineModel', 'auto')
+    await flushPromises()
+
+    expect(settings.aiInlineModel).toBe('cheap')
+    expect(wrapper.get('[data-model-picker]').attributes('data-model-id')).toBe('cheap')
+    wrapper.unmount()
+  })
+
+  it('keeps an explicit default when its provider has no key and another provider does', async () => {
+    mocks.statuses = [
+      { provider: 'openai', configured: true },
+      { provider: 'anthropic', configured: false },
+    ]
+    const wrapper = render()
+    const settings = useSettingsStore()
+    await flushPromises()
+
+    expect(settings.aiInlineModel).toBe('claude-sonnet-5-5')
+    expect(wrapper.text()).toContain('Anthropic API key is not configured.')
+    await wrapper.get('textarea').setValue('Rewrite')
+    expect(wrapper.get('button[type="submit"]').attributes()).toHaveProperty('disabled')
+    wrapper.unmount()
   })
 
   it('disables Send and presents a direct configuration action with no usable provider', async () => {
@@ -134,7 +165,7 @@ describe('InlineAI', () => {
     expect(mocks.chats).toHaveLength(0)
   })
 
-  it('accepts an old saved ID while the picker offers only current catalog IDs', async () => {
+  it('shows only the active saved old model beside current catalog choices until replaced', async () => {
     mocks.registry = catalog
     mocks.statuses = ['anthropic', 'google', 'openai'].map(provider => ({ provider, configured: true }))
     const wrapper = render({}, false)
@@ -145,7 +176,7 @@ describe('InlineAI', () => {
     const picker = wrapper.findComponent(ModelPicker)
     expect(picker.props('modelId')).toBe('gpt-5.4')
     expect(picker.props('selectedModel').displayName).toBe('GPT-5.4')
-    expect(picker.props('models').some(model => model.hidden || model.id === 'gpt-5.4')).toBe(false)
+    expect(picker.props('models').filter(model => model.hidden).map(model => model.id)).toEqual(['gpt-5.4'])
     expect(picker.get('.picker-label').text()).toBe('GPT-5.4')
     await enterInstruction(wrapper)
     expect(mocks.getConfig().modelId).toBe('gpt-5.4')
@@ -153,12 +184,20 @@ describe('InlineAI', () => {
 
     await picker.get('.picker-trigger').trigger('click')
     const options = picker.findAll('.picker-option')
-    expect(options.some(option => option.text() === 'GPT-5.4')).toBe(false)
-    const nextModel = catalog.models.find(model => model.id === 'gemini-flash-latest')
-    await options.find(option => option.text() === nextModel.displayName).trigger('click')
+    expect(options[0].text()).toContain('GPT-5.4')
+    expect(options[0].text()).toContain('Saved')
+    expect(options.some(option => option.text().includes('GPT-5.5'))).toBe(false)
+    expect(options.some(option => option.text().includes('Gemini Flash Latest'))).toBe(false)
+    const nextModel = catalog.models.find(model => model.id === 'gemini-4-hydrogen')
+    await options.find(option => option.text().includes(nextModel.displayName)).trigger('click')
     await nextTick()
-    expect(settings.aiInlineModel).toBe('gemini-flash-latest')
-    expect(mocks.getConfig().modelId).toBe('gemini-flash-latest')
+    expect(settings.aiInlineModel).toBe('gemini-4-hydrogen')
+    expect(mocks.getConfig().modelId).toBe('gemini-4-hydrogen')
+
+    // Re-opening after choosing a current model no longer shows the retired model.
+    await picker.get('.picker-trigger').trigger('click')
+    const refreshed = picker.findAll('.picker-option')
+    expect(refreshed.some(option => option.text().includes('GPT-5.4'))).toBe(false)
     wrapper.unmount()
   })
 

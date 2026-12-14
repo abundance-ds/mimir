@@ -413,6 +413,38 @@ mod tests {
     }
 
     #[test]
+    fn version_eleven_upgrade_hides_superseded_models_without_changing_identity() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("models.json");
+        let mut previous = parse_default_registry().unwrap();
+        previous.version = 11;
+        let superseded = [
+            "claude-fable-5-1",
+            "gemini-4-argon",
+            "gemini-flash-latest",
+            "gemini-flash-lite-latest",
+            "gpt-6-astra",
+            "gpt-6.1-sol",
+        ];
+        for id in superseded {
+            previous
+                .models
+                .iter_mut()
+                .find(|model| model.id == id)
+                .unwrap()
+                .hidden = false;
+        }
+        write_json_atomic(&path, &previous).unwrap();
+
+        let loaded = load_registry_at(&path).unwrap();
+        for id in superseded {
+            let resolved = resolve_model(&loaded, "rewrite", Some(id)).unwrap();
+            assert_eq!(resolved.model, id);
+            assert!(resolved.hidden);
+        }
+    }
+
+    #[test]
     fn version_nine_upgrade_hides_chat_latest_without_changing_its_identity() {
         let directory = tempdir().unwrap();
         let path = directory.path().join("models.json");

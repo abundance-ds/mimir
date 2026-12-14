@@ -383,10 +383,10 @@ function iconFor(row) {
 
 function flagsPlaceholder(row) {
   return {
-    codex: '--model gpt-5 --full-auto',
+    codex: '--model gpt-6.2-sol --full-auto',
     claude: '--dangerously-skip-permissions --verbose',
-    pi: '--model openai/gpt-5',
-    gemini: '--model gemini-2.5-pro',
+    pi: '--model openai/gpt-6.2-sol',
+    gemini: '--model gemini-4-hydrogen',
     antigravity: '--effort high',
   }[row.agentId] || '--flag value'
 }

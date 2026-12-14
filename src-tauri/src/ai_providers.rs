@@ -406,11 +406,15 @@ fn selected_control_option<'a>(
     model: &'a AiModelConfig,
 ) -> Option<(&'a str, &'a crate::ai_models::AiModelControlOption)> {
     let control = model.control.as_ref()?;
-    let requested = request_control_id(request).unwrap_or(control.default.as_str());
-    let option = control
-        .options
-        .iter()
-        .find(|option| option.id == requested)
+    let option = request_control_id(request)
+        .and_then(|requested| control.options.iter().find(|option| option.id == requested))
+        .or_else(|| {
+            if request.feature == "ghost" {
+                lowest_control_option(&control.options)
+            } else {
+                None
+            }
+        })
         .or_else(|| {
             control
                 .options
@@ -419,6 +423,17 @@ fn selected_control_option<'a>(
         })
         .or_else(|| control.options.first())?;
     Some((control.kind.as_str(), option))
+}
+
+fn lowest_control_option(
+    options: &[crate::ai_models::AiModelControlOption],
+) -> Option<&crate::ai_models::AiModelControlOption> {
+    for preferred in ["none", "minimal", "low"] {
+        if let Some(option) = options.iter().find(|option| option.id == preferred) {
+            return Some(option);
+        }
+    }
+    options.first()
 }
 
 fn request_control_id(request: &AiGenerateRequest) -> Option<&str> {
@@ -552,22 +567,28 @@ mod tests {
             let built =
                 build_provider_request(&req, &model, &registry.providers[&model.provider], "KEY")
                     .unwrap();
-            match model.provider.as_str() {
-                "anthropic" => {
+            match model.id.as_str() {
+                "claude-haiku-5-5" => {
                     assert_eq!(built.body["model"], "claude-haiku-5-5");
                     assert_eq!(built.body["max_tokens"], 700);
                     assert_eq!(built.body["thinking"]["type"], "disabled");
-                    // Current Haiku rejects temperature even with thinking disabled.
                     assert!(built.body.get("temperature").is_none());
                 }
-                "openai" => {
-                    assert_eq!(built.body["model"], "gpt-6-luna");
+                "claude-sonnet-5-5" => {
+                    assert_eq!(built.body["model"], "claude-sonnet-5-5");
+                    assert_eq!(built.body["max_tokens"], 700);
+                    assert_eq!(built.body["thinking"]["type"], "adaptive");
+                    assert_eq!(built.body["output_config"]["effort"], "low");
+                    assert!(built.body.get("temperature").is_none());
+                }
+                "gpt-6-luna" | "gpt-6.1-terra" => {
+                    assert_eq!(built.body["model"], model.id);
                     assert_eq!(built.body["max_output_tokens"], 700);
                     assert_eq!(built.body["reasoning"]["effort"], "none");
                     assert_eq!(built.body["text"]["format"]["type"], "json_object");
                 }
-                "google" => {
-                    assert!(built.url.contains(&format!("/{}:generateContent", id)));
+                "gemini-3.5-flash-lite" => {
+                    assert!(built.url.contains("/gemini-3.5-flash-lite:generateContent"));
                     assert_eq!(built.body["generationConfig"]["maxOutputTokens"], 700);
                     assert_eq!(
                         built.body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
@@ -578,7 +599,20 @@ mod tests {
                         "application/json"
                     );
                 }
-                provider => panic!("Unexpected ghost provider: {provider}"),
+                "gemini-4-hydrogen" => {
+                    assert!(built.url.contains("/gemini-4-hydrogen:generateContent"));
+                    assert_eq!(built.body["generationConfig"]["maxOutputTokens"], 32768);
+                    assert_eq!(
+                        built.body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+                        "low"
+                    );
+                    assert!(built.body["generationConfig"].get("temperature").is_none());
+                    assert_eq!(
+                        built.body["generationConfig"]["responseMimeType"],
+                        "application/json"
+                    );
+                }
+                other => panic!("Unexpected ghost model: {other}"),
             }
         }
     }
@@ -617,7 +651,7 @@ mod tests {
                             built.body["generationConfig"]["thinkingConfig"]["thinkingLevel"],
                             option.id
                         );
-                        if model.id == "gemini-4-argon" {
+                        if model.min_output_tokens.is_some() {
                             assert_eq!(built.body["generationConfig"]["maxOutputTokens"], 32768);
                             assert!(built.body["generationConfig"].get("temperature").is_none());
                         }

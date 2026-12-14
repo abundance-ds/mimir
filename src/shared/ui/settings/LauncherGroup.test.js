@@ -111,7 +111,7 @@ describe('LauncherGroup', () => {
     const open = render({ rows: [makeRow()], openId: 'k-codex' })
     expect(open.get('[aria-controls="launcher-details-k-codex"]').attributes('aria-expanded')).toBe('true')
     expect(open.get('[data-launcher-customize="codex"]').text()).toBe('Close')
-    expect(open.get('[data-launcher-args]').attributes('placeholder')).toBe('--model gpt-5 --full-auto')
+    expect(open.get('[data-launcher-args]').attributes('placeholder')).toBe('--model gpt-6.2-sol --full-auto')
   })
 
   it('edits flags and working directory directly on the row model', async () => {

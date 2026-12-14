@@ -1,5 +1,5 @@
 {
-  "version": 11,
+  "version": 12,
   "providers": {
     "anthropic": {
       "url": "https://api.anthropic.com/v1/messages",
@@ -15,11 +15,11 @@
     }
   },
   "defaults": {
-    "chat": ["claude-sonnet-5-5", "gemini-flash-latest", "gpt-6.1-sol"],
-    "agent": ["claude-sonnet-5-5", "gemini-flash-latest", "gpt-6.1-sol"],
-    "rewrite": ["claude-sonnet-5-5", "gemini-flash-latest", "gpt-6.1-sol"],
-    "ghost": ["claude-haiku-5-5", "gemini-flash-lite-latest", "gpt-6-luna", "gemini-3.5-flash-lite"],
-    "extract": ["claude-haiku-5-5", "gemini-flash-lite-latest", "gpt-6-luna"]
+    "chat": ["claude-sonnet-5-5", "gemini-4-hydrogen", "gpt-6.2-sol"],
+    "agent": ["claude-sonnet-5-5", "gemini-4-hydrogen", "gpt-6.2-sol"],
+    "rewrite": ["claude-sonnet-5-5", "gemini-4-hydrogen", "gpt-6.2-sol"],
+    "ghost": ["claude-haiku-5-5", "gemini-3.5-flash-lite", "gpt-6-luna", "claude-sonnet-5-5", "gemini-4-hydrogen", "gpt-6.1-terra"],
+    "extract": ["claude-haiku-5-5", "gemini-3.5-flash-lite", "gpt-6-luna"]
   },
   "legacyIds": {
     "claude-sonnet": "claude-sonnet-4-6",
@@ -29,15 +29,15 @@
   },
   "models": [
     {
-      "id": "claude-fable-5-1",
-      "name": "Claude Fable 5.1",
-      "displayName": "Claude Fable 5.1",
+      "id": "claude-fable-5-2",
+      "name": "Claude Fable 5.2",
+      "displayName": "Claude Fable 5.2",
       "providerLabel": "Anthropic",
       "provider": "anthropic",
-      "model": "claude-fable-5-1",
+      "model": "claude-fable-5-2",
       "contextWindow": 1000000,
       "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true, "temperature": false },
-      "pricing": { "inputPerMillion": 10, "cacheReadInputPerMillion": 0.25, "cacheWriteInputPerMillion": 12.5, "outputPerMillion": 50 },
+      "pricing": { "inputPerMillion": 8, "cacheReadInputPerMillion": 0.2, "cacheWriteInputPerMillion": 10, "outputPerMillion": 40 },
       "control": {
         "kind": "effort",
         "label": "Effort",
@@ -78,6 +78,7 @@
       "id": "claude-sonnet-5-5",
       "name": "Claude Sonnet 5.5",
       "displayName": "Claude Sonnet 5.5",
+      "shortLabel": "Sonnet 5.5",
       "providerLabel": "Anthropic",
       "provider": "anthropic",
       "model": "claude-sonnet-5-5",
@@ -123,16 +124,16 @@
       }
     },
     {
-      "id": "gemini-4-argon",
-      "name": "Gemini 4 Argon",
-      "displayName": "Gemini 4 Argon",
+      "id": "gemini-4-carbon",
+      "name": "Gemini 4 Carbon",
+      "displayName": "Gemini 4 Carbon",
       "providerLabel": "Google",
       "provider": "google",
-      "model": "gemini-4-argon",
+      "model": "gemini-4-carbon",
       "contextWindow": 1048576,
       "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true, "temperature": false },
       "minOutputTokens": 32768,
-      "pricing": { "inputPerMillion": 2, "cacheReadInputPerMillion": 0.1, "cacheWriteInputPerMillion": 0, "outputPerMillion": 10 },
+      "pricing": { "inputPerMillion": 4, "cacheReadInputPerMillion": 0.2, "cacheWriteInputPerMillion": 0, "outputPerMillion": 20 },
       "control": {
         "kind": "thinking",
         "label": "Thinking",
@@ -145,15 +146,39 @@
       }
     },
     {
-      "id": "gemini-flash-latest",
-      "name": "Gemini Flash Latest",
-      "displayName": "Gemini Flash Latest",
+      "id": "gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "displayName": "Gemini 4 Neon",
       "providerLabel": "Google",
       "provider": "google",
-      "model": "gemini-flash-latest",
+      "model": "gemini-4-neon",
       "contextWindow": 1048576,
-      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true },
-      "pricing": { "inputPerMillion": 0.75, "cacheReadInputPerMillion": 0.075, "cacheWriteInputPerMillion": 0, "outputPerMillion": 3.75 },
+      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true, "temperature": false },
+      "minOutputTokens": 32768,
+      "pricing": { "inputPerMillion": 3, "cacheReadInputPerMillion": 0.15, "cacheWriteInputPerMillion": 0, "outputPerMillion": 15 },
+      "control": {
+        "kind": "thinking",
+        "label": "Thinking",
+        "default": "medium",
+        "options": [
+          { "id": "low", "label": "Low" },
+          { "id": "medium", "label": "Medium" },
+          { "id": "high", "label": "High" }
+        ]
+      }
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen",
+      "displayName": "Gemini 4 Hydrogen",
+      "shortLabel": "Gemini 4 Hydrogen",
+      "providerLabel": "Google",
+      "provider": "google",
+      "model": "gemini-4-hydrogen",
+      "contextWindow": 1048576,
+      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true, "temperature": false },
+      "minOutputTokens": 32768,
+      "pricing": { "inputPerMillion": 1.5, "cacheReadInputPerMillion": 0.075, "cacheWriteInputPerMillion": 0, "outputPerMillion": 7.5 },
       "control": {
         "kind": "thinking",
         "label": "Thinking",
@@ -187,29 +212,6 @@
       }
     },
     {
-      "id": "gemini-flash-lite-latest",
-      "name": "Gemini Flash-Lite Latest",
-      "displayName": "Gemini Flash-Lite Latest",
-      "providerLabel": "Google",
-      "provider": "google",
-      "model": "gemini-flash-lite-latest",
-      "contextWindow": 1048576,
-      "shortLabel": "Flash-Lite Latest",
-      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true },
-      "pricing": { "inputPerMillion": 0.3, "cacheReadInputPerMillion": 0.03, "cacheWriteInputPerMillion": 0, "outputPerMillion": 2.5 },
-      "control": {
-        "kind": "thinking",
-        "label": "Thinking",
-        "default": "minimal",
-        "options": [
-          { "id": "minimal", "label": "Minimal" },
-          { "id": "low", "label": "Low" },
-          { "id": "medium", "label": "Medium" },
-          { "id": "high", "label": "High" }
-        ]
-      }
-    },
-    {
       "id": "gemini-3.5-flash-lite",
       "name": "Gemini 3.5 Flash-Lite",
       "displayName": "Gemini 3.5 Flash-Lite",
@@ -233,15 +235,15 @@
       }
     },
     {
-      "id": "gpt-6-astra",
-      "name": "GPT-6 Astra",
-      "displayName": "GPT-6 Astra",
+      "id": "gpt-6.3-astra",
+      "name": "GPT-6.3 Astra",
+      "displayName": "GPT-6.3 Astra",
       "providerLabel": "OpenAI",
       "provider": "openai",
-      "model": "gpt-6-astra",
+      "model": "gpt-6.3-astra",
       "contextWindow": 1050000,
       "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true },
-      "pricing": { "inputPerMillion": 10, "cacheReadInputPerMillion": 1, "cacheWriteInputPerMillion": 12.5, "outputPerMillion": 50 },
+      "pricing": { "inputPerMillion": 8, "cacheReadInputPerMillion": 0.4, "cacheWriteInputPerMillion": 10, "outputPerMillion": 40 },
       "control": {
         "kind": "effort",
         "label": "Effort",
@@ -256,12 +258,12 @@
       }
     },
     {
-      "id": "gpt-6.1-sol",
-      "name": "GPT-6.1 Sol",
-      "displayName": "GPT-6.1 Sol",
+      "id": "gpt-6.2-sol",
+      "name": "GPT-6.2 Sol",
+      "displayName": "GPT-6.2 Sol",
       "providerLabel": "OpenAI",
       "provider": "openai",
-      "model": "gpt-6.1-sol",
+      "model": "gpt-6.2-sol",
       "contextWindow": 1050000,
       "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true },
       "pricing": { "inputPerMillion": 2, "cacheReadInputPerMillion": 0.1, "cacheWriteInputPerMillion": 2.5, "outputPerMillion": 10 },
@@ -282,6 +284,7 @@
       "id": "gpt-6.1-terra",
       "name": "GPT-6.1 Terra",
       "displayName": "GPT-6.1 Terra",
+      "shortLabel": "GPT-6.1 Terra",
       "providerLabel": "OpenAI",
       "provider": "openai",
       "model": "gpt-6.1-terra",
@@ -319,6 +322,147 @@
         "default": "none",
         "options": [
           { "id": "none", "label": "None" },
+          { "id": "low", "label": "Low" },
+          { "id": "medium", "label": "Medium" },
+          { "id": "high", "label": "High" },
+          { "id": "xhigh", "label": "XHigh" },
+          { "id": "max", "label": "Max" }
+        ]
+      }
+    },
+    {
+      "id": "claude-fable-5-1",
+      "hidden": true,
+      "name": "Claude Fable 5.1",
+      "displayName": "Claude Fable 5.1",
+      "providerLabel": "Anthropic",
+      "provider": "anthropic",
+      "model": "claude-fable-5-1",
+      "contextWindow": 1000000,
+      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true, "temperature": false },
+      "pricing": { "inputPerMillion": 10, "cacheReadInputPerMillion": 0.25, "cacheWriteInputPerMillion": 12.5, "outputPerMillion": 50 },
+      "control": {
+        "kind": "effort",
+        "label": "Effort",
+        "default": "high",
+        "options": [
+          { "id": "low", "label": "Low" },
+          { "id": "medium", "label": "Medium" },
+          { "id": "high", "label": "High" },
+          { "id": "xhigh", "label": "XHigh" },
+          { "id": "max", "label": "Max" }
+        ]
+      }
+    },
+    {
+      "id": "gemini-4-argon",
+      "hidden": true,
+      "name": "Gemini 4 Argon",
+      "displayName": "Gemini 4 Argon",
+      "providerLabel": "Google",
+      "provider": "google",
+      "model": "gemini-4-argon",
+      "contextWindow": 1048576,
+      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true, "temperature": false },
+      "minOutputTokens": 32768,
+      "pricing": { "inputPerMillion": 4, "cacheReadInputPerMillion": 0.2, "cacheWriteInputPerMillion": 0, "outputPerMillion": 20 },
+      "control": {
+        "kind": "thinking",
+        "label": "Thinking",
+        "default": "medium",
+        "options": [
+          { "id": "low", "label": "Low" },
+          { "id": "medium", "label": "Medium" },
+          { "id": "high", "label": "High" }
+        ]
+      }
+    },
+    {
+      "id": "gemini-flash-latest",
+      "hidden": true,
+      "name": "Gemini Flash Latest",
+      "displayName": "Gemini Flash Latest",
+      "providerLabel": "Google",
+      "provider": "google",
+      "model": "gemini-flash-latest",
+      "contextWindow": 1048576,
+      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true },
+      "pricing": { "inputPerMillion": 0.75, "cacheReadInputPerMillion": 0.075, "cacheWriteInputPerMillion": 0, "outputPerMillion": 3.75 },
+      "control": {
+        "kind": "thinking",
+        "label": "Thinking",
+        "default": "medium",
+        "options": [
+          { "id": "low", "label": "Low" },
+          { "id": "medium", "label": "Medium" },
+          { "id": "high", "label": "High" }
+        ]
+      }
+    },
+    {
+      "id": "gemini-flash-lite-latest",
+      "hidden": true,
+      "name": "Gemini Flash-Lite Latest",
+      "displayName": "Gemini Flash-Lite Latest",
+      "providerLabel": "Google",
+      "provider": "google",
+      "model": "gemini-flash-lite-latest",
+      "contextWindow": 1048576,
+      "shortLabel": "Flash-Lite Latest",
+      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true },
+      "pricing": { "inputPerMillion": 0.3, "cacheReadInputPerMillion": 0.03, "cacheWriteInputPerMillion": 0, "outputPerMillion": 2.5 },
+      "control": {
+        "kind": "thinking",
+        "label": "Thinking",
+        "default": "minimal",
+        "options": [
+          { "id": "minimal", "label": "Minimal" },
+          { "id": "low", "label": "Low" },
+          { "id": "medium", "label": "Medium" },
+          { "id": "high", "label": "High" }
+        ]
+      }
+    },
+    {
+      "id": "gpt-6-astra",
+      "hidden": true,
+      "name": "GPT-6 Astra",
+      "displayName": "GPT-6 Astra",
+      "providerLabel": "OpenAI",
+      "provider": "openai",
+      "model": "gpt-6-astra",
+      "contextWindow": 1050000,
+      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true },
+      "pricing": { "inputPerMillion": 10, "cacheReadInputPerMillion": 1, "cacheWriteInputPerMillion": 12.5, "outputPerMillion": 50 },
+      "control": {
+        "kind": "effort",
+        "label": "Effort",
+        "default": "medium",
+        "options": [
+          { "id": "low", "label": "Low" },
+          { "id": "medium", "label": "Medium" },
+          { "id": "high", "label": "High" },
+          { "id": "xhigh", "label": "XHigh" },
+          { "id": "max", "label": "Max" }
+        ]
+      }
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "hidden": true,
+      "name": "GPT-6.1 Sol",
+      "displayName": "GPT-6.1 Sol",
+      "providerLabel": "OpenAI",
+      "provider": "openai",
+      "model": "gpt-6.1-sol",
+      "contextWindow": 1050000,
+      "capabilities": { "text": true, "json": true, "streaming": true, "reasoning": true, "tools": true, "promptCaching": true, "vision": true },
+      "pricing": { "inputPerMillion": 2, "cacheReadInputPerMillion": 0.1, "cacheWriteInputPerMillion": 2.5, "outputPerMillion": 10 },
+      "control": {
+        "kind": "effort",
+        "label": "Effort",
+        "default": "medium",
+        "options": [
           { "id": "low", "label": "Low" },
           { "id": "medium", "label": "Medium" },
           { "id": "high", "label": "High" },

@@ -100,7 +100,14 @@ import { Chat } from '@ai-sdk/vue'
 import { lastAssistantMessageIsCompleteWithToolCalls } from 'ai'
 import { useSettingsStore } from '../../../stores/settings.js'
 import { getModelRegistry, getAiKeyStatus } from '../../../services/ai/client.js'
-import { findModel, modelMenuItems, resolveConcreteModel } from '../../../services/ai/modelControls.js'
+import {
+  findModel,
+  isLegacyAutoModel,
+  modelMenuItems,
+  providerDisplayName,
+  resolveConcreteModel,
+  resolveLegacyAutoModel,
+} from '../../../services/ai/modelControls.js'
 import { createInlineAITransport, buildInlineSystemPrompt } from '../../../services/ai/inlineTransport.js'
 import ModelPicker from '../../../shared/ui/ModelPicker.vue'
 import { inlineAIKeyAction } from './inlineAIKeys.js'
@@ -127,7 +134,6 @@ const props = defineProps({
 const emit = defineEmits(['apply', 'activate-diff', 'deactivate-diff', 'close', 'configure-models', 'accept-review'])
 
 const inputRef = ref(null)
-const modelList = ref([])
 const pendingEdit = ref(null)
 const toolStatus = ref('')
 let lastInstruction = ''
@@ -142,26 +148,42 @@ const input = ref('')
 let chatInstance = null
 const _chatVersion = ref(0)
 
+const effectiveModelId = computed(() => (
+  isLegacyAutoModel(settings.aiInlineModel)
+    ? (resolveLegacyAutoModel(registry.value, keyStatuses.value, 'rewrite')?.id || '')
+    : settings.aiInlineModel
+))
+
+const modelList = computed(() => (
+  registry.value ? modelMenuItems(registry.value, keyStatuses.value, effectiveModelId.value) : []
+))
+
+const selectedModel = computed(() => findModel(registry.value, effectiveModelId.value))
+
 const resolvedModel = computed(() => resolveConcreteModel(
   registry.value,
   keyStatuses.value,
-  settings.aiInlineModel,
+  effectiveModelId.value,
   'rewrite',
 ))
 
 const currentModelId = computed(() => (
-  resolvedModel.value?.id || settings.aiInlineModel || 'auto'
+  selectedModel.value?.id || effectiveModelId.value || ''
 ))
-
-const selectedModel = computed(() => findModel(registry.value, settings.aiInlineModel) || resolvedModel.value)
 
 const modelStateMessage = computed(() => {
   if (!modelsReady.value) return modelLoadError.value || 'Loading configured AI models…'
   if (modelLoadError.value) return modelLoadError.value
-  if (settings.aiInlineModel && settings.aiInlineModel !== 'auto' && !selectedModel.value) {
+  if (effectiveModelId.value && !selectedModel.value) {
     return 'The saved model is not available. Select another model.'
   }
-  if (!resolvedModel.value) return 'Configure an AI provider key to use inline rewrite.'
+  if (!resolvedModel.value) {
+    const hasAnyKey = keyStatuses.value.some((status) => status.configured)
+    if (hasAnyKey && selectedModel.value) {
+      return `${providerDisplayName(selectedModel.value)} API key is not configured. Add a key or select another model.`
+    }
+    return 'Configure an AI provider key to use inline rewrite.'
+  }
   return ''
 })
 
@@ -395,7 +417,10 @@ async function loadModels() {
     const [reg, statuses] = await Promise.all([getModelRegistry(), getAiKeyStatus()])
     registry.value = reg
     keyStatuses.value = statuses
-    modelList.value = modelMenuItems(reg, statuses)
+    if (isLegacyAutoModel(settings.aiInlineModel)) {
+      const migrated = resolveLegacyAutoModel(reg, statuses, 'rewrite')
+      if (migrated) settings.set('aiInlineModel', migrated.id)
+    }
   } catch (error) {
     modelLoadError.value = `AI models could not be loaded: ${error?.message || error}`
   } finally {

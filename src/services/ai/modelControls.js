@@ -37,19 +37,72 @@ export function providerConfigured(keyStatuses, provider) {
   return Boolean(status?.configured)
 }
 
+export function isLegacyAutoModel(modelId) {
+  return !modelId || String(modelId).trim() === '' || modelId === 'auto'
+}
+
+export function resolveLegacyAutoModel(registry, keyStatuses, feature = 'chat') {
+  if (feature === 'ghost') {
+    return resolveGhostDefault(registry, keyStatuses) || resolveFeatureDefault(registry, 'ghost')
+  }
+  return resolveDefaultModel(registry, keyStatuses, feature) || resolveFeatureDefault(registry, feature)
+}
+
 export function normalizeModelId(modelId, registry) {
-  if (!modelId || modelId === 'auto') return null
+  if (isLegacyAutoModel(modelId)) return null
   if (registry?.models?.some((model) => model.id === modelId)) return modelId
   const legacyIds = registry?.legacyIds || {}
   return legacyIds[modelId] || modelId
 }
 
-export function modelMenuItems(registry, keyStatuses) {
-  const models = chatModels(registry)
-  return models.map((model) => ({
+function findSavedOnlyModel(registry, visibleModels, currentModelId) {
+  if (isLegacyAutoModel(currentModelId)) return null
+  const model = findModel(registry, currentModelId)
+  if (!model) return null
+  if (visibleModels.some((item) => item.id === model.id)) return null
+  return model
+}
+
+export function modelMenuItems(registry, keyStatuses, currentModelId = null) {
+  const visible = chatModels(registry)
+  const items = visible.map((model) => ({
     ...model,
     disabled: !providerConfigured(keyStatuses, model.provider),
   }))
+  const saved = findSavedOnlyModel(registry, visible, currentModelId)
+  if (saved) {
+    items.unshift({
+      ...saved,
+      savedOnly: true,
+      disabled: !providerConfigured(keyStatuses, saved.provider),
+    })
+  }
+  return items
+}
+
+export function ghostMenuItems(registry, keyStatuses, currentModelId = null) {
+  const visible = ghostModels(registry)
+  const providerOrder = ['anthropic', 'google', 'openai']
+  const grouped = providerOrder.flatMap((provider) =>
+    visible.filter((model) => model.provider === provider),
+  )
+  const other = visible.filter((model) => !providerOrder.includes(model.provider))
+  const ordered = [...grouped, ...other]
+  const items = ordered.map((model) => ({
+    ...model,
+    shortLabel: model.shortLabel || modelDisplayName(model),
+    disabled: !providerConfigured(keyStatuses, model.provider),
+  }))
+  const saved = findSavedOnlyModel(registry, ordered, currentModelId)
+  if (saved) {
+    items.unshift({
+      ...saved,
+      shortLabel: saved.shortLabel || modelDisplayName(saved),
+      savedOnly: true,
+      disabled: !providerConfigured(keyStatuses, saved.provider),
+    })
+  }
+  return items
 }
 
 export function resolveDefaultModel(registry, keyStatuses, feature = 'chat') {

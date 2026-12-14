@@ -2,7 +2,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // Mock generateAiText before importing the module under test
 const mockGenerateAiText = vi.fn()
-const settings = { aiGhostModel: 'auto' }
+const settings = {
+  aiGhostModel: 'claude-haiku-5-5',
+  set(key, value) {
+    this[key] = value
+  },
+}
 
 vi.mock('./client', () => ({
   generateAiText: (...args) => mockGenerateAiText(...args),
@@ -17,7 +22,7 @@ const { requestGhostSuggestions } = await import('./ghost.js')
 describe('requestGhostSuggestions', () => {
   beforeEach(() => {
     mockGenerateAiText.mockReset()
-    settings.aiGhostModel = 'auto'
+    settings.aiGhostModel = 'claude-haiku-5-5'
   })
 
   it('sends the saved model ID unchanged', async () => {
@@ -26,6 +31,14 @@ describe('requestGhostSuggestions', () => {
     await requestGhostSuggestions({ before: 'Test', after: '' })
     expect(mockGenerateAiText).toHaveBeenCalledWith(expect.objectContaining({ modelId: 'gpt-5.4-nano' }))
     expect(settings.aiGhostModel).toBe('gpt-5.4-nano')
+  })
+
+  it('migrates legacy auto to the concrete model returned by native generation', async () => {
+    settings.aiGhostModel = 'auto'
+    mockGenerateAiText.mockResolvedValue({ modelId: 'gpt-6-luna', json: { suggestions: [' next'] } })
+    await requestGhostSuggestions({ before: 'Test', after: '' })
+    expect(mockGenerateAiText).toHaveBeenCalledWith(expect.objectContaining({ modelId: undefined }))
+    expect(settings.aiGhostModel).toBe('gpt-6-luna')
   })
 
   it.each([

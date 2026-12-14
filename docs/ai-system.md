@@ -12,21 +12,26 @@ stream consumption.
   Feature defaults (`chat`, `agent`, `rewrite`, `ghost`, `extract`) are ordered
   model lists. The catalog owns IDs, names, controls, and prices; do not copy
   the model inventory into documentation.
-- Google defaults use moving provider aliases beside fixed options.
-  Fixed choices still in the catalog stay fixed. Provider aliases must reach the API
-  unchanged; do not put them in `legacyIds`. Alias controls and cost estimates
-  require review when the provider changes the underlying model.
+- Current catalog choices use fixed provider model IDs so pickers always show
+  the exact model name and version. Earlier moving provider aliases remain
+  `hidden` in the catalog so saved settings still reach the API unchanged; do
+  not put them in `legacyIds`.
 - Keep Responses storage disabled for all OpenAI models. Current Claude IDs
   are fixed snapshots, even without a date suffix; do not invent latest aliases.
 - `~/.mimir/models.json` is migrated state. Refresh metadata without changing
   the provider or API model of an existing ID. Custom models survive. Bump the
   catalog version to migrate stored entries. Old built-in models use `hidden`
-  to remain available to saved settings while pickers offer current choices.
-- `auto` resolves the current feature default with a configured provider key
-  per request. Explicit choices keep their provider and report missing keys.
-- Explicit saved choices keep the exact API model until the user selects
-  another. Opening settings or changing keys must not rewrite that choice.
-  Unknown models and provider failures must not select another remote model.
+  to remain available to saved settings. Pickers offer current choices plus
+  the user's active saved `hidden` model until the user selects a current one.
+- Editor and Settings defaults are explicit concrete model IDs, never `auto`,
+  and pickers always show the concrete model name. Legacy saved `auto` settings
+  migrate once to a concrete model ID for the configured provider (or the
+  explicit default when no key exists). Native background features such as
+  Tracker may still resolve `auto` against configured provider keys.
+- Explicit saved choices keep their exact API model and provider until the user
+  selects another. Opening settings or changing keys must not rewrite that
+  choice. Unknown models and provider failures must not select another remote
+  model.
 - `legacyIds` supports historical app nicknames with their original targets;
   it must not map API model IDs to newer versions. Exact catalog IDs take
   priority. Read the older `legacy_ids` storage key, but send `legacyIds` to
@@ -34,6 +39,8 @@ stream consumption.
 - Model controls and request limits belong in the catalog. Omit temperature
   when `capabilities.temperature` is false. Apply `minOutputTokens` when set;
   reasoning must have room to finish before text or tool calls can be returned.
+  Native `ghost` requests default to the model's lowest control option (`none`,
+  `minimal`, or `low`) when no `controlId` is sent.
 - Credentials: Keychain, then process env, then debug-only `keys.env`/`.env`.
   Status never returns the secret; release writes require Keychain.
 

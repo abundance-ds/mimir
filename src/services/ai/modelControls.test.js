@@ -1,5 +1,16 @@
 import { describe, it, expect } from 'vitest'
-import { findModel, ghostModels, modelMenuItems, resolveConcreteModel, resolveFeatureDefault, resolveGhostDefault, providerConfigured } from './modelControls'
+import {
+  findModel,
+  ghostMenuItems,
+  ghostModels,
+  isLegacyAutoModel,
+  modelMenuItems,
+  providerConfigured,
+  resolveConcreteModel,
+  resolveFeatureDefault,
+  resolveGhostDefault,
+  resolveLegacyAutoModel,
+} from './modelControls'
 
 // Minimal registry entries for ghost model tests
 const haiku = { id: 'claude-haiku-4-5-20251001', name: 'Haiku 4.5', shortLabel: 'Haiku 4.5', provider: 'anthropic' }
@@ -38,6 +49,46 @@ describe('saved model identity', () => {
     expect(resolveGhostDefault(registry, keys)).toBeNull()
     expect(resolveConcreteModel(registry, keys, 'auto')).toBeNull()
     expect(resolveFeatureDefault(registry)).toBeNull()
+  })
+
+  it('includes only the active saved hidden model in open menus', () => {
+    const hiddenOld = { id: 'old-saved', model: 'old-saved', name: 'Old Saved', provider: 'openai', hidden: true, capabilities: { streaming: true, tools: true } }
+    const hiddenOther = { id: 'other-hidden', model: 'other-hidden', name: 'Other Hidden', provider: 'anthropic', hidden: true, capabilities: { streaming: true, tools: true } }
+    const visibleRewrite = { id: 'current-rewrite', model: 'current-rewrite', name: 'Current', provider: 'anthropic', capabilities: { streaming: true, tools: true } }
+    const visibleGhost = { id: 'current-ghost', model: 'current-ghost', name: 'Current Ghost', shortLabel: 'Ghost', provider: 'anthropic', capabilities: { streaming: true, tools: true } }
+    const registry = {
+      models: [visibleRewrite, visibleGhost, hiddenOld, hiddenOther],
+      defaults: { rewrite: [visibleRewrite.id], ghost: [visibleGhost.id] },
+    }
+    const keys = [
+      { provider: 'anthropic', configured: true },
+      { provider: 'openai', configured: true },
+    ]
+
+    const rewriteItems = modelMenuItems(registry, keys, 'old-saved')
+    expect(rewriteItems.map((item) => item.id)).toEqual(['old-saved', 'current-rewrite', 'current-ghost'])
+    expect(rewriteItems[0].savedOnly).toBe(true)
+    expect(rewriteItems.some((item) => item.id === 'other-hidden')).toBe(false)
+
+    const ghostItems = ghostMenuItems(registry, keys, 'old-saved')
+    expect(ghostItems.map((item) => item.id)).toEqual(['old-saved', 'current-ghost'])
+    expect(ghostItems[0].savedOnly).toBe(true)
+    expect(ghostItems.some((item) => item.id === 'other-hidden')).toBe(false)
+
+    // When a current model is selected, no hidden entries appear.
+    expect(modelMenuItems(registry, keys, 'current-rewrite').some((item) => item.savedOnly)).toBe(false)
+    expect(ghostMenuItems(registry, keys, 'current-ghost').some((item) => item.savedOnly)).toBe(false)
+  })
+
+  it('detects legacy auto values and resolves a concrete migration target', () => {
+    expect(isLegacyAutoModel('auto')).toBe(true)
+    expect(isLegacyAutoModel('')).toBe(true)
+    expect(isLegacyAutoModel(null)).toBe(true)
+    expect(isLegacyAutoModel('claude-haiku-5-5')).toBe(false)
+
+    const onlyOpenAI = [{ provider: 'openai', configured: true }]
+    expect(resolveLegacyAutoModel(fullRegistry, onlyOpenAI, 'ghost')?.id).toBe('gpt-5.4-nano')
+    expect(resolveLegacyAutoModel(fullRegistry, [], 'ghost')?.id).toBe('claude-haiku-4-5-20251001')
   })
 })
 
