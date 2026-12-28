@@ -749,6 +749,7 @@ const displayActiveTab = computed(() => {
   }
   return displayTabs.value.findIndex(tab => tab.type === 'file' && tab.fileIndex === activeFileIndex.value)
 })
+const activeNavigationTab = computed(() => displayTabs.value[displayActiveTab.value]?.id || '')
 
 const saveFeedback = useSaveFeedbackStore()
 const feedbackMatchesCurrentFile = computed(() => (
@@ -1086,9 +1087,10 @@ function onContentChange({ fileId, content }) {
 }
 
 // Sync derived surfaces on tab switch
-watch(currentFile, file => {
-  htmlPreviews.activeId.value = file ? null
-    : htmlPreviews.active.value?.id || htmlPreviews.visibleEntries.value[0]?.id || null
+watch(currentFile, (file, previous) => {
+  // Removing the underlying file must not dismiss a selected rendered tab.
+  if (!file) htmlPreviews.activeId.value = htmlPreviews.active.value?.id || htmlPreviews.visibleEntries.value[0]?.id || null
+  else if (!previous || openFiles.value.includes(previous)) htmlPreviews.activeId.value = null
   syncOpenFileSnapshot()
 })
 
@@ -1099,6 +1101,7 @@ const tabMgmt = useTabManagement({
   diffStore,
   diffActive: visibleDiffActive,
   displayTabs,
+  activeTabId: activeNavigationTab,
   reviewTabActive,
   gitReviewStore: gitReview,
   gitReviewTabActive,
@@ -1126,6 +1129,7 @@ const {
   discardPending,
   arrivedTabIndex,
   onSelectTab,
+  selectAfterClose,
   onCloseTab,
   onCloseConfirm,
   onNewFile,
@@ -1164,16 +1168,17 @@ async function requestEditorWindowClose(options) {
 async function closeEditorTab(index) {
   editorNavigation.cancel()
   const tab = displayTabs.value[index]
-  if (tab?.type === 'html-preview') {
+  if (!tab) return false
+  if (tab.type === 'html-preview') {
     const wasActive = htmlPreviews.activeId.value === tab.id
     const neighbor = displayTabs.value[index - 1] || displayTabs.value[index + 1]
     htmlPreviews.close(tab.id)
-    if (wasActive && neighbor) selectEditorTab(displayTabs.value.findIndex(candidate => candidate.id === neighbor.id))
+    if (wasActive) selectAfterClose(neighbor?.id)
     if (!visibleOpenFiles.value.length && !htmlPreviews.visibleEntries.value.length) fileManager.newFile()
     restoreEditorFocus()
     return true
   }
-  const file = tab?.type === 'file' ? openFiles.value[tab.fileIndex] : null
+  const file = tab.type === 'file' ? openFiles.value[tab.fileIndex] : null
   if (file?.meta?.scratchpad) {
     flushEditorContent({ bridge: 'flush' })
     if (file.dirty) {
@@ -1181,10 +1186,8 @@ async function closeEditorTab(index) {
       catch (cause) { showDiagnosticError(cause); return false }
     }
   }
-  if (await dismissEditorSurface()) return false
-  const renderedId = htmlPreviews.activeId.value
-  const closed = await onCloseTab(index)
-  if (renderedId && htmlPreviews.entries.value.some(entry => entry.id === renderedId)) htmlPreviews.activeId.value = renderedId
+  if (await dismissEditorSurface(tab.id)) return false
+  const closed = await onCloseTab(displayTabs.value.findIndex(candidate => candidate.id === tab.id))
   if (closed) {
     await editorSession.flush().catch(reportSessionError)
   }
@@ -1259,7 +1262,7 @@ function openNewTabPage() {
   fileManager.newTab()
 }
 
-async function dismissEditorSurface() {
+async function dismissEditorSurface(tabId = activeNavigationTab.value) {
   if (state.settingsOpen) {
     closeSettings()
     return true
@@ -1285,6 +1288,7 @@ async function dismissEditorSurface() {
     restoreEditorFocus()
     return true
   }
+  if (tabId !== activeNavigationTab.value) return false
   if (gitReviewVisible.value) {
     closeGitReview()
     return true
@@ -1822,7 +1826,11 @@ const editorCommands = useEditorCommandApi({
   displayTabs,
   displayActiveTab,
   selectDisplayTab: selectEditorTab,
-  activateSource: () => { htmlPreviews.activeId.value = null },
+  // Keep the viewed tab selected until the new document is ready.
+  activateSource: () => {
+    htmlPreviews.activeId.value = null
+    gitReviewTabActive.value = false
+  },
   getHtmlPreview: () => htmlPreviews.active.value,
   editorSurfaceRef,
   editorShellRef,
@@ -1858,7 +1866,7 @@ const {
   mimirCommentAction,
   mimirComments,
   mimirCycleTab,
-  mimirOpen: mimirOpenCommand,
+  mimirOpen,
   mimirOpenSettings,
   mimirOwnsFocus,
   mimirReplaceSelection,
@@ -1892,7 +1900,6 @@ async function setGraphView(view) {
 }
 
 async function mimirOpenGraph(request) {
-  htmlPreviews.activeId.value = null
   const isCurrent = editorNavigation.begin()
   const target = typeof request === 'string' ? { id: request } : request
   if (!target?.id) throw new Error('An entry id is required.')
@@ -1933,6 +1940,7 @@ async function mimirOpenGraph(request) {
     throw error
   }
   if (!file || !isCurrent()) return null
+  htmlPreviews.activeId.value = null
   gitReviewTabActive.value = false
   reviewTabActive.value = false
   inlineAIState.value = null
@@ -1977,11 +1985,6 @@ async function undoGraphDelete() {
     const restored = await graph.undoDelete()
     if (restored) await mimirOpenGraph({ id: restored.id, preview: false })
   } catch (cause) { showDiagnosticError(cause) }
-}
-
-async function mimirOpen(...args) {
-  gitReviewTabActive.value = false
-  return mimirOpenCommand(...args)
 }
 
 function showDiagnosticError(cause) { emit('diagnostic', String(cause)) }
@@ -2043,7 +2046,6 @@ async function mimirReviewHistory(request = {}) {
 async function onGitReviewOpenFile() {
   const path = gitReviewPath.value
   if (!path || gitReview.review?.status === 'deleted') return
-  gitReviewTabActive.value = false
   await mimirOpen(path, { preview: false })
   emit('navigateEditor', { path })
 }
@@ -2061,9 +2063,11 @@ function onGitReviewAskAgent(presetId) {
 }
 
 function closeGitReview() {
+  const wasActive = gitReviewVisible.value
   gitReview.deactivate()
   gitReviewTabActive.value = false
   gitReviewManaged.value = false
+  if (wasActive) selectAfterClose()
   restoreEditorFocus()
 }
 
@@ -2075,7 +2079,6 @@ const navigationTabs = computed(() => displayTabs.value.map(tab => ({
   id: tab.id, name: tab.name, type: tab.type,
   path: visibleOpenFiles.value.find(file => file.id === tab.id)?.path || null,
 })))
-const activeNavigationTab = computed(() => displayTabs.value[displayActiveTab.value]?.id || '')
 function selectNavigationTab(id) {
   const index = displayTabs.value.findIndex(tab => tab.id === id)
   if (index < 0) return false

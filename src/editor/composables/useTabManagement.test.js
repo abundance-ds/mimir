@@ -78,6 +78,7 @@ function setup({
     fileManager,
     diffStore,
     displayTabs,
+    activeTabId: computed(() => openFiles[activeFileIndex.value]?.id),
     reviewTabActive,
     gitReviewStore,
     gitReviewTabActive,
@@ -119,6 +120,24 @@ async function choose(manager, action) {
 }
 
 describe('useTabManagement close safety', () => {
+  it.each(['close', 'discard'])('returns directly to the previous tab on %s without publishing the fallback', async action => {
+    const h = setup({
+      files: [{ id: 1, path: null }, { id: 2, path: '/b.md' }, { id: 3, path: '/c.md' }],
+      activeIndex: 2,
+      embedded: true,
+    })
+    h.manager.onSelectTab(0)
+    await nextTick()
+    h.flushEditorContent.mockClear()
+    if (action === 'close') await h.manager.onCloseTab(0)
+    else {
+      h.manager.requestDiscardTab(0)
+      await h.manager.confirmDiscard()
+    }
+    expect(h.fileManager.openFiles[h.activeFileIndex.value].id).toBe(3)
+    expect(h.flushEditorContent).toHaveBeenCalledTimes(1)
+  })
+
   it('saves a dirty path-backed last tab once before requesting standalone window close', async () => {
     const h = setup()
     const closing = h.manager.onCloseTab(0)
@@ -208,6 +227,24 @@ describe('useTabManagement close safety', () => {
     expect(h.fileManager.closeFile).toHaveBeenCalledWith(1, { ensureOne: false })
     expect(h.fileManager.openFiles).toEqual([hidden])
     expect(h.onEmpty).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels a pending discard if the project changes during confirmation', async () => {
+    const visibleIds = reactive([1])
+    const h = setup({
+      files: [{ id: 1, path: '/alpha/a.md', dirty: true }, { id: 2, path: '/beta/b.md' }],
+      visibleIds,
+      embedded: true,
+    })
+    const closing = h.manager.onCloseTab(0)
+    await nextTick()
+    visibleIds[0] = 2
+    h.activeFileIndex.value = 1
+    h.manager.onCloseConfirm('discard')
+    expect(await closing).toBe(false)
+    expect(h.resumeAutoSave).toHaveBeenCalledWith(h.fileManager.openFiles[0])
+    expect(h.fileManager.closeFile).not.toHaveBeenCalled()
+    expect(h.onEmpty).not.toHaveBeenCalled()
   })
 
   it('maps visible reorder positions around retained hidden tabs', () => {

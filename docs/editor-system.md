@@ -16,6 +16,9 @@ and cleanup. `src/stores/files.js` owns open files and save state.
   newer open, tab change, workspace change, or unmount cancels older requests.
 - Project tabs are hidden, not closed, when the workspace changes. Dirty state
   and reviews remain attached to their stable file id.
+- Closing the active tab selects the last viewed tab still visible in that
+  project. `useTabManagement.js` keeps tab ids in memory only. Without a
+  matching id, the normal position-based selection applies.
 - On project return, check open, clean text tabs in that project, active tab first.
   Read one file at a time. Matching byte size and modification time skip the text read.
 - Files outside retained projects and untitled drafts are global. The

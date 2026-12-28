@@ -11,6 +11,7 @@ import DiffBar from './components/workspace/DiffBar.vue'
 import { useFileStore } from '../stores/files.js'
 import { useSettingsStore } from '../stores/settings.js'
 import { useDiffStore } from '../stores/diff.js'
+import { useGitReviewStore } from '../stores/gitReview.js'
 import { createSessionSnapshot } from './sessionPersist.js'
 import { loadSession } from '../services/session.js'
 import { parseCommentTags, stripCommentTags } from '../services/comments/parser.js'
@@ -34,6 +35,7 @@ afterEach(() => vi.useRealTimers())
 beforeEach(() => {
   io.read.mockReset().mockImplementation(async path => `Text of ${path}\n`)
   io.save.mockReset().mockResolvedValue(undefined)
+  openHtmlPreview.mockClear()
   openHtmlInBrowser.mockReset().mockResolvedValue(undefined)
   useSettingsStore().editorAutoSave = false
   renderWorkspaceAgentInstructions.mockReset().mockResolvedValue('# Default\n')
@@ -646,6 +648,128 @@ describe('document lifecycle with the real editor', () => {
     finish('Slow text')
     expect(await pending).toBeNull()
     expect(files.openFiles.some(file => file.path === '/work/slow.md')).toBe(false)
+  })
+
+  it('returns to viewed tabs in order after opening a new tab and reordering documents', async () => {
+    const { files, wrapper, open, surface } = await setup()
+    const header = wrapper.findComponent(AppHeader)
+    await open('/work/a.md')
+    const a = files.currentFile
+    await open('/work/b.md')
+    const b = files.currentFile
+    await open('/work/c.md')
+    wrapper.vm.selectNavigationTab(b.id)
+    await nextTick()
+    wrapper.vm.selectNavigationTab(a.id)
+    await nextTick()
+    header.vm.$emit('add-tab')
+    await nextTick()
+    const tabs = header.props('tabs')
+    header.vm.$emit('reorder-tab', tabs.findIndex(t => t.id === b.id), tabs.findIndex(t => t.id === a.id))
+    await nextTick()
+    header.vm.$emit('close-tab', header.props('activeTab'))
+    await flushPromises()
+    expect(files.currentFile).toBe(a)
+    expect(surface.vm.getContent()).toBe(a.content)
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(files.currentFile).toBe(b)
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(files.currentFile.path).toBe('/work/c.md')
+  })
+
+  it('keeps history separate when another project selects a shared draft', async () => {
+    const { files, wrapper, open } = await setup()
+    const draft = files.currentFile
+    await open('/work/a.md')
+    await open('/work/b.md')
+    await open('/work/c.md')
+    await open('/work/a.md')
+    await wrapper.setProps({ workspacePath: '/other', workspacePaths: ['/work', '/other'] })
+    await open('/other/d.md')
+    wrapper.vm.selectNavigationTab(draft.id)
+    await nextTick()
+    await wrapper.setProps({ workspacePath: '/work' })
+    expect(files.currentFile.path).toBe('/work/a.md')
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(files.currentFile.path).toBe('/work/c.md')
+  })
+
+  it('skips closed background tabs and keeps the selected draft and history on Cancel', async () => {
+    const { files, wrapper, open, type } = await setup()
+    const header = wrapper.findComponent(AppHeader)
+    await open('/work/a.md')
+    await open('/work/b.md')
+    await open('/work/c.md')
+    await open('/work/a.md')
+    await open('/work/b.md')
+    wrapper.vm.mimirNewFile()
+    await nextTick()
+    const draft = files.currentFile
+    type('Keep this draft')
+    header.vm.$emit('close-tab', header.props('tabs').findIndex(tab => tab.path === '/work/b.md'))
+    await flushPromises()
+    expect(files.currentFile).toBe(draft)
+    const cancelled = wrapper.vm.mimirCloseActiveTab()
+    await flushPromises()
+    await wrapper.get('.btn-cancel').trigger('click')
+    expect(await cancelled).toBe(false)
+    expect(files.currentFile).toBe(draft)
+    const closing = wrapper.vm.mimirCloseActiveTab()
+    await flushPromises()
+    await wrapper.get('.btn-discard').trigger('click')
+    expect(await closing).toBe(true)
+    expect(files.currentFile.path).toBe('/work/a.md')
+  })
+
+  it('skips replaced previews and returns to a rendered tab without reloading it', async () => {
+    const { wrapper, open } = await setup()
+    const header = wrapper.findComponent(AppHeader)
+    await open('/work/index.html')
+    header.vm.$emit('html-action')
+    await flushPromises()
+    const rendered = wrapper.vm.activeNavigationTab
+    await open('/work/other.md')
+    wrapper.vm.selectNavigationTab(rendered)
+    await nextTick()
+    await open('/work/preview-1.md', true)
+    await open('/work/preview-2.md', true)
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(wrapper.vm.activeNavigationTab).toBe(rendered)
+    expect(openHtmlPreview).toHaveBeenCalledTimes(1)
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(wrapper.vm.mimirActive().path).toBe('/work/other.md')
+  })
+
+  it('uses the existing positional fallback for restored tabs that have not been viewed', async () => {
+    const paths = ['/work/a.md', '/work/b.md', '/work/c.md']
+    loadSession.mockResolvedValueOnce({ openFiles: paths.map(path => ({ path })), activeFileIndex: 1 })
+    const { files, wrapper } = await setup()
+    expect(files.currentFile.path).toBe(paths[1])
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(files.currentFile.path).toBe(paths[2])
+  })
+
+  it('keeps a Git review selected when a background tab closes and returns to it after a file closes', async () => {
+    const { wrapper, open } = await setup()
+    const header = wrapper.findComponent(AppHeader)
+    await open('/work/background.md')
+    await open('/work/index.html')
+    header.vm.$emit('html-action')
+    await flushPromises()
+    const rendered = wrapper.vm.activeNavigationTab
+    useGitReviewStore().workspacePath = '/work'
+    invoke.mockResolvedValueOnce({ path: 'index.html', status: 'modified', snapshot: 'review' })
+    await wrapper.vm.mimirReviewGit({ file: 'index.html' })
+    const review = wrapper.vm.activeNavigationTab
+    expect(review).toBe('__git_review__')
+    header.vm.$emit('close-tab', header.props('tabs').findIndex(tab => tab.path === '/work/background.md'))
+    await flushPromises()
+    expect(wrapper.vm.activeNavigationTab).toBe(review)
+    await open('/work/another.md')
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(wrapper.vm.activeNavigationTab).toBe(review)
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(wrapper.vm.activeNavigationTab).toBe(rendered)
   })
 
   it('closes an untouched preview without a save prompt', async () => {
