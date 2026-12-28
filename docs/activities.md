@@ -29,20 +29,25 @@ states (Starting, Working, Thinking, Waiting, Ready, Action Required) even with
 redraws never replace an explicit CLI status signal. Already running processes
 need a new launch or resume to receive the override.
 
+Claude Code [reports status](https://code.claude.com/docs/en/terminal-config#see-session-status-in-your-terminal)
+after a terminal capability check. Only for a Claude agent, the native PTY
+supervisor answers the exact OSC `7501;?` query once per process. It queues a
+fixed reply before the renderer can answer the next device query. Replay never
+sends input. This avoids dependence on animated title symbols. Setting
+`CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` also disables these reports.
+
 Pi launches and resumes set `PI_PROGRAM_STATUS=1` in the process environment.
 This is a Mimir-owned launch override; Pi's settings file is not changed.
 
 Antigravity launches set `AGY_CLI_OSC7501=on` (requires AGY 1.4 or later).
-AGY otherwise waits for a terminal capability reply, which Mimir does not send.
+AGY otherwise waits for a terminal capability reply.
 The override applies only to the child environment; saved presets, custom
 titles, and AGY settings stay unchanged. Existing AGY processes need a new
 launch to receive the override.
 
-Native `program_status.rs` validates OSC 7501 root reports from both agents,
+Native `program_status.rs` validates OSC 7501 root reports from all three agents,
 even without an attached terminal view. Child records and unsupported or
-malformed reports cannot replace the Activity state. Mimir does not negotiate
-general protocol support; these agents emit reports without a renderer
-handshake.
+malformed reports cannot replace the Activity state.
 
 A valid program report takes priority over titles, bells, and legacy progress
 signals until a terminal full reset or a new process. `working`, `done`,

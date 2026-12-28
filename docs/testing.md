@@ -68,6 +68,16 @@ and narrow dialogs. It does not establish native focus, live server behavior,
 or shared Project link synchronization between machines. The owning contract
 is [Chats](chat.md).
 
+Claude Code has an optional installed-CLI check through the native PTY
+supervisor. It checks startup, work on a prompt, and cancellation in a
+temporary home. A local listener holds the request open. The test uses no
+user credentials or remote model:
+
+```bash
+MIMIR_CLAUDE_BINARY="$(command -v claude)" \
+  cargo test --manifest-path src-tauri/Cargo.toml --lib installed_claude_program_status_tracks_live_pty -- --ignored
+```
+
 Pi status has an optional check with the installed reporter and terminal
 transport through the native PTY supervisor. It uses scripted lifecycle
 events and creates no model request or user session:

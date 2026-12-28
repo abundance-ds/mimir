@@ -57,6 +57,13 @@ enum ParserState {
     ControlStringEscape,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProgramStatusProbe {
+    Disabled,
+    Listening,
+    ReplyPending,
+}
+
 /// Dependency-free, incremental status tracker for interactive CLI agents.
 ///
 /// Input is raw PTY bytes rather than UTF-8 strings: escape sequences and
@@ -74,6 +81,7 @@ pub struct AgentStatusTracker {
     has_tui_signals: bool,
     has_status_signal: bool,
     has_program_status: bool,
+    program_status_probe: ProgramStatusProbe,
     needs_input_is_blocking: bool,
     last_title_spinner: bool,
     last_title_requires_action: bool,
@@ -95,6 +103,7 @@ impl AgentStatusTracker {
             has_tui_signals: false,
             has_status_signal: false,
             has_program_status: false,
+            program_status_probe: ProgramStatusProbe::Disabled,
             needs_input_is_blocking: false,
             last_title_spinner: false,
             last_title_requires_action: false,
@@ -103,6 +112,20 @@ impl AgentStatusTracker {
             last_emitted_status: ActivityStatus::Idle,
             last_emitted_needs_input_is_blocking: false,
         }
+    }
+
+    pub(super) fn enable_program_status_reply(&mut self) {
+        self.program_status_probe = ProgramStatusProbe::Listening;
+    }
+
+    /// OSC 7501's minimal reply advertises the five standard states. Never
+    /// echo payload bytes, or answer an echoed reply a second time.
+    pub(super) fn take_program_status_reply(&mut self) -> Option<&'static [u8]> {
+        if self.program_status_probe != ProgramStatusProbe::ReplyPending {
+            return None;
+        }
+        self.program_status_probe = ProgramStatusProbe::Disabled;
+        Some(b"\x1b]7501;?\x1b\\")
     }
 
     /// Consume one arbitrarily-sized PTY chunk and return at most one update.
@@ -283,7 +306,10 @@ impl AgentStatusTracker {
         };
 
         if code == "7501" {
-            if let Some(status) = parse_root_status(payload) {
+            if payload == "?" && self.program_status_probe == ProgramStatusProbe::Listening {
+                self.program_status_probe = ProgramStatusProbe::ReplyPending;
+            } else if let Some(status) = parse_root_status(payload) {
+                self.program_status_probe = ProgramStatusProbe::Disabled;
                 self.has_program_status = true;
                 self.has_tui_signals = true;
                 self.has_status_signal = true;
@@ -420,8 +446,8 @@ fn is_csi_final_byte(byte: u8) -> bool {
     (b'@'..=b'~').contains(&byte)
 }
 
-/// Braille animation cells are used by Claude Code and Codex; Gemini uses a
-/// static `✦` working marker.
+/// Legacy title spinners use Braille animation cells; Gemini uses a static
+/// `✦` working marker. Claude Code reports its state separately via OSC 7501.
 pub fn is_spinner_prefix(value: &str) -> bool {
     value
         .chars()
@@ -716,6 +742,35 @@ mod tests {
                 assert_eq!(status.snapshot(1).status, ActivityStatus::NeedsInput);
                 assert!(status.snapshot(1).needs_input_is_blocking);
             }
+        }
+    }
+
+    #[test]
+    fn program_status_reply_is_opt_in_exact_and_once_per_run() {
+        for end in ["\x07", "\x1b\\"] {
+            let mut status = tracker(0);
+            let query = format!("\x1b]7501;?{end}");
+            status.feed(&query, 0);
+            assert_eq!(status.take_program_status_reply(), None);
+            status.enable_program_status_reply();
+            for invalid in [
+                "7501;?",
+                "\x1b]7501;?:states=working\x07",
+                "\x1b]7501;?\x1b[0m",
+            ] {
+                status.feed(invalid, 1);
+                assert_eq!(status.take_program_status_reply(), None);
+            }
+            for byte in query.bytes() {
+                assert_eq!(status.take_program_status_reply(), None);
+                assert_eq!(status.feed([byte], 2), None);
+            }
+            assert_eq!(
+                status.take_program_status_reply(),
+                Some(&b"\x1b]7501;?\x1b\\"[..])
+            );
+            status.feed(query, 3);
+            assert_eq!(status.take_program_status_reply(), None);
         }
     }
 

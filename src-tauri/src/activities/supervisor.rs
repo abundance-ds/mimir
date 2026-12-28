@@ -479,7 +479,7 @@ struct DispatchState {
 }
 
 enum SessionCommand {
-    Write(Vec<u8>, mpsc::Sender<Result<(), String>>),
+    Write(Vec<u8>, Option<mpsc::Sender<Result<(), String>>>),
     Resize(PtySize, mpsc::Sender<Result<(), String>>),
     Close,
 }
@@ -731,8 +731,13 @@ impl ActivitySupervisor {
             }
         });
         let (command_tx, command_rx) = mpsc::channel();
-        let tracker = (record.kind == ActivityKind::Agent)
-            .then(|| AgentStatusTracker::new(0, self.inner.config.agent_status));
+        let tracker = (record.kind == ActivityKind::Agent).then(|| {
+            let mut tracker = AgentStatusTracker::new(0, self.inner.config.agent_status);
+            if matches!(&record.host, ActivityHost::Pty { resume_strategy: Some(strategy) } if strategy == "claude") {
+                tracker.enable_program_status_reply();
+            }
+            tracker
+        });
         let activity = Arc::new(ManagedActivity {
             record: Mutex::new(record),
             history: Mutex::new(TerminalHistory {
@@ -1134,7 +1139,7 @@ impl ActivitySupervisor {
             .ok_or_else(|| SupervisorError::NotRunning(activity_id.to_string()))?;
         let (ack_tx, ack_rx) = mpsc::channel();
         command_tx
-            .send(SessionCommand::Write(bytes, ack_tx))
+            .send(SessionCommand::Write(bytes, Some(ack_tx)))
             .map_err(|_| SupervisorError::CommandChannelClosed {
                 activity_id: activity_id.to_string(),
             })?;
@@ -1327,7 +1332,8 @@ impl ActivitySupervisor {
             let dispatch = lock(&self.inner.dispatch);
             let mut record = lock(&activity.record);
             let history = lock(&activity.history);
-            let live = lock(&activity.command_tx).is_some() && !record.status.is_ended();
+            // A completed or failed response does not close an interactive CLI.
+            let live = lock(&activity.command_tx).is_some();
             let retains_history = record.retention == ActivityRetention::Durable
                 || record.kind == ActivityKind::Terminal;
             if !retains_history {
@@ -1768,12 +1774,20 @@ impl SupervisorInner {
     fn record_output(&self, activity: &Arc<ManagedActivity>, bytes: Vec<u8>) {
         let _terminal_order = lock(&activity.terminal_order);
         let output_elapsed_ms = elapsed_ms(activity.runtime_started);
-        let status_change = {
-            let mut tracker = lock(&activity.tracker);
-            tracker
-                .as_mut()
-                .and_then(|tracker| tracker.feed(&bytes, output_elapsed_ms))
-        };
+        let (status_change, reply) = lock(&activity.tracker)
+            .as_mut()
+            .map(|tracker| {
+                let change = tracker.feed(&bytes, output_elapsed_ms);
+                (change, tracker.take_program_status_reply())
+            })
+            .unwrap_or_default();
+        // Queue before the renderer can answer the CLI's subsequent device
+        // query. Never wait here: a resize on this queue needs terminal_order.
+        if let Some(reply) = reply {
+            if let Some(tx) = lock(&activity.command_tx).as_ref() {
+                let _ = tx.send(SessionCommand::Write(reply.to_vec(), None));
+            }
+        }
         let status_updated = status_change.is_some();
 
         let mut events = Vec::with_capacity(2);
@@ -2048,7 +2062,9 @@ fn command_loop(
                     .write_all(&bytes)
                     .and_then(|_| writer.flush())
                     .map_err(|error| error.to_string());
-                let _ = ack.send(result);
+                if let Some(ack) = ack {
+                    let _ = ack.send(result);
+                }
             }
             SessionCommand::Resize(size, ack) => {
                 let _terminal_order = lock(&activity.terminal_order);
@@ -3418,6 +3434,62 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn claude_program_status_requires_a_live_probe_reply_without_a_renderer() {
+        let temp = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let script = r#"
+            stty -echo -icanon min 0 time 20
+            printf '\033]0;✳ Claude Code\007\033]7501;?\007'
+            reply=$(dd bs=1 count=10 2>/dev/null)
+            [ "$reply" = "$(printf '\033]7501;?\033\\')" ] || exit 1
+            stty icanon
+            for state in idle working blocked working done error working clear; do
+                printf '\033]7501;state=%s:app=claude-code\007' "$state"
+                printf '\033]0;Claude Code\007\033]9;4;0\007redraw'
+                IFS= read -r line && [ "$line" = next ] || exit 2
+            done
+        "#;
+        let mut running =
+            durable_record("claude-status", "/bin/sh", vec!["-c".into(), script.into()]);
+        running.source.launcher_id = Some("claude".into());
+        running.host = ActivityHost::pty(Some("claude".into()));
+        exercise_program_status_pty(&supervisor, running);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn closing_a_completed_response_stops_the_live_agent() {
+        let temp = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let running = durable_record(
+            "close-response",
+            "/bin/sh",
+            vec![
+                "-c".into(),
+                "printf '\\033]7501;state=done:app=claude-code\\007'; read next".into(),
+            ],
+        );
+        let (tx, rx) = mpsc::channel();
+        supervisor.subscribe(Arc::new(tx));
+        supervisor
+            .spawn(SpawnActivityRequest::new(running, 80, 24))
+            .unwrap();
+        while !matches!(
+            rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+            ActivityEvent::Status {
+                status: ActivityStatus::Done,
+                ..
+            }
+        ) {}
+        let requested = supervisor.request_close("close-response").unwrap();
+        assert!(requested.close_requested_at.is_some());
+        let ended = wait_for_end(&supervisor, "close-response");
+        assert_eq!(ended.record.status, ActivityStatus::Stopped);
+        assert!(ended.record.is_archived());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn scratchpad_binding_follows_activity_ownership_not_cwd_or_overrides() {
         let temp = TempDir::new().unwrap();
         let home = TempDir::new().unwrap();
@@ -3856,7 +3928,9 @@ mv "$temporary" "$MIMIR_SCRATCHPAD_PATH"
             loop {
                 let snapshot = supervisor.snapshot(&id, None).unwrap();
                 if snapshot.record.status == expected
-                    && replay_bytes(&snapshot).windows(5).any(|w| w == b"7501;")
+                    && replay_bytes(&snapshot)
+                        .windows(b"7501;state=".len())
+                        .any(|w| w == b"7501;state=")
                 {
                     assert!(snapshot.live, "{expected:?} is a live response state");
                     assert!(!snapshot.record.is_clearable());
@@ -3905,6 +3979,91 @@ mv "$temporary" "$MIMIR_SCRATCHPAD_PATH"
         assert!(status_events.contains(&(ActivityStatus::NeedsInput, true)));
         assert!(status_events.contains(&(ActivityStatus::Working, false)));
         supervisor.set_archived(&id, true).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "requires MIMIR_CLAUDE_BINARY pointing to Claude Code 2.1.295 or later"]
+    fn installed_claude_program_status_tracks_live_pty() {
+        let temp = TempDir::new().unwrap();
+        let supervisor = create_supervisor(&temp);
+        let home = TempDir::new().unwrap();
+        let config = home.path().join(".claude");
+        let project = home.path().join("project");
+        fs::create_dir(&config).unwrap();
+        fs::create_dir(&project).unwrap();
+        let project = project.canonicalize().unwrap();
+        let settings = serde_json::json!({
+            "hasCompletedOnboarding": true,
+            "theme": "dark",
+            "projects": { (project.to_str().unwrap()): { "hasTrustDialogAccepted": true } },
+            "customApiKeyResponses": { "approved": ["local-test"] }
+        });
+        fs::write(config.join(".claude.json"), settings.to_string()).unwrap();
+
+        // Leave the request pending on loopback. We can observe working and
+        // cancellation without a model, saved credentials, or user settings.
+        let pending = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let args = vec![
+            "-i".into(),
+            format!("HOME={}", home.path().display()),
+            format!("CLAUDE_CONFIG_DIR={}", config.display()),
+            "TERM=xterm-256color".into(),
+            "TERM_PROGRAM=mimir".into(),
+            "LANG=en_US.UTF-8".into(),
+            "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1".into(),
+            "ANTHROPIC_API_KEY=local-test".into(),
+            format!(
+                "ANTHROPIC_BASE_URL=http://{}",
+                pending.local_addr().unwrap()
+            ),
+            std::env::var("MIMIR_CLAUDE_BINARY").expect("set MIMIR_CLAUDE_BINARY"),
+            "--bare".into(),
+            "--strict-mcp-config".into(),
+            "--tools".into(),
+            String::new(),
+        ];
+        let id = "installed-claude-status";
+        let mut running = durable_record(id, "/usr/bin/env", args);
+        running.source.launcher_id = Some("claude".into());
+        running.host = ActivityHost::pty(Some("claude".into()));
+        running.launch.as_mut().unwrap().cwd = Some(project.to_string_lossy().into_owned());
+        supervisor
+            .spawn(SpawnActivityRequest::new(running, 110, 34))
+            .unwrap();
+
+        let reaches = |expected, marker: &[u8]| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let snapshot = supervisor.snapshot(id, None).unwrap();
+                if !snapshot.live || Instant::now() >= deadline {
+                    return false;
+                }
+                if snapshot.record.status == expected
+                    && replay_bytes(&snapshot)
+                        .windows(marker.len())
+                        .any(|w| w == marker)
+                {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let ready = reaches(ActivityStatus::Idle, b"7501;state=idle");
+        let working = ready
+            && supervisor.write(id, b"Status check\r").is_ok()
+            && reaches(ActivityStatus::Working, b"7501;state=working");
+        let cancelled = working
+            && supervisor.write(id, b"\x1b").is_ok()
+            && reaches(ActivityStatus::Idle, b"7501;state=idle");
+        supervisor.stop(id).unwrap();
+        wait_for_end(&supervisor, id);
+        assert!(ready, "Claude did not negotiate OSC 7501");
+        assert!(
+            working,
+            "Claude did not report working on prompt submission"
+        );
+        assert!(cancelled, "Claude did not return to idle on Escape");
     }
 
     #[cfg(unix)]

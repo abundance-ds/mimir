@@ -6,9 +6,8 @@ use base64::{
 
 use super::model::ActivityStatus;
 
-/// Pi and Antigravity report root state using OSC 7501. Child records must
-/// never replace the Activity's state. This consumer does not negotiate
-/// support or render report text; launchers enable reporting for the process.
+/// Parse OSC 7501 state reports, not feature detection or presentation text.
+/// Child records must never replace the Activity's state.
 /// https://www.superlogical.com/rex/docs/build/program-status
 pub(super) fn parse_root_status(payload: &str) -> Option<ActivityStatus> {
     // ESC ] 7501 ; <payload> ESC \ is at most 4096 bytes.
