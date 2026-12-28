@@ -27,7 +27,7 @@
     />
   </button>
 
-  <Teleport to="body">
+  <Teleport :to="menuHost">
     <div
       v-if="open"
       ref="menu"
@@ -58,7 +58,7 @@
           autocapitalize="off"
           spellcheck="false"
           @keydown.down.prevent.stop="focusOption(0)"
-          @keydown.up.prevent.stop="focusOption(optionCount - 1)"
+          @keydown.up.prevent.stop="focusOption(optionCount - 1, -1)"
           @keydown.enter.prevent.stop="selectSearchResult"
         />
       </div>
@@ -77,7 +77,7 @@
             :disabled="option.disabled"
             :data-graph-select-option="option.value"
             class="graph-select-option group"
-            @mouseenter="activeIndex = index"
+            @mouseenter="!option.disabled && (activeIndex = index)"
             @focus="activeIndex = index"
             @click="choose(option)"
           >
@@ -87,8 +87,8 @@
             >
               <IconCheck :size="9" />
             </span>
-            <span v-if="option.icon" class="graph-select-option-icon">
-              <component :is="option.icon" :size="13" />
+            <span v-if="option.icon || $slots['option-icon']" class="graph-select-option-icon" aria-hidden="true">
+              <slot name="option-icon" :option="option"><component :is="option.icon" :size="13" /></slot>
             </span>
             <span class="min-w-0 flex-1">
               <span class="graph-select-option-label">{{ option.label }}</span>
@@ -137,7 +137,7 @@ import {
   nextTick,
   onUnmounted,
   ref,
-  useAttrs,
+  shallowRef,
   watch,
 } from 'vue'
 import { IconCheck, IconChevronDown, IconSearch } from '@tabler/icons-vue'
@@ -162,8 +162,8 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:modelValue', 'change', 'create'])
-const attrs = useAttrs()
 const trigger = ref(null)
+const menuHost = shallowRef('body')
 const menu = ref(null)
 const searchInput = ref(null)
 const createButton = ref(null)
@@ -225,7 +225,9 @@ async function toggle() {
 }
 
 async function show({ last = false } = {}) {
-  if (attrs.disabled) return
+  if (trigger.value?.matches(':disabled')) return
+  // showModal() makes everything outside the dialog inert, including body portals.
+  menuHost.value = trigger.value?.closest('dialog[open]') || 'body'
   open.value = true
   query.value = ''
   const selected = normalizedOptions.value.findIndex(option => option.value === props.modelValue)
@@ -238,7 +240,7 @@ async function show({ last = false } = {}) {
   await nextTick()
   positionMenu()
   if (props.searchable) searchInput.value?.focus()
-  else focusOption(activeIndex.value)
+  else focusOption(activeIndex.value, last ? -1 : 1)
 }
 
 function close({ restoreFocus = false } = {}) {
@@ -253,7 +255,7 @@ function close({ restoreFocus = false } = {}) {
 }
 
 function choose(option) {
-  if (option.disabled) return
+  if (option.disabled || trigger.value?.matches(':disabled')) return
   emit('update:modelValue', option.value)
   emit('change', option.value)
   close({ restoreFocus: true })
@@ -326,14 +328,15 @@ function onMenuKeydown(event) {
   }
   if (event.key === 'Home' || event.key === 'End') {
     event.preventDefault()
-    focusOption(event.key === 'Home' ? 0 : optionCount.value - 1)
+    if (event.key === 'Home') focusOption(0)
+    else focusOption(optionCount.value - 1, -1)
     return
   }
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
     const offset = event.key === 'ArrowDown' ? 1 : -1
     const length = optionCount.value
-    if (length) focusOption((activeIndex.value + offset + length) % length)
+    if (length) focusOption((activeIndex.value + offset + length) % length, offset)
     return
   }
   if (event.key === 'Enter' && document.activeElement !== searchInput.value) {
@@ -343,20 +346,27 @@ function onMenuKeydown(event) {
   }
 }
 
-function focusOption(index) {
+function focusOption(index, direction = 1) {
   if (index < 0 || index >= optionCount.value) return
+  for (let visited = 0; filteredOptions.value[index]?.disabled; visited++) {
+    if (visited + 1 === optionCount.value) return
+    index = (index + direction + optionCount.value) % optionCount.value
+  }
   activeIndex.value = index
   if (index === filteredOptions.value.length) createButton.value?.focus()
   else optionRefs.value[index]?.focus()
 }
 
 function adjacentFocusTarget(reverse = false) {
-  const focusable = [...document.querySelectorAll(
+  const root = trigger.value?.closest('dialog[open]') || document
+  const focusable = [...root.querySelectorAll(
     'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])',
   )].filter(element => !menu.value?.contains(element))
   const index = focusable.indexOf(trigger.value)
   if (index < 0) return trigger.value
-  return focusable[index + (reverse ? -1 : 1)] || trigger.value
+  const next = index + (reverse ? -1 : 1)
+  if (root !== document) return focusable[(next + focusable.length) % focusable.length]
+  return focusable[next] || trigger.value
 }
 
 function setOptionRef(element, index) {

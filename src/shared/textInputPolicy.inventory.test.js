@@ -8,13 +8,14 @@ function files(directory) {
     ? files(join(directory, entry.name)) : [join(directory, entry.name)])
 }
 
-it('every authored text control disables native automatic text features before first focus', () => {
+it('app forms use custom pickers and disable native automatic text features', () => {
   const root = join(process.cwd(), 'src')
   const problems = []
   let checked = 0
   for (const file of files(root).filter(file => file.endsWith('.vue'))) {
     const ast = parse(readFileSync(file, 'utf8')).descriptor.template?.ast
     function visit(node) {
+      if (node.tag === 'select') problems.push(`${file}:${node.loc.start.line} use GraphSelect`)
       if (['input', 'textarea'].includes(node.tag)) {
         const attrs = Object.fromEntries(node.props.filter(prop => prop.type === 6).map(prop => [prop.name, prop.value?.content]))
         if (node.tag === 'textarea' || ['text', 'search', 'email', 'url', 'password', 'tel', 'number'].includes(attrs.type || 'text')) {

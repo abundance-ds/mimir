@@ -73,8 +73,9 @@ treatment.
 - Disable automatic correction, capitalization, completion, and native spelling
   popups in every text field. Keep explicit spelling help in prose editors;
   [Editor](editor-system.md#spelling-and-automatic-text-input) owns the behavior.
-- Do not use native `<select>`. Use the shared accessible combobox/listbox with
-  Arrow, Home/End, Enter/Space, Escape, and Tab behavior.
+- Do not use system `<select>` menus. Use [GraphSelect](../src/mimir/apps/business-graph/GraphSelect.vue)
+  for dropdown fields, including fields in dialogs. It supports arrow keys,
+  Home, End, Enter, Space, Escape, and Tab.
 - Keep the base button reset inside `@layer base`.
 - Native UI is non-selectable; authored text, code, terminal output, and input
   fields opt back into selection.

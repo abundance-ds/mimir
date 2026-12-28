@@ -7,6 +7,31 @@ afterEach(() => {
 })
 
 describe('GraphSelect', () => {
+  it('keeps the menu and keyboard focus inside an open dialog and skips disabled options', async () => {
+    const dialog = document.createElement('dialog')
+    document.body.append(dialog)
+    dialog.showModal()
+    const wrapper = mount(GraphSelect, {
+      attachTo: dialog,
+      props: {
+        modelValue: 'manual', ariaLabel: 'Git mode',
+        options: [{ value: 'manual' }, { value: 'local' }, { value: 'github', disabled: true }],
+      },
+    })
+    try {
+      const trigger = wrapper.get('[role="combobox"]')
+      await trigger.trigger('keydown', { key: 'ArrowUp' })
+      const menu = new DOMWrapper(dialog.querySelector('[role="listbox"]'))
+      expect(document.activeElement.dataset.graphSelectOption).toBe('local')
+      await menu.trigger('keydown', { key: 'ArrowDown' })
+      expect(document.activeElement.dataset.graphSelectOption).toBe('manual')
+      await menu.trigger('keydown', { key: 'Escape' })
+      expect(dialog.open).toBe(true)
+      expect(dialog.querySelector('[role="listbox"]')).toBeNull()
+      expect(document.activeElement).toBe(trigger.element)
+    } finally { wrapper.unmount(); dialog.close() }
+  })
+
   it('renders a custom listbox and selects with keyboard navigation', async () => {
     const wrapper = mount(GraphSelect, {
       attachTo: document.body,
