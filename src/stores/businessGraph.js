@@ -89,7 +89,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   let catalogRevision = null
   const graphCompanies = shallowRef([])
   const projectCompanies = computed(() => [...new Map([...graphCompanies.value, ...nodes.value.filter(node => node.kind === 'company')].map(node => [node.id, node])).values()])
-  const projectFilters = ref({ status: '*', client: '', showClosed: false })
+  const projectFilters = ref({ category: '*', type: '*', status: '*', client: '', showClosed: false })
   const graphItems = shallowRef([])
   const graphTotal = ref(0)
   const searchHasMore = ref(false)
@@ -842,6 +842,8 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       summary: node.summary || '',
       tags: node.tags || [],
       status: node.kind === 'project' ? node.properties?.projectStatus ?? node.properties?.status : node.properties?.status ?? node.properties?.projectStatus,
+      projectCategory: node.properties?.projectCategory,
+      projectType: node.properties?.projectType,
       priority: node.properties?.priority,
       dueDate: node.properties?.dueDate,
       projectId: node.relations?.find(edge => edge.relation === 'part_of')?.target

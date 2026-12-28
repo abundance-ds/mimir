@@ -1,4 +1,4 @@
-import { projectStatusOptions } from '../../../shared/graphProjectStatus.js'
+import { PROJECT_CATEGORIES, PROJECT_STATUSES, PROJECT_TYPES, projectFieldOptions } from '../../../shared/graphProjectFields.js'
 import {
   computed,
   nextTick,
@@ -24,7 +24,6 @@ import {
   human,
   isOverdue,
   priorities,
-  projectTypes,
   readableDate,
   readableDateTime,
   readableDuration,
@@ -657,8 +656,9 @@ export function useGraphInspector(props, emit) {
     draft,
     statuses,
     priorities,
-    projectTypes,
-    projectStatuses: computed(() => projectStatusOptions(draft.value.projectStatus)),
+    projectCategories: computed(() => projectFieldOptions(PROJECT_CATEGORIES, draft.value.projectCategory)),
+    projectTypes: computed(() => projectFieldOptions(PROJECT_TYPES, draft.value.projectType)),
+    projectStatuses: computed(() => projectFieldOptions(PROJECT_STATUSES, draft.value.projectStatus)),
     entityStatuses,
     projectOptions,
     personOptions,

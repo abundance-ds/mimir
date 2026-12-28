@@ -571,6 +571,16 @@
       <div class="object-metadata-grid object-metadata-grid-focus">
         <template v-if="node.kind === 'project'">
           <div class="object-metadata-field">
+            <span>Category</span>
+            <GraphSelect
+              :model-value="draft.projectCategory"
+              variant="quiet"
+              aria-label="Project category"
+              :options="projectCategories"
+              @update:model-value="updateDraft('projectCategory', $event)"
+            />
+          </div>
+          <div class="object-metadata-field">
             <span>Type</span>
             <GraphSelect
               :model-value="draft.projectType"
@@ -717,6 +727,7 @@ const {
   draft,
   statuses,
   priorities,
+  projectCategories,
   projectTypes,
   projectStatuses,
   entityStatuses,

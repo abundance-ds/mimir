@@ -1,4 +1,4 @@
-import { projectStatus, projectStatusPatch } from '../../../shared/graphProjectStatus.js'
+import { projectStatus, projectStatusPatch } from '../../../shared/graphProjectFields.js'
 import {
   defaultRelationFor,
   labelColor,
@@ -46,6 +46,7 @@ export function hydrateInspectorDraft(draft, node) {
         : `${item.path}${item.label ? ` | ${item.label}` : ''}`
     ))
     .join('\n')
+  draft.projectCategory = node.properties?.projectCategory || ''
   draft.projectType = node.properties?.projectType || ''
   draft.projectStatus = node.kind === 'project' ? projectStatus(node) : ''
   draft.companyRoles = (node.properties?.roles || []).join(', ')
@@ -100,8 +101,11 @@ export function buildInspectorSave({ node, nodes, draft, tags, validate = true }
   } else if (node.kind === 'timesheet') {
     Object.assign(setProperties, buildTimeProperties(draft, { validate }))
   } else if (node.kind === 'project') {
-    if (draft.projectType) setProperties.projectType = draft.projectType
-    else removeProperties.push('projectType')
+    for (const key of ['projectCategory', 'projectType']) {
+      if (draft[key] === undefined || draft[key] === (node.properties?.[key] || '')) continue
+      if (draft[key]) setProperties[key] = draft[key]
+      else removeProperties.push(key)
+    }
     if (draft.projectStatus !== projectStatus(node)) {
       const patch = projectStatusPatch(draft.projectStatus)
       Object.assign(setProperties, patch.setProperties)

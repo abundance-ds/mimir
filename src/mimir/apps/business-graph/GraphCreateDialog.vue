@@ -145,7 +145,17 @@
             </div>
           </template>
 
-          <div v-else-if="draft.kind === 'project'" class="create-kind-properties">
+          <div v-else-if="draft.kind === 'project'" class="create-kind-properties create-project-properties">
+            <label>
+              <span>Category</span>
+              <GraphSelect
+                v-model="draft.projectCategory"
+                data-create-project-category
+                variant="property"
+                aria-label="Project category"
+                :options="projectCategories"
+              />
+            </label>
             <label>
               <span>Type</span>
               <GraphSelect
@@ -350,7 +360,11 @@
 </template>
 
 <script setup>
-import { PROJECT_STATUSES as projectStatuses } from '../../../shared/graphProjectStatus.js'
+import {
+  PROJECT_CATEGORIES as projectCategories,
+  PROJECT_TYPES as projectTypes,
+  PROJECT_STATUSES as projectStatuses,
+} from '../../../shared/graphProjectFields.js'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { IconAlertTriangle, IconChevronDown, IconX, IconLayoutGrid, IconCircleDashed, IconUser, IconAntennaBars5, IconAntennaBars3, IconAntennaBars2, IconExclamationMark, IconArchive, IconDots, IconLink } from '@tabler/icons-vue'
 import GraphCheckbox from './GraphCheckbox.vue'
@@ -506,14 +520,6 @@ const priorities = Object.freeze([
   { id: 'normal', label: 'Normal' },
   { id: 'low', label: 'Low' },
 ])
-const projectTypes = Object.freeze([
-  { id: '', label: 'Not set' },
-  { id: 'client-engagement', label: 'Client engagement' },
-  { id: 'product', label: 'Product' },
-  { id: 'lead', label: 'Lead' },
-  { id: 'grant', label: 'Grant' },
-  { id: 'internal', label: 'Internal' },
-])
 const companyRoles = Object.freeze([
   { id: '', label: 'Not set' },
   { id: 'own', label: 'Our company' },
@@ -585,6 +591,7 @@ function emptyDraft() {
     body: '',
     status: props.initialStatus || 'backlog',
     priority: 'normal',
+    projectCategory: '',
     projectType: '',
     projectStatus: props.initialKind === 'project' && projectStatuses.some(option => option.id === props.initialStatus) ? props.initialStatus : '',
     companyRole: '',
@@ -641,6 +648,7 @@ function createProperties() {
   }
   if (draft.kind === 'project') {
     return {
+      ...(draft.projectCategory ? { projectCategory: draft.projectCategory } : {}),
       ...(draft.projectType ? { projectType: draft.projectType } : {}),
       ...(draft.projectStatus ? { projectStatus: draft.projectStatus } : {}),
     }
@@ -980,6 +988,10 @@ function scopeName(value) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.create-project-properties {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .create-team-member :deep(.graph-checkbox-control) {

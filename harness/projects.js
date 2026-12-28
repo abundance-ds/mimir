@@ -18,16 +18,17 @@ const app = createApp({
       { id: 'north', kind: 'company', title: 'North Institute' },
       ...[
         ['Candidate', 'Evidence review', 'candidate', 'Possible review of the new evidence base.', 'acme'],
-        ['Pursuing', 'Research partnership', 'pursuing', 'Discussing the next study with the research team.', 'north'],
+        ['Conversation', 'Research partnership', 'in-conversation', 'Discussing the next study with the research team.', 'north', 'initiative', 'research'],
         ['Contracting', 'Outcomes report', 'contracting', 'Scope agreed. Contract terms under review.', 'acme'],
         ['Support', 'Client support', 'active', 'Ongoing support agreement. No current requests.', 'acme'],
-        ['Internal', 'Internal tools', 'initiative', 'Maintain the tools used across our projects.', ''],
+        ['Internal', 'Internal tools', 'active', 'Maintain the tools used across our projects.', '', 'initiative', 'internal-operations'],
         ['Hold', 'Evidence report', 'on-hold', 'Resume when funding is available.', 'north'],
-        ['Unknown', 'New engagement', '', '', ''],
+        ['Unknown', 'New engagement', '', '', '', '', ''],
         ['Previous', 'Earlier engagement', 'archived', 'Previous status is retained until reviewed.', 'north'],
         ['Finished', 'Study handover', 'done', 'Engagement ended after delivery.', 'acme'],
         ['Cancelled', 'Regional assessment', 'cancelled', 'Client decided not to proceed.', 'north'],
-      ].map(([id, title, status, summary, client]) => ({ id, title, kind: 'project', status, summary,
+      ].map(([id, title, status, summary, client, projectCategory = 'engagement', projectType = 'consulting']) => ({
+        id, title, kind: 'project', status, summary, projectCategory, projectType,
         relations: client ? [{ relation: 'for_company', target: client }] : [],
         scopeId: 'team', sourcePath: `/preview/graph/${id}.md`, sourceRevision: 'preview' })),
     ]

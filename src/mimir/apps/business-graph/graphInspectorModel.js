@@ -13,15 +13,6 @@ export const priorities = Object.freeze([
   { id: 'normal', label: 'Normal' },
   { id: 'low', label: 'Low' },
 ])
-export const projectTypes = Object.freeze([
-  { id: '', label: 'Not set' },
-  { id: 'client-engagement', label: 'Client engagement' },
-  { id: 'product', label: 'Product' },
-  { id: 'lead', label: 'Lead' },
-  { id: 'grant', label: 'Grant' },
-  { id: 'internal', label: 'Internal' },
-])
-export { PROJECT_STATUSES as projectStatuses } from '../../../shared/graphProjectStatus.js'
 export const entityStatuses = Object.freeze([
   { id: 'active', label: 'Active' },
   { id: 'former', label: 'Former' },

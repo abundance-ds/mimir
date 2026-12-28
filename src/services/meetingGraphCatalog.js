@@ -44,9 +44,7 @@ export async function createMeetingGraphEntity({ kind, title, scopeId, companyId
     relations: normalizedKind === 'person' && String(companyId || '').trim()
       ? [{ relation: 'works_at', target: String(companyId).trim(), legacy: false }]
       : [],
-    properties: normalizedKind === 'project'
-      ? { projectStatus: 'planned' }
-      : { status: 'active' },
+    properties: normalizedKind === 'project' ? {} : { status: 'active' },
   })
 }
 

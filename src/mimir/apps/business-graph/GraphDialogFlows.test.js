@@ -356,7 +356,7 @@ describe('Business Graph dialogs', () => {
     expect(document.querySelector('[data-create-tags]').value).toBe('heor')
   })
 
-  it.each(['', 'initiative'])('creates a Project with %s status', async status => {
+  it.each(['', 'in-conversation'])('creates a Project with %s status', async status => {
     wrapper = mount(GraphCreateDialog, {
       attachTo: document.body,
       props: {
@@ -371,7 +371,15 @@ describe('Business Graph dialogs', () => {
     })
     await flushPromises()
 
-    expect(document.querySelector('[data-create-project-status]').textContent).toContain(status ? 'Initiative' : 'None')
+    expect(document.querySelector('[data-create-project-status]').textContent).toContain(status ? 'In conversation' : 'None')
+    if (status) {
+      for (const [field, value] of [['category', 'engagement'], ['type', 'product']]) {
+        document.querySelector(`[data-create-project-${field}]`).click()
+        await flushPromises()
+        document.querySelector(`[data-graph-select-option="${value}"]`).click()
+        await flushPromises()
+      }
+    }
     const title = document.querySelector('[data-create-title]')
     title.value = 'New engagement'
     title.dispatchEvent(new Event('input', { bubbles: true }))
@@ -382,7 +390,7 @@ describe('Business Graph dialogs', () => {
     expect(wrapper.emitted('create')[0][0]).toEqual(expect.objectContaining({
       kind: 'project',
       scopeId: 'team:main',
-      properties: status ? { projectStatus: status } : {},
+      properties: status ? { projectStatus: status, projectCategory: 'engagement', projectType: 'product' } : {},
     }))
   })
 

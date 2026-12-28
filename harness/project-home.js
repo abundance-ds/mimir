@@ -13,7 +13,7 @@ document.documentElement.dataset.theme = params.get('theme') || 'parchment'
 const day = delta => { const date = new Date(); date.setDate(date.getDate() + delta); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}` }
 const project = { id: 'project-atlas', kind: 'project', title: 'Atlas — Evidence review', summary: '', tags: [], relations: [],
   body: params.has('empty') ? '' : '**Deliverable:** A defensible evidence package for the UK reimbursement submission.\n\n**Current focus:** Resolve the comparator set and complete quality control of the extraction.\n\n**Next milestone:** Client review on 25 September. Anna owns the submission brief.\n\n## Key resources\n\n- [Study protocol](https://example.org/atlas/protocol-v3.pdf)\n- [Evidence table](evidence/extraction.xlsx)\n- [Analysis plan](mimir://graph/analysis-plan)\n- [Economic model](models/base-case.xlsx)\n- [Client shared folder](https://example.org/atlas/shared)\n- [Submission brief](outputs/submission-brief.md)',
-  properties: { projectStatus: 'active', projectType: 'client-engagement' },
+  properties: { projectStatus: 'active', projectCategory: 'engagement', projectType: 'consulting' },
   provenance: { scopeId: 'team:main', scopeKind: 'team', sourceRevision: 'fixture', sourcePath: '/preview/graph/project-atlas.md' },
 }
 project.properties.home = { canvas: project.body, updatedAt: '2026-09-19T00:00:00Z' }

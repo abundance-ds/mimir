@@ -594,7 +594,7 @@ describe('GraphInspector', () => {
     wrapper.unmount()
   })
 
-  it.each(['active', 'initiative'])('saves %s Project status independently of its type', async status => {
+  it.each(['active', 'contracting'])('saves %s Project status independently of category and type', async status => {
     const projectNode = {
       ...project,
       summary: 'Client delivery context.',
@@ -621,8 +621,11 @@ describe('GraphInspector', () => {
     await wrapper.get('[data-graph-control="entry-properties"]').trigger('click')
     await flushPromises()
 
+    await wrapper.get('[aria-label="Project category"]').trigger('click')
+    document.querySelector('[data-graph-select-option="initiative"]').click()
+    await flushPromises()
     await wrapper.get('[aria-label="Project type"]').trigger('click')
-    document.querySelector('[data-graph-select-option="client-engagement"]').click()
+    document.querySelector('[data-graph-select-option="research"]').click()
     await flushPromises()
     await wrapper.get('[aria-label="Project status"]').trigger('click')
     document.querySelector(`[data-graph-select-option="${status}"]`).click()
@@ -631,7 +634,8 @@ describe('GraphInspector', () => {
 
     expect(savePayload(wrapper).payload).toEqual(expect.objectContaining({
       setProperties: {
-        projectType: 'client-engagement',
+        projectCategory: 'initiative',
+        projectType: 'research',
         projectStatus: status,
       },
       removeProperties: ['status'],

@@ -544,11 +544,25 @@ fn query_properties() -> Value {
     })
 }
 
-fn project_status_schema() -> Value {
+fn project_property_schemas() -> Value {
+    // Use the same choices as the Project controls, without the UI's empty options.
+    let fields: Value = serde_json::from_str(include_str!(
+        "../../../../src/shared/graphProjectFields.json"
+    ))
+    .expect("valid project field definitions");
     json!({
-        "type": "string",
-        "enum": ["initiative", "candidate", "pursuing", "contracting", "active", "on-hold", "done", "cancelled"],
-        "description": "Project category or engagement stage, independent of task status. Omit for None. Initiative covers internal efforts outside the client engagement stages. Active includes agreed engagements with no tasks. Done means ended, without judging success. Clear both projectStatus and legacy status to return to None."
+        "projectCategory": {
+            "type": "string", "enum": fields["projectCategory"],
+            "description": "Engagement: work for a prospective or current client. Initiative: self-directed work. Independent of project type and status."
+        },
+        "projectType": {
+            "type": "string", "enum": fields["projectType"],
+            "description": "Kind of work. Does not determine category or status."
+        },
+        "projectStatus": {
+            "type": "string", "enum": fields["projectStatus"],
+            "description": "Current stage, independent of category, type and task progress. Omit for None. Clear both projectStatus and status to return to None."
+        }
     })
 }
 
@@ -563,7 +577,7 @@ fn graph_create_properties() -> Value {
         "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
         "relations": relation_array(),
         "properties": { "type": "object", "additionalProperties": true,
-            "properties": { "projectStatus": project_status_schema() },
+            "properties": project_property_schemas(),
             "description": "Timesheet: any date span; entries [{id, date, minutes, description, invoice?}]. IDs unique/stable; dates YYYY-MM-DD; minutes integer 1–1440; invoice nonempty reference string (absent=Open)." },
     })
 }
@@ -583,7 +597,7 @@ fn graph_update_properties() -> Value {
             "description": "Replaces all outgoing links; use {relation, target}."
         })),
         "setProperties": { "type": "object", "additionalProperties": true,
-            "properties": { "projectStatus": project_status_schema() },
+            "properties": project_property_schemas(),
             "description": "Replaces whole property values, including arrays/objects. Timesheet: preserve other rows, IDs and unknown fields; invoice: nonempty reference string (absent=Open)." },
         "removeProperties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
     })

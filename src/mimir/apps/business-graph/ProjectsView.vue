@@ -6,6 +6,12 @@
           :data-graph-control="`projects-view-${view}`" :aria-pressed="graph.view === view"
           @click="graph.setView(view)">{{ view === 'board' ? 'Board' : 'List' }}</button>
       </div>
+      <GraphSelect v-model="graph.projectFilters.category" :options="categoryFilters" variant="quiet"
+        data-graph-control="projects-category-filter" aria-label="Filter projects by category"
+        :class="{ 'projects-filter-active': graph.projectFilters.category !== '*' }" />
+      <GraphSelect v-model="graph.projectFilters.type" :options="typeFilters" variant="quiet"
+        data-graph-control="projects-type-filter" aria-label="Filter projects by type"
+        :class="{ 'projects-filter-active': graph.projectFilters.type !== '*' }" />
       <GraphSelect :model-value="graph.projectFilters.status" :options="statusFilters" variant="quiet"
         data-graph-control="projects-status-filter" aria-label="Filter projects by status"
         :class="{ 'projects-filter-active': graph.projectFilters.status !== '*' }"
@@ -15,7 +21,7 @@
         :class="{ 'projects-filter-active': graph.projectFilters.client }" />
       <GraphCheckbox :model-value="graph.projectFilters.showClosed" data-graph-control="projects-show-closed"
         @update:model-value="setShowClosed">Show closed</GraphCheckbox>
-      <button v-if="graph.projectFilters.status !== '*' || graph.projectFilters.client" type="button"
+      <button v-if="hasFilters" type="button"
         data-graph-control="projects-clear-filters" @click="clearFilters">Clear filters</button>
     </div>
     <p v-if="error" class="projects-message projects-error" role="alert">{{ error }}</p>
@@ -40,7 +46,7 @@
     </div>
     <div v-else ref="list" class="projects-list" data-projects-list>
       <div class="projects-list-content">
-        <div class="projects-list-heading"><span>Project</span><span>Client</span><span>Status</span><span>Summary</span><span /></div>
+        <div class="projects-list-heading"><span>Project</span><span>Category / type</span><span>Client</span><span>Status</span><span>Summary</span><span /></div>
         <ProjectEntry v-for="project in rows" :key="project.id" :project="project"
           :clients="clients(project)" :busy="pending.has(project.id)"
           @open="$emit('open', $event)" @work="openWork" @status="saveStatus(project, $event)" />
@@ -58,7 +64,10 @@ import { computed, ref } from 'vue'
 import { IconPlus } from '@tabler/icons-vue'
 import { useBusinessGraphStore } from '../../../stores/businessGraph.js'
 import { projectClients } from '../../../stores/businessGraphProjects.js'
-import { PROJECT_STATUSES, projectStatus, projectStatusGroup, projectStatusPatch } from '../../../shared/graphProjectStatus.js'
+import {
+  PROJECT_CATEGORIES, PROJECT_STATUSES, PROJECT_TYPES,
+  projectStatus, projectStatusGroup, projectStatusPatch,
+} from '../../../shared/graphProjectFields.js'
 import { graphErrorMessage } from './graphErrors.js'
 import { useBoardDrag } from './useBoardDrag.js'
 import GraphSelect from './GraphSelect.vue'
@@ -70,6 +79,8 @@ const graph = useBusinessGraphStore()
 const board = ref(null), list = ref(null), pending = ref(new Set()), error = ref(''), feedback = ref('')
 const rows = computed(() => graph.visibleNodes)
 const clients = project => projectClients(project, graph.projectCompanies)
+const categoryFilters = [{ id: '*', label: 'All categories' }, { id: '', label: 'No category' }, ...PROJECT_CATEGORIES.slice(1)]
+const typeFilters = [{ id: '*', label: 'All types' }, { id: '', label: 'No type' }, ...PROJECT_TYPES.slice(1)]
 const statusFilters = [{ id: '*', label: 'All statuses' }, ...PROJECT_STATUSES]
 const clientFilters = computed(() => {
   const clientsById = new Map(graph.projects.flatMap(clients).map(client => [client.id, client]))
@@ -92,9 +103,12 @@ function setShowClosed(value) {
   graph.projectFilters.showClosed = value
   if (!value && ['done', 'cancelled'].includes(graph.projectFilters.status)) graph.projectFilters.status = '*'
 }
+const hasFilters = computed(() => {
+  const { category, type, status, client } = graph.projectFilters
+  return category !== '*' || type !== '*' || status !== '*' || Boolean(client)
+})
 function clearFilters() {
-  graph.projectFilters.status = '*'
-  graph.projectFilters.client = ''
+  Object.assign(graph.projectFilters, { category: '*', type: '*', status: '*', client: '' })
 }
 function openWork(project) { graph.requestedProjectWork = project }
 
@@ -170,8 +184,11 @@ defineExpose({
 .projects-dragged { opacity: .5; }
 .projects-column-empty { padding: 20px 10px; color: var(--color-ink-4); font-size: 11px; }
 .projects-list { flex: 1; min-height: 0; overflow: auto; }
-.projects-list-content { min-width: 690px; }
-.projects-list-heading { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(160px, 1.3fr) minmax(100px, .8fr) 118px minmax(180px, 1.5fr) 44px; align-items: center; gap: 10px; min-height: 30px; padding: 0 12px; border-bottom: 1px solid var(--color-rule); background: var(--color-chrome-mid); color: var(--color-ink-3); font-size: 11px; }
+.projects-list-content {
+  --project-columns: minmax(150px, 1.3fr) minmax(175px, 1fr) minmax(100px, .8fr) 124px minmax(160px, 1.5fr) 44px;
+  min-width: 840px;
+}
+.projects-list-heading { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: var(--project-columns); align-items: center; gap: 10px; min-height: 30px; padding: 0 12px; border-bottom: 1px solid var(--color-rule); background: var(--color-chrome-mid); color: var(--color-ink-3); font-size: 11px; }
 .projects-empty { padding: 36px 24px; color: var(--color-ink-3); font-size: 12px; line-height: 1.8; }
 .projects-empty button { margin-top: 8px; color: var(--color-accent); }
 .projects-message { padding: 8px 12px; font-size: 12px; }

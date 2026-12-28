@@ -94,7 +94,10 @@ export const BUSINESS_GRAPH_UI_INVENTORY = Object.freeze({
     'confirm-cancel',
     'confirm-submit',
   ],
-  projects: ['projects-status-filter', 'projects-client-filter', 'projects-show-closed', 'projects-clear-filters', 'projects-empty-create'],
+  projects: [
+    'projects-category-filter', 'projects-type-filter', 'projects-status-filter', 'projects-client-filter',
+    'projects-show-closed', 'projects-clear-filters', 'projects-empty-create',
+  ],
   filters: [
     'filters-trigger',
     'display-trigger',

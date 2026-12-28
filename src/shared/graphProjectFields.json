@@ -1,0 +1,5 @@
+{
+  "projectCategory": ["engagement", "initiative"],
+  "projectType": ["consulting", "research", "product", "internal-operations", "experiment", "grant"],
+  "projectStatus": ["candidate", "in-conversation", "contracting", "active", "on-hold", "done", "cancelled"]
+}

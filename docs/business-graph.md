@@ -265,23 +265,31 @@ restrict it. A failure shows **Retry**, not an empty result. Fixture:
 
 Projects has Board and List views over the complete Project catalog in the
 selected scopes. Projects without tasks or local workspace links remain visible.
-Work and Graph filters never restrict this catalog. Search matches Project title,
-summary, tags, status, and linked client names. Client links use `for_company`.
-Client names also come from a complete catalog, not the first entry page.
+Work and Graph filters never restrict this catalog. Both views filter by
+category, type, status, and client. Search includes those labels, Project
+title, summary, and tags. Client links use `for_company` and resolve against
+the complete company catalog, not the first entry page.
 
-`projectStatus` records the project category or engagement stage, independently
-of issue status. Missing means **None**. The supported values are:
+The three optional Project fields are independent. Changing a category retains
+the same Project, history, and links. No field restricts the choices for another.
+The renderer and agent schemas share `src/shared/graphProjectFields.json`.
 
-| Value | Meaning |
+- `projectCategory`: `engagement` for current or prospective client work,
+  `initiative` for self-directed work. A client link does not set the category.
+- `projectType`: the kind of work, not a workflow. Grant includes application
+  and delivery work.
+- `projectStatus`: the current stage, independent of task progress. Missing
+  means **None**.
+
+| Status | Meaning |
 |---|---|
-| `initiative` | Internal initiative or continuing effort outside the client engagement stages. |
-| `candidate` | Possible project; no active effort to secure it yet. |
-| `pursuing` | Active outreach, discussions, or proposal work. |
-| `contracting` | Intention to proceed; agreement is not final. |
-| `active` | Agreed and current, including engagements with no open tasks. |
+| `candidate` | Possible work worth considering. |
+| `in-conversation` | Exploring possibilities, including requests and proposals. |
+| `contracting` | Working towards a formal agreement. |
+| `active` | Current work, including engagements with no open tasks. |
 | `on-hold` | Whole project suspended, with an intention to resume. |
-| `done` | Engagement ended; no judgement of success or client satisfaction. |
-| `cancelled` | Proposed project or engagement will not go ahead. |
+| `done` | Work ended, without a judgement of success. |
+| `cancelled` | Work will not proceed. |
 
 Board columns follow this order, with None first. Rows sort by title. Pointer
 drag changes status only; it does not rank Projects. The status control provides
@@ -294,13 +302,11 @@ both `projectStatus` and the legacy `status` field. No task edit changes a Proje
 status, and no Project status edit changes its tasks. Creation defaults to None;
 creation from a Board column uses that column's status.
 
-Older values display as `warm-lead` → Candidate, `planned` → Active, `waiting` →
-On hold, and `completed` → Done. This is a read mapping, not a file migration.
-Other previous values, including `archived`, remain visible with their stored
-label in the None group. An unrelated Details save preserves the old value;
-only a status change writes the new field. `projectStatus` takes precedence over
-legacy `status` in native summaries and renderer views. Fixture:
-`harness/projects.html`.
+Unknown field values stay visible but are not selectable. They share the
+empty group (None, No category, or No type). Only an explicit change to that
+field replaces or clears the stored value. There are no value aliases.
+`projectStatus` takes precedence over `status` in native summaries and
+renderer views. Fixture: `harness/projects.html`.
 
 ### Graph table and Work
 

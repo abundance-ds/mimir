@@ -25,7 +25,7 @@
 </template>
 
 <script setup>
-import { projectStatusLabel } from '../../../shared/graphProjectStatus.js'
+import { projectStatusLabel } from '../../../shared/graphProjectFields.js'
 import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { useProjectHomeStore } from '../../../stores/projectHome.js'
 import { useBusinessGraphStore } from '../../../stores/businessGraph.js'

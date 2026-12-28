@@ -794,7 +794,6 @@ export function useWorkspaceBootstrap({
         kind: 'project',
         title: newProjectTitle,
         scopeId: teamRoot ? 'team:main' : 'private:local',
-        properties: { projectStatus: 'planned' },
       })
       if (!isCurrent()) return false
       project = created.id
@@ -944,7 +943,6 @@ export function useWorkspaceBootstrap({
       if (title) {
         const created = await createGraphNode({
           kind: 'project', title, scopeId: graph.defaultWriteScope('project'),
-          properties: { projectStatus: 'planned' },
         })
         project = created.id
       }

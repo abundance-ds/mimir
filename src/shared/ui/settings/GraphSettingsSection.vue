@@ -578,7 +578,6 @@ async function saveCurrentWorkspace() {
         kind: 'project',
         title: newProjectTitle.value.trim(),
         scopeId: teamAvailable.value ? 'team:main' : 'private:local',
-        properties: { projectStatus: 'planned' },
       })
       project = created.id
     }

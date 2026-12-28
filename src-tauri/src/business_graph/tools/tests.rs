@@ -496,7 +496,7 @@ fn pi_graph_cli_pty_bridge() {
 }
 
 #[test]
-fn graph_tools_describe_project_commitment_states() {
+fn graph_tools_describe_independent_project_fields() {
     for (name, property) in [
         ("graph.create", "properties"),
         ("graph.update", "setProperties"),
@@ -505,13 +505,28 @@ fn graph_tools_describe_project_commitment_states() {
             .into_iter()
             .find(|(tool, _, _, _)| *tool == name)
             .unwrap();
-        let status = &schema["properties"][property]["properties"]["projectStatus"];
+        let fields = &schema["properties"][property]["properties"];
+        assert_eq!(
+            fields["projectCategory"]["enum"],
+            json!(["engagement", "initiative"])
+        );
+        assert_eq!(
+            fields["projectType"]["enum"],
+            json!([
+                "consulting",
+                "research",
+                "product",
+                "internal-operations",
+                "experiment",
+                "grant"
+            ])
+        );
+        let status = &fields["projectStatus"];
         assert_eq!(
             status["enum"],
             json!([
-                "initiative",
                 "candidate",
-                "pursuing",
+                "in-conversation",
                 "contracting",
                 "active",
                 "on-hold",

@@ -56,7 +56,12 @@ describe('meeting Graph catalog', () => {
     }))
   })
 
-  it('creates only a minimal Project or Person in the selected normal scope', async () => {
+  it('does not assign a lifecycle stage when creating a project from a meeting', async () => {
+    await createMeetingGraphEntity({ kind: 'project', title: 'New project', scopeId: 'team:main' })
+    expect(createGraphNode).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project', properties: {} }))
+  })
+
+  it('creates a minimal Person in the selected normal scope', async () => {
     vi.mocked(createGraphNode).mockResolvedValue({ id: 'person-new', kind: 'person' })
     await createMeetingGraphEntity({ kind: 'person', title: 'New Person', scopeId: 'team:main' })
     expect(createGraphNode).toHaveBeenCalledWith({

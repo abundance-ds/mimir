@@ -526,16 +526,15 @@ fn source_context_edit_rebases_over_canvas_only_and_rejects_other_changes() {
 #[test]
 fn project_status_round_trips_independently_of_issue_status() {
     let (_temp, root) = root();
-    let path = write(&root, "engagement", "---\nkind: project\ntitle: Engagement\nstatus: planned\nprojectStatus: contracting\n---\nContext.");
+    let path = write(&root, "engagement", "---\nkind: project\ntitle: Engagement\nstatus: planned\nprojectStatus: contracting\nprojectCategory: initiative\nprojectType: research\n---\nContext.");
     let task_path = write(&root, "task", "---\nkind: issue\ntitle: Task\nstatus: waiting\nlinks: [\"part_of engagement\"]\n---\nTask context.");
     let task_before = fs::read_to_string(&task_path).unwrap();
     let runtime = GraphRuntime::from_roots(vec![root]);
     let mut node = runtime.get("engagement").unwrap().unwrap();
     assert_eq!(node.compact().status.as_deref(), Some("contracting"));
     for status in [
-        "initiative",
         "candidate",
-        "pursuing",
+        "in-conversation",
         "contracting",
         "active",
         "on-hold",
@@ -570,6 +569,9 @@ fn project_status_round_trips_independently_of_issue_status() {
                 Some(status)
             }
         );
+        let summary = serde_json::to_value(saved.compact()).unwrap();
+        assert_eq!(summary["projectCategory"], "initiative");
+        assert_eq!(summary["projectType"], "research");
         assert_eq!(fs::read_to_string(&task_path).unwrap(), task_before);
     }
 }

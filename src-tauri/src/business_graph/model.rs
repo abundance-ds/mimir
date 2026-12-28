@@ -158,6 +158,16 @@ impl GraphNode {
             summary: self.summary.clone(),
             tags: self.tags.clone(),
             status: self.status().map(str::to_string),
+            project_category: self
+                .properties
+                .get("projectCategory")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            project_type: self
+                .properties
+                .get("projectType")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
             priority: self.priority().map(str::to_string),
             due_date: self
                 .properties
@@ -255,6 +265,10 @@ pub struct GraphNodeSummary {
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_category: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_type: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

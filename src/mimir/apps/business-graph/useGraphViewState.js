@@ -1,5 +1,5 @@
 import { computed, ref, toRef, watch } from 'vue'
-import { PROJECT_STATUSES } from '../../../shared/graphProjectStatus.js'
+import { PROJECT_CATEGORIES, PROJECT_STATUSES, PROJECT_TYPES } from '../../../shared/graphProjectFields.js'
 import { BUSINESS_SECTIONS } from '../../../stores/businessGraph.js'
 import { useGraphIdentity } from '../../../stores/identity.js'
 import { waitingOnHuman } from './predicates.js'
@@ -312,8 +312,11 @@ function hydrateViewState({
   }
 
   const projects = saved.projects || {}
+  const filter = (options, value) => options.some(option => option.id === value) ? value : '*'
   graph.projectFilters = {
-    status: projects.status === '*' || PROJECT_STATUSES.some(option => option.id === projects.status) ? projects.status : '*',
+    category: filter(PROJECT_CATEGORIES, projects.category),
+    type: filter(PROJECT_TYPES, projects.type),
+    status: filter(PROJECT_STATUSES, projects.status),
     client: typeof projects.client === 'string' ? projects.client : '',
     showClosed: projects.showClosed === true,
   }

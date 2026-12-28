@@ -350,6 +350,22 @@ describe('business graph store', () => {
     expect(store.visibleNodes.some(node => node.id === 'project-alpha')).toBe(true)
   })
 
+  it('keeps the project in category and type filters after a status change', async () => {
+    const graph = useBusinessGraphStore()
+    graph.setSection('projects')
+    graph.projectFilters.category = 'initiative'
+    graph.projectFilters.type = 'research'
+    updateGraphNode.mockResolvedValueOnce({
+      id: 'study', kind: 'project', title: 'Study',
+      properties: { projectStatus: 'contracting', projectCategory: 'initiative', projectType: 'research' },
+      provenance: { scopeId: 'team:main', sourceRevision: 'rev-2' },
+    })
+    await graph.update({ id: 'study', expectedRevision: 'rev-1', setProperties: { projectStatus: 'contracting' } })
+    expect(graph.visibleNodes).toMatchObject([
+      { id: 'study', status: 'contracting', projectCategory: 'initiative', projectType: 'research' },
+    ])
+  })
+
   it('does not apply a late project status result to a different workspace', async () => {
     const store = useBusinessGraphStore()
     await store.start('/alpha')

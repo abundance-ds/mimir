@@ -38,13 +38,13 @@ describe('graph inspector file properties', () => {
 })
 
 
-describe('Project status persistence', () => {
+describe('Project field persistence', () => {
   const project = properties => ({ id: 'support', kind: 'project', title: 'Support', properties,
     provenance: { sourcePath: '/team/graph/support.md', sourceRevision: 'rev-1' } })
 
   it.each([
-    [{}, ''], [{ projectStatus: 'initiative' }, 'initiative'], [{ status: 'waiting' }, 'on-hold'], [{ projectStatus: 'warm-lead' }, 'candidate'],
-    [{ projectStatus: 'planned' }, 'active'], [{ projectStatus: 'completed' }, 'done'],
+    [{}, ''], [{ projectStatus: 'initiative' }, 'initiative'], [{ status: 'waiting' }, 'waiting'],
+    [{ projectStatus: 'warm-lead' }, 'warm-lead'], [{ projectStatus: 'planned' }, 'planned'],
     [{ projectStatus: 'archived' }, 'archived'], [{ projectStatus: 'custom' }, 'custom'],
   ])('preserves previous or missing status during an unrelated save: %j', (properties, displayed) => {
     const node = project(properties), draft = {}
@@ -57,10 +57,26 @@ describe('Project status persistence', () => {
     expect(payload.removeProperties).not.toContain('projectStatus')
   })
 
-  it('gives projectStatus precedence and clears both fields for None', () => {
-    const node = project({ status: 'planned', projectStatus: 'pursuing' }), draft = {}
+  it('preserves unknown values until that field is explicitly cleared or replaced', () => {
+    const node = project({ projectCategory: 'other', projectType: 'client', projectStatus: 'lost' })
+    const draft = {}
     hydrateInspectorDraft(draft, node)
-    expect(draft.projectStatus).toBe('pursuing')
+    draft.summary = 'Still under review'
+    const patch = () => buildInspectorSave({ node, draft, tags: [], nodes: [] }).payload
+    expect(patch()).toMatchObject({ setProperties: {}, removeProperties: [] })
+    expect(patch().setProperties).toEqual({})
+    draft.projectCategory = 'engagement'
+    expect(patch().setProperties).toEqual({ projectCategory: 'engagement' })
+    draft.projectType = ''
+    draft.projectStatus = 'cancelled'
+    expect(patch().setProperties).toEqual({ projectCategory: 'engagement', projectStatus: 'cancelled' })
+    expect(patch().removeProperties).toEqual(['projectType', 'status'])
+  })
+
+  it('gives projectStatus precedence and clears both fields for None', () => {
+    const node = project({ status: 'planned', projectStatus: 'in-conversation' }), draft = {}
+    hydrateInspectorDraft(draft, node)
+    expect(draft.projectStatus).toBe('in-conversation')
     draft.projectStatus = ''
     const { payload } = buildInspectorSave({ node, draft, tags: [], nodes: [] })
     expect(payload.removeProperties).toEqual(expect.arrayContaining(['status', 'projectStatus']))
