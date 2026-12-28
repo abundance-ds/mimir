@@ -14,6 +14,7 @@ import {
 } from '../../services/workspaceConfig.js'
 import {
   cloneProjectRepository,
+  checkoutMode,
   githubRepository,
   projectFoldersByOrigin,
   projectOrigin,
@@ -27,7 +28,7 @@ import { readFile } from '../../services/fileSystem.js'
 import { scratchpadInstructionUpdate } from '../../shared/agentInstructions.js'
 import {
   managedProjectStatus,
-  setManagedProjectEnabled,
+  setProjectGitMode,
   teamRepositoryStatus,
 } from '../../services/managedRepositories.js'
 import { activityWorkspacePath, normalizedWorkspacePath } from '../activityWorkspace.js'
@@ -383,7 +384,7 @@ export function useWorkspaceBootstrap({
         if (!disposed) diagnostic.value = `Files downloaded to ${path}. Use Open folder to open them.`
         return false
       }
-      return await openWorkspace(path, { project, expectedRepository: url })
+      return await openWorkspace(path, { project, expectedRepository: url, freshClone: true })
     } catch (cause) {
       if (!disposed) diagnostic.value = `Could not get files from ${repository}: ${errorMessage(cause)}`
       return false
@@ -398,6 +399,7 @@ export function useWorkspaceBootstrap({
     create = false,
     project = null,
     expectedRepository = '',
+    freshClone = false,
     restoreActivity = true,
     fallbackToHome = activate,
     generation = ++openGeneration,
@@ -430,7 +432,11 @@ export function useWorkspaceBootstrap({
         const { invoke } = await import('@tauri-apps/api/core')
         await invoke('create_dir', { path, exclusive: true })
         if (!isCurrent()) return false
-        await setManagedProjectEnabled(path, false, { initialize: true })
+        await setProjectGitMode(path, 'local', { initialize: true })
+        if (!isCurrent()) return false
+      }
+      if (freshClone && mountIntent.checkoutMode && mountIntent.checkoutMode !== 'manual') {
+        await setProjectGitMode(path, mountIntent.checkoutMode, { expectedOrigin: expectedRepository })
         if (!isCurrent()) return false
       }
       await prepareEditorWorkspaceSwitch()
@@ -717,6 +723,7 @@ export function useWorkspaceBootstrap({
     if (expectedRepository && !projectRepositoryUrls(node).includes(expectedRepository)) {
       throw new Error('This repository is no longer linked to the project.')
     }
+    return node
   }
 
   async function ensureWorkspaceConfiguration(path, { create = false, project: target = null, expectedRepository, mountIntent, isCurrent = () => !disposed } = {}) {
@@ -749,7 +756,8 @@ export function useWorkspaceBootstrap({
     if (!isCurrent()) return false
 
     if (target?.id) {
-      await verifyProjectTarget(target, expectedRepository)
+      const node = await verifyProjectTarget(target, expectedRepository)
+      if (expectedRepository) mountIntent.checkoutMode = checkoutMode(node, expectedRepository)
       if (!isCurrent()) return false
       if (existing?.project && existing.project !== target.id) {
         throw new Error('This folder belongs to a different Project. Choose another folder.')
@@ -767,8 +775,9 @@ export function useWorkspaceBootstrap({
     if (existing?.project && linked?.kind === 'project' && !conflict) return existing
     if (existing && !existing.project && !target && !matches.length) return existing
     const selected = target?.id || (!existing?.project && matches.length === 1 ? matches[0].id : '')
+    const scope = target?.provenance?.scopeId || target?.scopeId || projects.find(item => item.id === selected)?.scopeId
     const draft = selected
-      ? { project: selected, graphScope: existing?.graphScope || 'team' }
+      ? { project: selected, graphScope: existing?.graphScope || (scope === 'private:local' ? 'workspace' : 'team') }
       : await requestWorkspaceSetup({
           path: workspace,
           projects,
@@ -784,7 +793,7 @@ export function useWorkspaceBootstrap({
       await invoke('create_dir', { path: workspace, exclusive: true })
       if (!isCurrent()) return false
       // Publication is a separate action on Project Home.
-      await setManagedProjectEnabled(workspace, false, { initialize: true })
+      await setProjectGitMode(workspace, 'local', { initialize: true })
       if (!isCurrent()) return false
     }
     let project = String(draft.project || '').trim()

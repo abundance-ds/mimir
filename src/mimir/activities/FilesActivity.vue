@@ -24,6 +24,8 @@
         </WorkbenchMenu>
       </div>
       <span class="min-w-0 flex-1" />
+      <FolderGitControl v-if="files.workspacePath" :key="files.workspacePath" :workspace="files.workspacePath"
+        :status="managedGitStatus" @changed="gitReview.refreshChanges({ force: true })" />
       <WorkbenchMenu
         :key="`${files.workspacePath}:${viewMode}:${searchMode}`"
         label="File actions"
@@ -679,6 +681,7 @@ import FileHistoryPanel from '../components/FileHistoryPanel.vue'
 import FileTreeRow from '../components/FileTreeRow.vue'
 import GitChangesList from '../components/GitChangesList.vue'
 import { pathIsInsideWorkspace, useFileStore } from '../../stores/files.js'
+import FolderGitControl from '../components/FolderGitControl.vue'
 import { useGitReviewStore } from '../../stores/gitReview.js'
 import { useSettingsStore } from '../../stores/settings.js'
 import { useBusinessGraphStore } from '../../stores/businessGraph.js'
@@ -2059,10 +2062,14 @@ function directionOptions(key) {
 
 <style scoped>
 .files-compact-view-menu { display: none; }
-@container files (max-width: 191px) {
+@container files (max-width: 219px) {
   [data-files-compact-toolbar] > [data-files-mode] { display: none; }
   .files-compact-view-menu { display: block; }
   .files-compact .files-search-field kbd { display: none; }
+}
+
+@container files (max-width: 155px) {
+  [data-files-compact-toolbar] { gap: 0; padding-inline: 2px; }
 }
 
 .files-compact .files-search-field { width:100%; flex:none; }

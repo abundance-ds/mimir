@@ -263,6 +263,7 @@ import { focusedProject } from './trackerProject.js'
 import { projectChatLinksKey, useProjectChats } from './composables/useProjectChats.js'
 import { projectNavigationKey } from './projectNavigation.js'
 import { cachedWorkspaceConfig } from '../services/workspaceConfig.js'
+import { useGitReviewStore } from '../stores/gitReview.js'
 import { useBusinessGraphStore } from '../stores/businessGraph.js'
 import { useChatStore } from '../stores/chat.js'
 import { useFileStore } from '../stores/files.js'
@@ -1077,7 +1078,11 @@ onMounted(async () => {
     void Promise.resolve(scratchpadMigration()).then(path => { if (scratchpadNoticeActive) scratchpadArchive.value = path || '' })
       .catch(cause => { if (scratchpadNoticeActive) showDiagnostic(`Scratchpad recovery: ${errorMessage(cause)}`) })
   }
+  const gitReview = useGitReviewStore()
   stopManagedSyncLifecycle = installManagedSyncLifecycle({
+    onProjectChanged(root) {
+      if (root === gitReview.workspacePath || root === gitReview.managedStatus?.root) gitReview.scheduleRefresh(100)
+    },
     onError(message) {
       showManagedSyncDiagnostic(message)
     },

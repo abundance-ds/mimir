@@ -9,7 +9,7 @@
 @media(prefers-color-scheme:dark) { :root { --paper:#222321; --surface:#292a28; --chrome:#31322f; --mid:#3c3d39; --high:#42433e; --ink:#f1f0eb; --muted:#b7b7ad; --rule:#53544e; --accent:#edaa8a; --tint:#3e3430; } }
 * { box-sizing:border-box; }
 body { margin:0; background:var(--paper); color:var(--ink); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
-main { width:min(744px,100%); margin:clamp(28px,10vh,100px) auto; padding:0 24px; }
+main { width:min(850px,100%); margin:clamp(28px,10vh,100px) auto; padding:0 24px; }
 h1 { margin:0; font-size:clamp(26px,4vw,36px); letter-spacing:-.045em; line-height:1.15; font-weight:650; }
 .intro { margin:9px 0 30px; color:var(--muted); }
 .layout { display:grid; grid-template-columns:280px 1fr; gap:clamp(30px,5vw,62px); align-items:start; }
@@ -41,15 +41,29 @@ code,kbd,.path { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
 .empty { padding:5px 12px; font-size:12px; color:var(--muted); }
 .restore { display:flex; align-items:center; gap:12px; width:100%; height:28px; font-size:12px; padding:0 17px; }
 [hidden] { display:none !important; }
-.choices { display:grid; gap:2px; }
-.choice { width:100%; display:grid; grid-template-columns:36px 1fr 14px; gap:12px; align-items:center; text-align:left; padding:11px 12px; border:1px solid transparent; }
-.choice[aria-pressed=true] { background:var(--tint); border-color:var(--rule); }
-.choice:hover { background:var(--mid); }
-.choice > svg:first-child { width:30px; height:30px; }
-.choice strong { display:block; font-size:14px; font-weight:600; }
-.choice small { color:var(--muted); font-size:12px; }
-.choice .tick { color:var(--accent); visibility:hidden; }
-.choice[aria-pressed=true] .tick { visibility:visible; }
+.sets { width:100%; border-collapse:collapse; font-size:12px; }
+.sets th { font-weight:550; }
+.sets th:first-child { text-align:left; }
+.sets th:not(:first-child), .sets td { text-align:center; width:19%; }
+.sets thead th { padding:5px 2px 8px; color:var(--muted); font-size:11px; }
+.sets tbody th,.sets tfoot th { padding:4px 8px 4px 0; }
+.sets tbody tr { border-top:1px solid var(--rule); }
+.sets tfoot { border-top:2px solid var(--rule); color:var(--muted); }
+.sample { display:inline-grid; place-items:center; width:38px; height:36px; border:1px solid transparent; }
+.sample:hover { background:var(--mid); }
+.sample[aria-pressed=true] { border-color:var(--accent); background:var(--tint); color:var(--ink); }
+.comparison { min-width:0; }
+.comparison .caption { align-items:center; margin-bottom:8px; }
+.comparison h2 { margin:0; }
+.zoom { font-size:11px; color:var(--muted); display:flex; gap:4px; align-items:center; }
+.zoom input { accent-color:var(--accent); }
+.comparison.enlarged .sets svg { width:26px; height:26px; }
+.previous { margin-top:14px; }
+.previous summary { cursor:pointer; font-size:12px; color:var(--muted); }
+fieldset { display:grid; gap:9px; margin:0 0 15px; padding:0; border:0; }
+legend { font-size:12px; font-weight:600; margin-bottom:5px; }
+fieldset label { display:flex; align-items:center; gap:6px; font-size:13px; }
+fieldset input { accent-color:var(--accent); }
 .output { margin:12px 0 0; color:var(--muted); font-size:12px; min-height:17px; }
 dialog { width:min(328px,calc(100vw - 32px)); padding:18px; border:1px solid var(--rule); background:var(--surface); color:var(--ink); box-shadow:0 8px 30px #0002; }
 dialog::backdrop { background:#15151240; }
@@ -112,10 +126,115 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
 <symbol id="automatic" viewBox="0 0 16 16" stroke="none" fill="currentColor"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></symbol>
+<!-- Selected Tabler icons.
+MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<symbol id="laptop" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M3 19l18 0"/>
+  <path d="M5 7a1 1 0 0 1 1 -1h12a1 1 0 0 1 1 1v8a1 1 0 0 1 -1 1h-12a1 1 0 0 1 -1 -1l0 -8"/>
+</symbol>
+<symbol id="git-mark" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M15 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/>
+  <path d="M11 8a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/>
+  <path d="M11 16a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/>
+  <path d="M12 15v-6"/>
+  <path d="M15 11l-2 -2"/>
+  <path d="M11 7l-1.9 -1.9"/>
+  <path d="M13.446 2.6l7.955 7.954a2.045 2.045 0 0 1 0 2.892l-7.955 7.955a2.045 2.045 0 0 1 -2.892 0l-7.955 -7.955a2.045 2.045 0 0 1 0 -2.892l7.955 -7.955a2.045 2.045 0 0 1 2.892 0"/>
+</symbol>
+<symbol id="pages" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M15 3v4a1 1 0 0 0 1 1h4"/>
+  <path d="M18 17h-7a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h4l5 5v7a2 2 0 0 1 -2 2"/>
+  <path d="M16 17v2a2 2 0 0 1 -2 2h-7a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h2"/>
+</symbol>
+<symbol id="repeat" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M4 12v-3a3 3 0 0 1 3 -3h13m-3 -3l3 3l-3 3"/>
+  <path d="M20 12v3a3 3 0 0 1 -3 3h-13m3 3l-3 -3l3 -3"/>
+</symbol>
+<symbol id="minus" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/>
+  <path d="M9 12l6 0"/>
+</symbol>
+<symbol id="commit" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/>
+  <path d="M12 3l0 6"/>
+  <path d="M12 15l0 6"/>
+</symbol>
+<symbol id="branch-bolt" viewBox="0 0 16 16" stroke-width="1.5">
+  <path d="M3 3v10m0-2.5c2.2 0 4.2-.7 5.5-2"/>
+  <g fill="currentColor" stroke="none"><circle cx="3" cy="2.8" r="2"/><circle cx="3" cy="13" r="2"/>
+    <path d="M13.5.7 7.3 7.2h3.5l-1.6 5.1 6.1-7.5h-3.5z"/></g>
+</symbol>
+<!-- Tabler git-branch, covered by the Tabler license above. -->
+<symbol id="branch-arrow" viewBox="0 0 24 24" stroke-width="2">
+  <circle cx="7" cy="18" r="2"/><circle cx="7" cy="6" r="2"/><circle cx="17" cy="6" r="2"/>
+  <path d="M7 8v8m2 2h6a2 2 0 0 0 2-2v-5m-3 3 3-3 3 3"/>
+</symbol>
+<symbol id="branch-loop" viewBox="0 0 24 24" stroke-width="2.1">
+  <path d="M4.5 5v14m0-7c5 0 8-2 8-7"/>
+  <g fill="currentColor"><circle cx="4.5" cy="5" r="1.8"/><circle cx="4.5" cy="19" r="1.8"/><circle cx="12.5" cy="4.5" r="1.8"/></g>
+  <path d="M12 14a5 5 0 0 1 8.6-.7l.5 1M21.3 11v3.8h-3.8M21 19a5 5 0 0 1-8.5 1l-.5-1M11.8 22v-3.8h3.8"/>
+</symbol>
+<symbol id="refresh" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/>
+  <path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/>
+</symbol>
+<symbol id="unplugged" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M16.123 16.092l-.177 .177a5.81 5.81 0 1 1 -8.215 -8.215l.159 -.159"/>
+  <path d="M4 20l3.5 -3.5"/>
+  <path d="M15 4l-3.5 3.5"/>
+  <path d="M20 9l-3.5 3.5"/>
+  <path d="M3 3l18 18"/>
+</symbol>
+<symbol id="upload" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/>
+  <path d="M7 9l5 -5l5 5"/>
+  <path d="M12 4l0 12"/>
+</symbol>
+<symbol id="up-down" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M7 3l0 18"/>
+  <path d="M10 6l-3 -3l-3 3"/>
+  <path d="M20 18l-3 3l-3 -3"/>
+  <path d="M17 21l0 -18"/>
+</symbol>
+<symbol id="book" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M19 4v16h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12"/>
+  <path d="M19 16h-12a2 2 0 0 0 -2 2"/>
+  <path d="M9 8h6"/>
+</symbol>
+<symbol id="cloud" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M6.657 18c-2.572 0 -4.657 -2.007 -4.657 -4.483c0 -2.475 2.085 -4.482 4.657 -4.482c.393 -1.762 1.794 -3.2 3.675 -3.773c1.88 -.572 3.956 -.193 5.444 1c1.488 1.19 2.162 3.007 1.77 4.769h.99c1.913 0 3.464 1.56 3.464 3.486c0 1.927 -1.551 3.487 -3.465 3.487h-11.878"/>
+</symbol>
+<symbol id="box" viewBox="0 0 24 24" stroke-width="2">
+  <path d="M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"/>
+  <path d="M12 12l8 -4.5"/>
+  <path d="M12 12l0 9"/>
+  <path d="M12 12l-8 -4.5"/>
+</symbol>
 </defs></svg>
 <main>
 <h1>Git in the Files sidebar</h1>
-<p class="intro">Choose a state. Click the toolbar icon beside ⋯ to open Git settings.</p>
+<p class="intro">Click any icon to try it in the Files header. Click it again in the header to open Git settings.</p>
 <div class="layout">
 <section aria-labelledby="preview-title">
 <div class="caption"><h2 id="preview-title">Sidebar preview</h2><small>280 px</small></div>
@@ -137,20 +256,48 @@ SOFTWARE.
 </div></div>
 <p class="output" id="status" role="status"></p>
 </section>
-<section aria-labelledby="icons-title"><h2 id="icons-title">Icon states</h2><div class="choices" id="choices"></div></section>
+<section class="comparison" aria-labelledby="icons-title">
+<div class="caption"><h2 id="icons-title">Local auto-commit icon</h2><label class="zoom"><input type="checkbox" id="enlarge"> Enlarge samples</label></div>
+<table class="sets" aria-labelledby="icons-title">
+<thead><tr><th scope="col">Option</th><th scope="col">No Git</th><th scope="col">Manual Git</th><th scope="col">Auto-commit</th><th scope="col">GitHub sync</th></tr></thead>
+<tbody id="four-states"></tbody></table>
+<details class="previous"><summary>Earlier three-icon sets</summary><table class="sets" aria-label="Earlier three-icon sets"><thead><tr><th scope="col">Set</th><th scope="col">No Git</th><th scope="col">Manual Git</th><th scope="col">GitHub sync</th></tr></thead>
+<tbody id="choices"></tbody><tfoot id="baseline"></tfoot>
+</table></details></section>
 </div></main>
 <dialog id="settings" aria-labelledby="settings-title">
 <header><h2 id="settings-title">Git settings</h2><button class="icon" id="close" aria-label="Close settings"></button></header>
-<dl id="details"></dl><button class="action" id="change-state"></button>
+<dl id="details"></dl>
+<fieldset id="git-modes"><legend>Git mode</legend>
+<label><input type="radio" name="git-mode" value="manual"> Manual Git</label>
+<label><input type="radio" name="git-mode" value="local"> Auto-commit on this device</label>
+<label><input type="radio" name="git-mode" value="automatic"> Auto-commit and sync with GitHub</label>
+</fieldset><button class="action" id="change-state"></button>
 </dialog>
 <script>
 const byId = id => document.getElementById(id);
 const svg = (id, css = '') => '<svg aria-hidden="true" class="' + css + '"><use href="#' + id + '"></use></svg>';
 const modes = {
-  'no-git': {label:'No Git', note:'Files on this device', detail:'This folder has no Git repository.'},
-  manual: {label:'Manual Git', note:'You control commits and pushes', detail:'GitHub connected. Automatic sync is off.'},
-  automatic: {label:'GitHub auto-sync', note:'Mimir commits, pulls, and pushes', detail:'Last synced 2 minutes ago.'}
+  'no-git': {label:'No Git', detail:'This folder has no Git repository.'},
+  manual: {label:'Manual Git', detail:'GitHub connected. Automatic sync is off.'},
+  local: {label:'Local auto-commit', detail:'Mimir commits changes on this device. Remote sync is off.'},
+  automatic: {label:'GitHub auto-sync', detail:'Last synced 2 minutes ago.'}
 };
+const sets = [
+  {name:'Branch + bolt', icons:['minus','manual','branch-bolt','automatic'], names:['Minus in a circle','Git branch','Branch with lightning bolt','GitHub mark']},
+  {name:'Branch + arrow', icons:['minus','manual','branch-arrow','automatic'], names:['Minus in a circle','Git branch','Tabler branch with upward arrow','GitHub mark']},
+  {name:'Branch + loop', icons:['minus','manual','branch-loop','automatic'], names:['Minus in a circle','Git branch','Earlier branch with two curved arrows','GitHub mark']},
+  {name:'Your pick', icons:['minus','manual','automatic'], names:['Minus in a circle','Original Git branch','GitHub mark']},
+  {name:'Git tools', icons:['laptop','git-mark','automatic'], names:['Laptop','Git diamond','GitHub mark']},
+  {name:'File history', icons:['file','pages','repeat'], names:['Document','Stacked documents','Repeat arrows']},
+  {name:'Sync controls', icons:['minus','commit','refresh'], names:['Minus in a circle','Git commit','Circular arrows']},
+  {name:'Transfer', icons:['unplugged','upload','up-down'], names:['Disconnected plug','Manual upload','Up and down arrows']},
+  {name:'Storage', icons:['box','book','cloud'], names:['Box','Repository book','Cloud']},
+  {name:'Original', icons:['no-git','manual','automatic'], names:['Drive','Git branch','GitHub mark']}
+];
+const modeIds = Object.keys(modes);
+const earlierModeIds = ['no-git','manual','automatic'];
+let activeSet = sets[0];
 const views = {tree:'folder-open', favorites:'star', recent:'clock'};
 const entries = [
   {name:'docs', folder:true}, {name:'brief.md', parent:'docs', favorite:true},
@@ -161,26 +308,46 @@ let mode = 'automatic', view = 'tree', selected = 'brief.md';
 let remoteConnected = true;
 const expanded = new Set(['docs']);
 const viewButtons = [...document.querySelectorAll('[data-view]')];
-function chooseMode(next, connected = next !== 'no-git') {
+function chooseMode(next, connected = next === 'automatic' || next === 'manual') {
   mode = next;
   remoteConnected = connected;
   const item = modes[mode];
   const git = byId('git');
   const label = item.label + ' · ' + (mode === 'manual' && !remoteConnected ? 'Local repository.' : item.detail);
-  git.innerHTML = svg(mode);
+  if (mode === 'local' && activeSet.icons.length === 3) activeSet = sets[0];
+  const ids = activeSet.icons.length === 3 ? earlierModeIds : modeIds;
+  git.innerHTML = svg(activeSet.icons[ids.indexOf(mode)]);
   git.title = label;
   git.setAttribute('aria-label', 'Git settings. ' + label);
-  byId('status').textContent = label;
-  for (const choice of byId('choices').children) choice.setAttribute('aria-pressed', choice.dataset.mode === mode);
+  byId('status').textContent = activeSet.name + ' · ' + label;
+  for (const button of document.querySelectorAll('.sample')) {
+    button.setAttribute('aria-pressed', button.dataset.set === activeSet.name && button.dataset.mode === mode);
+  }
 }
-for (const [id, item] of Object.entries(modes)) {
-  const button = document.createElement('button');
-  button.className = 'choice';
-  button.dataset.mode = id;
-  button.innerHTML = svg(id) + '<span><strong>' + item.label + '</strong><small>' + item.note + '</small></span>' + svg('check','tick');
-  button.onclick = () => chooseMode(id);
-  byId('choices').append(button);
+for (const set of sets) {
+  const row = document.createElement('tr');
+  const heading = document.createElement('th');
+  heading.scope = 'row';
+  heading.textContent = set.name;
+  row.append(heading);
+  const ids = set.icons.length === 3 ? earlierModeIds : modeIds;
+  ids.forEach((id, index) => {
+    const cell = document.createElement('td');
+    const button = document.createElement('button');
+    button.className = 'sample';
+    button.dataset.set = set.name;
+    button.dataset.mode = id;
+    button.title = set.name + ' · ' + modes[id].label + ' (' + set.names[index] + ')';
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = svg(set.icons[index]);
+    button.onclick = () => { activeSet = set; chooseMode(id); };
+    cell.append(button);
+    row.append(cell);
+  });
+  const group = ids === modeIds ? 'four-states' : (set.name === 'Original' ? 'baseline' : 'choices');
+  byId(group).append(row);
 }
+byId('enlarge').onchange = e => document.querySelector('.comparison').classList.toggle('enlarged', e.target.checked);
 function renderTree() {
   const query = byId('query').value.trim().toLowerCase();
   const tree = byId('tree');
@@ -214,15 +381,28 @@ function showSettings() {
   closeMenu();
   const info = [['Folder','ACME']];
   if (mode === 'no-git') info.push(['Git','Not initialized']);
-  else info.push(['Branch','main'],['Remote',remoteConnected ? 'github.com/abundance/acme' : 'Local only'],['Automatic sync',mode === 'automatic' ? 'On' : 'Off']);
+  else info.push(['Branch','main'],['Remote',remoteConnected ? 'github.com/abundance/acme' : 'None']);
   byId('details').innerHTML = info.map(([key,value]) => '<div><dt>' + key + '</dt><dd>' + value + '</dd></div>').join('');
-  byId('change-state').textContent = mode === 'no-git' ? 'Initialize local Git' : mode === 'automatic' ? 'Turn off automatic sync' : remoteConnected ? 'Turn on automatic sync' : 'Connect example repository';
+  byId('git-modes').hidden = mode === 'no-git';
+  for (const radio of document.querySelectorAll('[name="git-mode"]')) radio.checked = radio.value === mode;
+  updateAction();
   byId('settings').showModal();
 }
+function updateAction() {
+  const next = document.querySelector('[name="git-mode"]:checked')?.value;
+  const action = byId('change-state');
+  if (mode === 'no-git') action.textContent = 'Initialize local Git';
+  else if (next === 'automatic' && !remoteConnected) action.textContent = 'Connect abundance/acme and sync';
+  else action.textContent = 'Apply';
+  action.disabled = next === mode;
+}
+byId('git-modes').onchange = updateAction;
 byId('change-state').onclick = () => {
   if (mode === 'no-git') chooseMode('manual',false);
-  else if (mode === 'manual' && !remoteConnected) chooseMode('manual',true);
-  else chooseMode(mode === 'automatic' ? 'manual' : 'automatic');
+  else {
+    const next = document.querySelector('[name="git-mode"]:checked').value;
+    chooseMode(next, remoteConnected || next === 'automatic');
+  }
   byId('settings').close();
 };
 viewButtons.forEach(button => {
@@ -249,6 +429,6 @@ byId('git').onclick = byId('git-action').onclick = showSettings;
 byId('close').onclick = () => byId('settings').close();
 byId('settings').addEventListener('close', () => byId('git').focus());
 renderTree();
-chooseMode('automatic');
+chooseMode('local');
 </script>
 </body></html>

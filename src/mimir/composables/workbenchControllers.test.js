@@ -993,9 +993,9 @@ describe('Workbench controllers', () => {
       expect(invoke).toHaveBeenNthCalledWith(1, 'path_exists', { path: '/work/new-project' })
       expect(invoke).toHaveBeenNthCalledWith(2, 'team_repository_status')
       expect(invoke).toHaveBeenNthCalledWith(3, 'create_dir', { path: '/work/new-project', exclusive: true })
-      expect(invoke).toHaveBeenNthCalledWith(4, 'managed_project_set_enabled', {
+      expect(invoke).toHaveBeenNthCalledWith(4, 'managed_project_set_mode', {
         workspace: '/work/new-project',
-        enabled: false,
+        mode: 'local',
         initialize: true,
       })
       expect(workspaceFiles.openWorkspace).toHaveBeenCalledWith('/work/new-project', expect.any(Function))

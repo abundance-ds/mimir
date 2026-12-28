@@ -352,6 +352,13 @@ describe('project repository downloads', () => {
     })
   })
 
+  it('applies the portable mode after validating a fresh checkout', async () => {
+    graphApi.getGraphNode.mockResolvedValue({ ...node, properties: { ...node.properties, repositoryModes: { [url]: 'github' } } })
+    const { bootstrap } = setup()
+    expect(await bootstrap.getProjectFiles(target, url)).toBe(true)
+    expect(invoke).toHaveBeenCalledWith('managed_project_set_mode', { workspace: '/download', mode: 'github', initialize: false, expectedOrigin: url })
+  })
+
   it('uses the registered checkout even if it is absent from recent folders', async () => {
     config.projectWorkspacePaths.mockResolvedValue([{ path: '/already-here' }])
     config.loadWorkspaceConfig.mockResolvedValue(savedConfig)
@@ -360,6 +367,7 @@ describe('project repository downloads', () => {
     expect(workspaceFiles.workspacePath).toBe('/already-here')
     expect(save).not.toHaveBeenCalled()
     expect(clone).not.toHaveBeenCalled()
+    expect(invoke.mock.calls.some(([cmd]) => cmd === 'managed_project_set_mode')).toBe(false)
   })
 
   it('does not switch or write on cancellation or clone failure and permits a retry', async () => {

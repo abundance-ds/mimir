@@ -191,12 +191,13 @@ const stageTitle = computed(() => {
   if (props.dirty) return 'Save the open file before staging it'
   return 'Include this reviewed file in the next commit. This does not create a commit.'
 })
-const scopeLabel = computed(() => props.managed ? 'automatic sync' : ({
+const localCommits = computed(() => git.managedStatus?.mode === 'local')
+const scopeLabel = computed(() => props.managed ? (localCommits.value ? 'local auto-commit' : 'automatic sync') : ({
   all: 'all changes',
   unstaged: 'unstaged diff',
   staged: 'staged diff',
 })[review.value?.scope] || '')
-const scopeDetail = computed(() => props.managed ? 'Mimir publishes this change batch' : ({
+const scopeDetail = computed(() => props.managed ? (localCommits.value ? 'Mimir commits these changes locally' : 'Mimir publishes this change batch') : ({
   all: 'Last commit to working file',
   unstaged: 'Staged version to working file',
   staged: 'Last commit to staged version',

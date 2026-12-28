@@ -5,7 +5,7 @@
       class="flex h-8 shrink-0 items-center border-b border-rule-light bg-chrome-high px-2"
     >
       <span v-if="managed" class="font-mono text-[9px] text-ink-4">
-        Unpublished batch · {{ eligibleChanges.length }}
+        {{ git.managedStatus?.mode === 'local' ? 'Pending local commit' : 'Unpublished batch' }} · {{ eligibleChanges.length }}
       </span>
       <div v-else class="flex h-6 items-center border border-rule-light" role="group" aria-label="Git change scope">
         <button

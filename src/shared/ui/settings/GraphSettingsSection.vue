@@ -231,15 +231,15 @@
           class="workspace-setting-row"
         >
           <span>
-            <strong>{{ projectGitStatus?.remoteUrl && !projectGitStatus?.managed ? 'Git sync' : 'Automatic GitHub sync' }}</strong>
+            <strong>{{ projectGitStatus?.remoteUrl && !githubSyncEnabled ? 'Git sync' : 'Automatic GitHub sync' }}</strong>
             <small v-if="projectGitStatus?.remoteUrl && !githubRepository(projectGitStatus.remoteUrl)">
               This non-GitHub remote stays in your existing Git workflow.
             </small>
             <small v-else>When enabled, Mimir commits, pulls, and pushes changes to this repository.</small>
           </span>
           <button v-if="githubRepository(projectGitStatus?.remoteUrl)" type="button" class="scope-button justify-self-end"
-            :disabled="workspaceSaving" @click="toggleAutomaticSync">{{ projectGitStatus.managed ? 'Turn off automatic sync' : 'Turn on automatic sync' }}</button>
-          <span v-else-if="projectGitStatus?.remoteUrl" class="scope-badge">manual</span>
+            :disabled="workspaceSaving" @click="toggleAutomaticSync">{{ githubSyncEnabled ? 'Turn off automatic sync' : 'Turn on automatic sync' }}</button>
+          <span v-else-if="projectGitStatus?.remoteUrl" class="scope-badge">{{ projectGitStatus.mode === 'local' ? 'Local auto-commit' : 'manual' }}</span>
           <div v-else class="team-setup justify-self-end">
             <button
               v-if="!githubStatus?.connected"
@@ -335,6 +335,7 @@ import {
   managedProjectStatus,
   moveTeamRepository,
   setManagedProjectEnabled,
+  setProjectGitMode,
   setManagedProjectRemote,
   setupTeamRepository,
   syncManagedProject,
@@ -371,6 +372,7 @@ const workspaceSaving = ref(false)
 const workspaceNotice = ref('')
 const workspaceError = ref('')
 const currentWorkspace = computed(() => String(settings.mimirWorkspaceFolder || '').trim())
+const githubSyncEnabled = computed(() => projectGitStatus.value?.mode === 'github' || (!projectGitStatus.value?.mode && projectGitStatus.value?.managed))
 const teamAvailable = computed(() => Boolean(teamStatus.value?.managed))
 const teamRepositoryLabel = computed(() => repositoryLabel(teamStatus.value?.remoteUrl))
 const projectOptions = computed(() => [
@@ -604,7 +606,7 @@ async function toggleAutomaticSync() {
   const path = currentWorkspace.value
   workspaceSaving.value = true
   try {
-    const status = await setManagedProjectEnabled(path, !projectGitStatus.value.managed)
+    const status = await setProjectGitMode(path, githubSyncEnabled.value ? 'local' : 'github')
     if (path === currentWorkspace.value) projectGitStatus.value = status
   } catch (cause) {
     workspaceError.value = String(cause?.message || cause)

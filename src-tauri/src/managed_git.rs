@@ -27,6 +27,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const TEAM_DIRECTORY: &str = "team-graph";
 const PROJECT_AUTOMATIC_SYNC: &str = "mimir.automaticSync";
+const PROJECT_GIT_MODE: &str = "mimir.projectGitMode";
 const TEAM_MANIFEST: &str = "mimir-team.toml";
 const SYNC_MESSAGE: &str = "Mimir sync";
 const UNPUBLISHED_CONFIG: &str = "mimir.unpublished";
@@ -48,6 +49,25 @@ static GITHUB_CLI_AUTH: AtomicU8 = AtomicU8::new(GITHUB_AUTH_UNKNOWN);
 enum RepositoryKind {
     Team,
     Project,
+    LocalProject,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectGitMode {
+    Manual,
+    Local,
+    Github,
+}
+
+impl ProjectGitMode {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Local => "local",
+            Self::Github => "github",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +115,8 @@ impl Drop for TickGuard {
 #[serde(rename_all = "camelCase")]
 pub struct ManagedRepositoryStatus {
     managed: bool,
+    mode: &'static str,
+    branch: Option<String>,
     root: String,
     remote_url: Option<String>,
     state: &'static str,
@@ -177,7 +199,11 @@ impl ManagedGitRuntime {
             .unwrap_or_else(|value| value.into_inner());
         tracks
             .entry(normalized)
-            .and_modify(|track| track.kind = kind)
+            .and_modify(|track| {
+                if track.kind != kind {
+                    *track = Track::new(kind);
+                }
+            })
             .or_insert_with(|| Track::new(kind));
     }
 
@@ -195,17 +221,7 @@ impl ManagedGitRuntime {
         let repo = match Repository::open(&root) {
             Ok(repo) => repo,
             Err(_) => {
-                return Ok(ManagedRepositoryStatus {
-                    managed: false,
-                    root: root.to_string_lossy().into_owned(),
-                    remote_url: None,
-                    state: "notConfigured",
-                    pending_changes: 0,
-                    unpublished: false,
-                    excluded: Vec::new(),
-                    last_synced_at: None,
-                    error: None,
-                });
+                return Ok(unmanaged_status(root, "notConfigured"));
             }
         };
         let scan = scan_changes(&repo, kind)?;
@@ -216,7 +232,7 @@ impl ManagedGitRuntime {
             .get(&root)
             .cloned()
             .unwrap_or_else(|| Track::new(kind));
-        let unpublished = unpublished_oid(&repo).is_some();
+        let unpublished = kind != RepositoryKind::LocalProject && unpublished_oid(&repo).is_some();
         let state = if track.error.is_some() {
             "error"
         } else if !scan.eligible.is_empty() || unpublished {
@@ -226,6 +242,12 @@ impl ManagedGitRuntime {
         };
         Ok(ManagedRepositoryStatus {
             managed: true,
+            mode: if kind == RepositoryKind::LocalProject {
+                "local"
+            } else {
+                "github"
+            },
+            branch: branch_label(&repo),
             root: root.to_string_lossy().into_owned(),
             remote_url: remote_url(&repo),
             state,
@@ -264,7 +286,8 @@ impl ManagedGitRuntime {
             .tracks
             .lock()
             .unwrap_or_else(|value| value.into_inner())
-            .contains_key(&normalized)
+            .get(&normalized)
+            .is_some_and(|track| track.kind == kind)
         {
             return;
         }
@@ -272,6 +295,9 @@ impl ManagedGitRuntime {
         let Ok(repo) = Repository::open(root) else {
             return;
         };
+        if !active_kind_matches(&repo, kind) {
+            return;
+        }
         let Ok(scan) = scan_changes(&repo, kind) else {
             return;
         };
@@ -298,10 +324,11 @@ impl ManagedGitRuntime {
                 track.last_change = None;
                 track.signature.clear();
             }
-            let unpublished = unpublished_oid(&repo).is_some();
+            let unpublished =
+                kind != RepositoryKind::LocalProject && unpublished_oid(&repo).is_some();
             due_actions(track, !scan.eligible.is_empty(), unpublished, now)
         };
-        if !sync_due && !fetch_due {
+        if !sync_due && (!fetch_due || kind == RepositoryKind::LocalProject) {
             return;
         }
         let result = if sync_due {
@@ -322,14 +349,21 @@ impl ManagedGitRuntime {
             .tracks
             .lock()
             .unwrap_or_else(|value| value.into_inner())
-            .contains_key(&normalized)
+            .get(&normalized)
+            .is_some_and(|track| track.kind == kind)
         {
+            return;
+        }
+        if kind == RepositoryKind::LocalProject {
             return;
         }
         let now = SystemTime::now();
         let result = Repository::open(root)
             .map_err(|error| format!("Could not open managed repository: {error}"))
             .and_then(|repo| {
+                if !active_kind_matches(&repo, kind) {
+                    return Ok(false);
+                }
                 let scan = scan_changes(&repo, kind)?;
                 if activation_requires_publish(
                     !scan.eligible.is_empty(),
@@ -365,6 +399,9 @@ impl ManagedGitRuntime {
         let Some(track) = tracks.get_mut(&normalized) else {
             return;
         };
+        if track.kind != kind {
+            return;
+        }
         track.last_fetch = Some(now);
         match result {
             Ok(()) => {
@@ -398,6 +435,11 @@ impl ManagedGitRuntime {
                 track.error = Some(error);
             }
         }
+        if kind != RepositoryKind::Team {
+            if let Some(app) = app {
+                let _ = app.emit(PROJECT_GIT_CHANGED, root);
+            }
+        }
     }
 
     pub fn flush(&self) {
@@ -409,7 +451,13 @@ impl ManagedGitRuntime {
             .map(|(path, track)| (path.clone(), track.kind))
             .collect::<Vec<_>>();
         for (root, kind) in roots {
-            let result = self.with_repository_lock(&root, || commit_pending(&root, kind));
+            let result = self.with_repository_lock(&root, || {
+                let repo = Repository::open(&root).map_err(|e| e.to_string())?;
+                if !active_kind_matches(&repo, kind) {
+                    return Ok(None);
+                }
+                commit_pending(&root, kind)
+            });
             if let Err(error) = result {
                 log::warn!(
                     "Could not close managed Git batch for {}: {error}",
@@ -479,6 +527,8 @@ fn canonical_or_original(path: PathBuf) -> PathBuf {
 fn unmanaged_status(root: PathBuf, state: &'static str) -> ManagedRepositoryStatus {
     ManagedRepositoryStatus {
         managed: false,
+        mode: "none",
+        branch: None,
         root: root.to_string_lossy().into_owned(),
         remote_url: None,
         state,
@@ -738,28 +788,50 @@ pub fn project_repository_origin(workspace: String) -> Option<String> {
     remote_url(&repo)
 }
 
-#[tauri::command]
-pub async fn project_repository_publish(
-    runtime: tauri::State<'_, ManagedGitRuntime>,
-    workspace: String,
-    repository: String,
-) -> Result<String, String> {
-    let root = canonical_or_original(PathBuf::from(workspace));
-    let lock = runtime.repository_lock(&root);
-    let worker_root = root.clone();
-    let url = tauri::async_runtime::spawn_blocking(move || {
-        let _guard = lock.lock().unwrap_or_else(|v| v.into_inner());
-        publish_private_project(&worker_root, &repository)
+const PROJECT_GIT_CHANGED: &str = "mimir://project-git-changed";
+
+async fn project_worker<T: Send + 'static>(
+    app: AppHandle,
+    workspace: PathBuf,
+    operation: impl FnOnce(&ManagedGitRuntime, &Path) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let runtime = app.state::<ManagedGitRuntime>();
+        let root = canonical_or_original(workspace);
+        runtime.with_repository_lock(&root, || operation(&runtime, &root))
     })
     .await
-    .map_err(|e| format!("Could not publish the folder: {e}"))??;
-    runtime.register(root, RepositoryKind::Project);
-    Ok(url)
+    .map_err(|e| format!("The Git operation failed: {e}"))?
 }
 
-fn publish_private_project(root: &Path, repository: &str) -> Result<String, String> {
+#[tauri::command]
+pub async fn project_repository_publish(
+    app: AppHandle,
+    workspace: String,
+    repository: String,
+    expected_project_id: Option<String>,
+) -> Result<String, String> {
+    let events = app.clone();
+    project_worker(app, workspace.into(), move |runtime, root| {
+        if let Some(id) = &expected_project_id {
+            if creation_id(root).as_ref() != Some(id) {
+                return Err("The project folder changed. Select its original folder.".into());
+            }
+        }
+        let url = publish_private_project(root, &repository)?;
+        runtime.register(root.to_owned(), RepositoryKind::Project);
+        let _ = events.emit(PROJECT_GIT_CHANGED, root);
+        Ok(url)
+    })
+    .await
+}
+
+fn validate_repository_name(repository: &str) -> Result<(), String> {
     let parts: Vec<_> = repository.split('/').collect();
     if parts.len() != 2
+        || parts[0].len() > 39
+        || parts[1].len() > 100
+        || repository.to_ascii_lowercase().ends_with(".git")
         || parts.iter().any(|part| {
             part.is_empty()
                 || !part.as_bytes()[0].is_ascii_alphanumeric()
@@ -770,15 +842,116 @@ fn publish_private_project(root: &Path, repository: &str) -> Result<String, Stri
     {
         return Err("Enter the GitHub owner and repository name.".into());
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn project_repository_check(repository: String) -> Result<(), String> {
+    validate_repository_name(&repository)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let gh = crate::launchers::detect_binary("gh")
+            .map_err(|_| "Install the GitHub CLI and sign in first.".to_string())?;
+        let output = Command::new(gh)
+            .args([
+                "api",
+                "--hostname",
+                "github.com",
+                "--silent",
+                &format!("repos/{repository}"),
+            ])
+            .env("GH_PROMPT_DISABLED", "1")
+            .output()
+            .map_err(|e| e.to_string())?;
+        if output.status.success() {
+            return Err(format!(
+                "{repository} already exists. Choose another repository name."
+            ));
+        }
+        // GitHub also returns 404 for inaccessible private repositories. Creation is authoritative.
+        if String::from_utf8_lossy(&output.stderr).contains("HTTP 404") {
+            return Ok(());
+        }
+        require_command_success("Could not check the GitHub repository name", &output)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn project_folder_prepare(
+    app: AppHandle,
+    workspace: PathBuf,
+    project_id: String,
+) -> Result<(), String> {
+    if !workspace.is_absolute() {
+        return Err("Choose an absolute path for the new project folder.".into());
+    }
+    project_worker(app, workspace, move |_, root| {
+        prepare_new_folder(root, &project_id)
+    })
+    .await
+}
+
+const CREATION_ID: &str = "mimir.projectCreationId";
+
+fn creation_id(root: &Path) -> Option<String> {
+    Repository::open(root)
+        .ok()
+        .and_then(|repo| local_config(&repo).ok()?.get_string(CREATION_ID).ok())
+}
+
+fn prepare_new_folder(root: &Path, project_id: &str) -> Result<(), String> {
+    if !root.is_absolute()
+        || uuid::Uuid::parse_str(project_id.strip_prefix("project-").unwrap_or("")).is_err()
+    {
+        return Err("Choose an absolute path for the new project folder.".into());
+    }
+    let repo = match fs::create_dir(root) {
+        Ok(()) => {
+            let repo = Repository::init(root).map_err(|e| e.to_string())?;
+            local_config(&repo)?
+                .set_str(CREATION_ID, project_id)
+                .map_err(|e| e.to_string())?;
+            repo
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if creation_id(root).as_deref() != Some(project_id) {
+                return Err("This folder already exists. Choose a new folder.".into());
+            }
+            Repository::open(root).map_err(|e| e.to_string())?
+        }
+        Err(e) => return Err(format!("Could not create {}: {e}", root.display())),
+    };
+    ensure_project_ignore(root)?;
+    if local_config(&repo)?.get_entry(PROJECT_GIT_MODE).is_err() {
+        write_project_mode(&repo, ProjectGitMode::Local)?;
+    }
+    Ok(())
+}
+
+fn publish_private_project(root: &Path, repository: &str) -> Result<String, String> {
+    publish_private_project_with(root, repository, create_private_repository)
+}
+
+fn publish_private_project_with(
+    root: &Path,
+    repository: &str,
+    create: impl FnOnce(&Path, &str) -> Result<(), String>,
+) -> Result<String, String> {
+    validate_repository_name(repository)?;
     let url = format!("https://github.com/{repository}");
     if !root.is_absolute() || !root.is_dir() {
         return Err("The local folder is unavailable.".into());
     }
-    if Repository::open(root)
-        .ok()
-        .is_some_and(|repo| repo.find_remote("origin").is_ok())
-    {
-        return Err("This folder already has an origin. Link its existing repository.".into());
+    if let Ok(repo) = Repository::open(root) {
+        let created = local_config(&repo)?.get_string("mimir.createdGithub").ok();
+        if let Ok(origin) = repo.find_remote("origin") {
+            if created.as_deref() == Some(&url) && origin.url().ok() == Some(url.as_str()) {
+                write_project_mode(&repo, ProjectGitMode::Github)?;
+                return Ok(url);
+            }
+            return Err("This folder already has an origin. Link its existing repository.".into());
+        };
     }
     // Complete local preparation before creating anything on GitHub.
     let repo = if root.join(".git").exists() {
@@ -788,6 +961,21 @@ fn publish_private_project(root: &Path, repository: &str) -> Result<String, Stri
     }
     .map_err(|e| e.to_string())?;
     ensure_project_ignore(root)?;
+    let mut config = local_config(&repo)?;
+    if config.get_string("mimir.createdGithub").ok().as_deref() != Some(&url) {
+        create(root, repository)?;
+        config
+            .set_str("mimir.createdGithub", &url)
+            .map_err(|e| format!("Created {url}. Connect this repository in Settings: {e}"))?;
+    }
+    repo.remote("origin", &url).map(|_| ()).map_err(|e| {
+        format!("Created {url}. Connect this repository in Settings to finish: {e}")
+    })?;
+    write_project_mode(&repo, ProjectGitMode::Github)?;
+    Ok(url)
+}
+
+fn create_private_repository(root: &Path, repository: &str) -> Result<(), String> {
     let gh = crate::launchers::detect_binary("gh")
         .map_err(|_| "Install the GitHub CLI and sign in first.".to_string())?;
     let output = Command::new(gh)
@@ -797,13 +985,7 @@ fn publish_private_project(root: &Path, repository: &str) -> Result<String, Stri
         .current_dir(root)
         .output()
         .map_err(|e| e.to_string())?;
-    require_command_success("GitHub could not create the private repository", &output)?;
-    repo.remote("origin", &url)
-        .and_then(|_| repo.config()?.set_bool(PROJECT_AUTOMATIC_SYNC, true))
-        .map_err(|e| {
-            format!("Created {url}. Connect this repository in Settings to finish: {e}")
-        })?;
-    Ok(url)
+    require_command_success("GitHub could not create the private repository", &output)
 }
 
 #[tauri::command]
@@ -834,98 +1016,207 @@ fn clone_new_project(remote_url: &str, destination: &Path) -> Result<(), String>
 }
 
 #[tauri::command]
-pub fn managed_project_status(
-    runtime: tauri::State<'_, ManagedGitRuntime>,
+pub async fn managed_project_status(
+    app: AppHandle,
     workspace: String,
     first_open: Option<bool>,
 ) -> Result<ManagedRepositoryStatus, String> {
-    let root = canonical_or_original(PathBuf::from(workspace));
-    runtime.with_repository_lock(&root, || {
-        let Ok(repo) = Repository::open(&root) else {
-            return Ok(unmanaged_status(root.clone(), "notRepository"));
+    project_worker(app, workspace.into(), move |runtime, root| {
+        let Ok(repo) = Repository::open(root) else {
+            runtime.unregister(root);
+            return Ok(unmanaged_status(root.to_owned(), "notRepository"));
         };
-        let remote = remote_url(&repo);
-        if first_open.unwrap_or(false) {
-            let mut config = repo.config().map_err(|e| e.to_string())?;
-            if config
-                .get_entry(PROJECT_AUTOMATIC_SYNC)
-                .is_err_and(|e| e.code() == git2::ErrorCode::NotFound)
-            {
-                config
-                    .set_bool(PROJECT_AUTOMATIC_SYNC, false)
-                    .map_err(|e| e.to_string())?;
-            }
+        if let Some(first) = first_open {
+            migrate_project_mode(&repo, first)?;
         }
-        if automatic_project_remote(&repo).is_none() {
-            runtime.unregister(&root);
-            return Ok(ManagedRepositoryStatus {
-                remote_url: remote,
-                ..unmanaged_status(root.clone(), "manual")
-            });
-        }
-        runtime.status(&root, RepositoryKind::Project)
+        project_status(runtime, root, &repo)
+    })
+    .await
+}
+
+fn migrate_project_mode(repo: &Repository, first: bool) -> Result<(), String> {
+    let config = local_config(repo)?;
+    if config.get_entry(PROJECT_GIT_MODE).is_ok() {
+        return Ok(());
+    }
+    let previous = config
+        .get_bool(PROJECT_AUTOMATIC_SYNC)
+        .ok()
+        .unwrap_or(!first);
+    let mode = if previous && github_origin(repo).is_some() {
+        ProjectGitMode::Github
+    } else {
+        ProjectGitMode::Manual
+    };
+    write_project_mode(repo, mode)
+}
+
+fn local_config(repo: &Repository) -> Result<git2::Config, String> {
+    repo.config()
+        .and_then(|config| config.open_level(git2::ConfigLevel::Local))
+        .map_err(|e| e.to_string())
+}
+
+fn branch_label(repo: &Repository) -> Option<String> {
+    current_branch(repo).ok().or_else(|| {
+        repo.find_reference("HEAD")
+            .ok()?
+            .symbolic_target()
+            .ok()??
+            .strip_prefix("refs/heads/")
+            .map(str::to_owned)
     })
 }
 
-fn automatic_project_remote(repo: &Repository) -> Option<String> {
-    if repo.config().ok()?.get_bool(PROJECT_AUTOMATIC_SYNC).ok() == Some(false) {
+fn github_origin(repo: &Repository) -> Option<String> {
+    let origin = repo.find_remote("origin").ok()?;
+    let url = origin.url().ok()?;
+    validate_github_remote_url(url).ok()?;
+    // A separate push destination needs a manual workflow.
+    if origin.pushurl().ok()?.is_some_and(|push| push != url) {
         return None;
     }
-    remote_url(repo).filter(|remote| validate_github_remote_url(remote).is_ok())
+    Some(url.into())
+}
+
+fn project_mode(repo: &Repository) -> ProjectGitMode {
+    let Ok(config) = local_config(repo) else {
+        return ProjectGitMode::Manual;
+    };
+    match config.get_string(PROJECT_GIT_MODE).as_deref() {
+        Ok("local") => ProjectGitMode::Local,
+        Ok(saved)
+            if github_origin(repo)
+                .as_deref()
+                .is_some_and(|url| saved.strip_prefix("github:") == Some(url)) =>
+        {
+            ProjectGitMode::Github
+        }
+        Err(_)
+            if config.get_bool(PROJECT_AUTOMATIC_SYNC).ok() == Some(true)
+                && github_origin(repo).is_some() =>
+        {
+            ProjectGitMode::Github
+        }
+        _ => ProjectGitMode::Manual,
+    }
+}
+
+fn automatic_project_remote(repo: &Repository) -> Option<String> {
+    (project_mode(repo) == ProjectGitMode::Github)
+        .then(|| github_origin(repo))
+        .flatten()
+}
+
+fn active_kind_matches(repo: &Repository, kind: RepositoryKind) -> bool {
+    match kind {
+        RepositoryKind::Team => true,
+        RepositoryKind::Project => project_mode(repo) == ProjectGitMode::Github,
+        RepositoryKind::LocalProject => project_mode(repo) == ProjectGitMode::Local,
+    }
+}
+
+fn write_project_mode(repo: &Repository, mode: ProjectGitMode) -> Result<(), String> {
+    let setting = if mode == ProjectGitMode::Github {
+        let origin = github_origin(repo).ok_or_else(|| {
+            "Connect a GitHub origin with a matching push destination first.".to_string()
+        })?;
+        format!("github:{origin}")
+    } else {
+        mode.as_str().to_string()
+    };
+    local_config(repo)?
+        .set_str(PROJECT_GIT_MODE, &setting)
+        .map_err(|e| e.to_string())
+}
+
+fn project_status(
+    runtime: &ManagedGitRuntime,
+    root: &Path,
+    repo: &Repository,
+) -> Result<ManagedRepositoryStatus, String> {
+    if team_root().is_ok_and(|team| canonical_or_original(team) == root)
+        && is_valid_team_repository(root)
+    {
+        return runtime.status(root, RepositoryKind::Team);
+    }
+    match project_mode(repo) {
+        ProjectGitMode::Manual => {
+            runtime.unregister(root);
+            Ok(ManagedRepositoryStatus {
+                mode: "manual",
+                branch: branch_label(repo),
+                remote_url: remote_url(repo),
+                ..unmanaged_status(root.to_owned(), "manual")
+            })
+        }
+        ProjectGitMode::Local => runtime.status(root, RepositoryKind::LocalProject),
+        ProjectGitMode::Github => runtime.status(root, RepositoryKind::Project),
+    }
 }
 
 #[tauri::command]
-pub fn managed_project_set_enabled(
-    runtime: tauri::State<'_, ManagedGitRuntime>,
+pub async fn managed_project_set_mode(
+    app: AppHandle,
+    workspace: String,
+    mode: ProjectGitMode,
+    initialize: Option<bool>,
+    expected_origin: Option<String>,
+) -> Result<ManagedRepositoryStatus, String> {
+    let events = app.clone();
+    project_worker(app, workspace.into(), move |runtime, root| {
+        if team_root().is_ok_and(|team| canonical_or_original(team) == root) {
+            return Err("Manage the Team graph repository in Settings.".into());
+        }
+        let repo = match Repository::open(root) {
+            Ok(repo) => repo,
+            Err(_)
+                if initialize == Some(true)
+                    && root.is_absolute()
+                    && root.is_dir()
+                    && !root.join(".git").exists()
+                    && mode != ProjectGitMode::Github =>
+            {
+                ensure_project_ignore(root)?;
+                Repository::init(root).map_err(|e| format!("Could not initialize Git: {e}"))?
+            }
+            Err(_) => return Err("This folder does not contain a Git repository.".into()),
+        };
+        if let Some(expected) = expected_origin.as_deref() {
+            if github_origin(&repo).as_deref() != Some(expected) {
+                return Err(
+                    "The repository origin changed. Open the folder to review its Git settings."
+                        .into(),
+                );
+            }
+        }
+        write_project_mode(&repo, mode)?;
+        let status = project_status(runtime, root, &repo)?;
+        let _ = events.emit(PROJECT_GIT_CHANGED, root);
+        Ok(status)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn managed_project_set_enabled(
+    app: AppHandle,
     workspace: String,
     enabled: bool,
     initialize: Option<bool>,
 ) -> Result<ManagedRepositoryStatus, String> {
-    let root = canonical_or_original(PathBuf::from(&workspace));
-    runtime.with_repository_lock(&root, || {
-        if (enabled || initialize.unwrap_or(false)) && Repository::open(&root).is_err() {
-            if initialize.unwrap_or(false) {
-                Repository::init(&root)
-                    .map_err(|error| format!("Could not initialize Project history: {error}"))?;
-                ensure_project_ignore(&root)?;
-            } else {
-                return Err("This Project folder is not a Git repository.".into());
-            }
-        }
-        if enabled && !initialize.unwrap_or(false) {
-            let repo = Repository::open(&root)
-                .map_err(|_| "This Project folder is not a Git repository.".to_string())?;
-            let remote = repo
-                .find_remote("origin")
-                .ok()
-                .and_then(|remote| remote.url().ok().map(str::to_string))
-                .ok_or_else(|| "Connect this Project to a GitHub repository first.".to_string())?;
-            validate_github_remote_url(&remote)?;
-        }
-        if let Ok(repo) = Repository::open(&root) {
-            repo.config()
-                .and_then(|mut config| config.set_bool(PROJECT_AUTOMATIC_SYNC, enabled))
-                .map_err(|e| format!("Could not save the Git sync setting: {e}"))?;
-        }
+    managed_project_set_mode(
+        app,
+        workspace,
         if enabled {
-            runtime.status(&root, RepositoryKind::Project)
+            ProjectGitMode::Github
         } else {
-            runtime.unregister(&root);
-            Ok(ManagedRepositoryStatus {
-                remote_url: Repository::open(&root)
-                    .ok()
-                    .and_then(|repo| remote_url(&repo)),
-                ..unmanaged_status(
-                    root.clone(),
-                    if Repository::open(&root).is_ok() {
-                        "manual"
-                    } else {
-                        "notRepository"
-                    },
-                )
-            })
-        }
-    })
+            ProjectGitMode::Manual
+        },
+        initialize,
+        None,
+    )
+    .await
 }
 
 fn ensure_project_ignore(root: &Path) -> Result<(), String> {
@@ -942,21 +1233,18 @@ fn ensure_project_ignore(root: &Path) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn managed_project_set_remote(
-    runtime: tauri::State<'_, ManagedGitRuntime>,
+    app: AppHandle,
     workspace: String,
     remote_url: String,
 ) -> Result<ManagedRepositoryStatus, String> {
-    let root = canonical_or_original(PathBuf::from(&workspace));
-    validate_github_remote_url(remote_url.trim())?;
-    let lock = runtime.repository_lock(&root);
-    let worker_root = root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = lock.lock().unwrap_or_else(|value| value.into_inner());
-        set_project_remote(&worker_root, remote_url.trim(), true)
+    let events = app.clone();
+    project_worker(app, workspace.into(), move |runtime, root| {
+        set_project_remote(root, remote_url.trim(), true)?;
+        let repo = Repository::open(root).map_err(|e| e.to_string())?;
+        let _ = events.emit(PROJECT_GIT_CHANGED, root);
+        project_status(runtime, root, &repo)
     })
     .await
-    .map_err(|error| format!("Project repository task failed: {error}"))??;
-    managed_project_status(runtime, root.to_string_lossy().into_owned(), None)
 }
 
 fn set_project_remote(root: &Path, remote_url: &str, require_github: bool) -> Result<(), String> {
@@ -1052,7 +1340,7 @@ pub async fn managed_project_sync(
         sync_result.is_ok(),
     );
     sync_result?;
-    managed_project_status(runtime, root.to_string_lossy().into_owned(), None)
+    managed_project_status(app, root.to_string_lossy().into_owned(), None).await
 }
 
 #[tauri::command]
@@ -1402,27 +1690,30 @@ fn scan_changes(repo: &Repository, kind: RepositoryKind) -> Result<ChangeScan, S
         .statuses(Some(
             StatusOptions::new()
                 .include_untracked(true)
-                .recurse_untracked_dirs(true)
-                .renames_head_to_index(true)
-                .renames_index_to_workdir(true),
+                .recurse_untracked_dirs(true),
         ))
         .map_err(|error| format!("Could not inspect managed files: {error}"))?;
     let mut eligible = Vec::new();
     let mut excluded = Vec::new();
     let mut signature_parts = Vec::new();
+    let head_tree = repo.head().and_then(|head| head.peel_to_tree()).ok();
     for entry in statuses.iter() {
         let Ok(raw_path) = entry.path() else { continue };
         let path = PathBuf::from(raw_path);
         let absolute = workdir.join(&path);
-        if kind == RepositoryKind::Project {
-            let reason = project_exclusion_reason(repo, &path, &absolute)?;
-            if let Some(reason) = reason {
-                excluded.push(ManagedExcludedFile {
-                    path: raw_path.to_string(),
-                    reason,
-                });
-                continue;
-            }
+        let reason = if inside_nested_repository(workdir, &path) {
+            Some("nested repository")
+        } else if kind == RepositoryKind::Team {
+            None
+        } else {
+            project_exclusion_reason(repo, head_tree.as_ref(), &path, &absolute)?
+        };
+        if let Some(reason) = reason {
+            excluded.push(ManagedExcludedFile {
+                path: raw_path.to_string(),
+                reason,
+            });
+            continue;
         }
         eligible.push(path.clone());
         let metadata = fs::symlink_metadata(&absolute).ok();
@@ -1448,11 +1739,25 @@ fn scan_changes(repo: &Repository, kind: RepositoryKind) -> Result<ChangeScan, S
     })
 }
 
+fn inside_nested_repository(root: &Path, path: &Path) -> bool {
+    path.ancestors()
+        .take_while(|ancestor| !ancestor.as_os_str().is_empty())
+        .any(|ancestor| root.join(ancestor).join(".git").exists())
+}
+
 fn project_exclusion_reason(
     repo: &Repository,
+    head_tree: Option<&git2::Tree<'_>>,
     path: &Path,
     absolute: &Path,
 ) -> Result<Option<&'static str>, String> {
+    let entry = head_tree.and_then(|tree| tree.get_path(path).ok());
+    if entry
+        .as_ref()
+        .is_some_and(|entry| entry.filemode() == 0o160000)
+    {
+        return Ok(Some("nested repository"));
+    }
     if absolute.is_file() {
         let metadata = fs::metadata(absolute)
             .map_err(|error| format!("Could not inspect {}: {error}", absolute.display()))?;
@@ -1461,12 +1766,7 @@ fn project_exclusion_reason(
         }
         return is_binary_file(absolute).map(|binary| binary.then_some("binary"));
     }
-    let blob = repo
-        .head()
-        .ok()
-        .and_then(|head| head.peel_to_tree().ok())
-        .and_then(|tree| tree.get_path(path).ok().map(|entry| entry.id()))
-        .and_then(|oid| repo.find_blob(oid).ok());
+    let blob = entry.and_then(|entry| repo.find_blob(entry.id()).ok());
     let Some(blob) = blob else { return Ok(None) };
     if blob.size() as u64 > PROJECT_MAX_BYTES {
         Ok(Some("large"))
@@ -1506,7 +1806,17 @@ fn is_binary_prefix(bytes: &[u8], truncated: bool) -> bool {
 fn commit_pending(root: &Path, kind: RepositoryKind) -> Result<Option<Oid>, String> {
     let repo = Repository::open(root)
         .map_err(|error| format!("Could not open managed repository: {error}"))?;
-    let current_unpublished = current_unpublished_oid(&repo)?;
+    if repo.state() != RepositoryState::Clean || repo.head_detached().map_err(|e| e.to_string())? {
+        return Err(
+            "Finish the Git operation and switch to a branch to resume automatic commits.".into(),
+        );
+    }
+    let local = kind == RepositoryKind::LocalProject;
+    let current_unpublished = if local {
+        None
+    } else {
+        current_unpublished_oid(&repo)?
+    };
     let scan = scan_changes(&repo, kind)?;
     if scan.eligible.is_empty() {
         return Ok(current_unpublished);
@@ -1522,7 +1832,11 @@ fn commit_pending(root: &Path, kind: RepositoryKind) -> Result<Option<Oid>, Stri
             .map_err(|error| format!("Could not prepare the first managed batch: {error}"))?;
     }
     stage_paths(&mut index, repo.workdir().unwrap(), &scan.eligible)?;
-    index.write().map_err(|error| error.to_string())?;
+    let included = scan
+        .eligible
+        .iter()
+        .map(|path| (path, index.get_path(path, 0)))
+        .collect::<Vec<_>>();
     let tree_id = index.write_tree().map_err(|error| error.to_string())?;
     let tree = repo.find_tree(tree_id).map_err(|error| error.to_string())?;
     let signature = repository_signature(&repo)?;
@@ -1552,7 +1866,19 @@ fn commit_pending(root: &Path, kind: RepositoryKind) -> Result<Option<Oid>, Stri
         )
     }
     .map_err(|error| format!("Could not save the managed change batch: {error}"))?;
-    mark_unpublished(&repo, oid)?;
+    // Keep independently staged excluded files. Only advance index entries in this batch.
+    index.read(true).map_err(|e| e.to_string())?;
+    for (path, entry) in included {
+        if let Some(entry) = entry {
+            index.add(&entry).map_err(|e| e.to_string())?;
+        } else if index.get_path(path, 0).is_some() {
+            index.remove_path(path).map_err(|e| e.to_string())?;
+        }
+    }
+    index.write().map_err(|e| e.to_string())?;
+    if !local {
+        mark_unpublished(&repo, oid)?;
+    }
     prune_recovery_refs(&repo);
     Ok(Some(oid))
 }
@@ -1662,6 +1988,9 @@ fn clear_unpublished(repo: &Repository) {
 
 fn sync_repository(root: &Path, kind: RepositoryKind) -> Result<(), String> {
     commit_pending(root, kind)?;
+    if kind == RepositoryKind::LocalProject {
+        return Ok(());
+    }
     for attempt in 0..3 {
         fetch_and_integrate(root, kind)?;
         let repo = Repository::open(root).map_err(|error| error.to_string())?;
@@ -1680,6 +2009,9 @@ fn push_race(error: &str) -> bool {
 }
 
 fn fetch_and_integrate(root: &Path, kind: RepositoryKind) -> Result<(), String> {
+    if kind == RepositoryKind::LocalProject {
+        return Ok(());
+    }
     let repo = Repository::open(root).map_err(|error| error.to_string())?;
     if repo.find_remote("origin").is_err() {
         return Ok(());
@@ -1744,7 +2076,7 @@ fn integrate_origin(repo: &Repository, kind: RepositoryKind) -> Result<(), Strin
         .map_err(|error| error.to_string())?
     {
         let remote_paths = changed_paths(repo, local_oid, remote_oid)?;
-        ensure_remote_avoids_excluded(&remote_paths, &excluded_paths)?;
+        ensure_remote_avoids_excluded(repo, &remote_paths, &excluded_paths)?;
         fast_forward(repo, &branch, remote_oid)?;
         clear_unpublished(repo);
         return Ok(());
@@ -1758,16 +2090,23 @@ fn integrate_origin(repo: &Repository, kind: RepositoryKind) -> Result<(), Strin
         .merge_base(local_oid, remote_oid)
         .map_err(|error| format!("Could not find the managed merge base: {error}"))?;
     let remote_paths = changed_paths(repo, base_oid, remote_oid)?;
-    ensure_remote_avoids_excluded(&remote_paths, &excluded_paths)?;
+    ensure_remote_avoids_excluded(repo, &remote_paths, &excluded_paths)?;
     merge_last_edit_wins(repo, local_oid, remote_oid, base_oid)?;
     Ok(())
 }
 
 fn ensure_remote_avoids_excluded(
+    repo: &Repository,
     remote_paths: &BTreeSet<PathBuf>,
     excluded_paths: &BTreeSet<PathBuf>,
 ) -> Result<(), String> {
-    let Some(path) = remote_paths.intersection(excluded_paths).next() else {
+    let Some(path) = remote_paths.iter().find(|path| {
+        repo.workdir()
+            .is_some_and(|root| inside_nested_repository(root, path))
+            || path
+                .ancestors()
+                .any(|ancestor| excluded_paths.contains(ancestor))
+    }) else {
         return Ok(());
     };
     Err(format!(
@@ -2430,11 +2769,165 @@ mod tests {
     }
 
     #[test]
-    fn project_management_is_automatic_for_github_https_and_ssh_origins() {
+    fn new_folder_can_resume_only_its_own_setup_and_publish_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Acme");
+        let project_id = format!("project-{}", uuid::Uuid::new_v4());
+        prepare_new_folder(&root, &project_id).unwrap();
+        prepare_new_folder(&root, &project_id).unwrap();
+        let other = format!("project-{}", uuid::Uuid::new_v4());
+        assert!(prepare_new_folder(&root, &other).is_err());
+        let repo = Repository::open(&root).unwrap();
+        assert_eq!(project_mode(&repo), ProjectGitMode::Local);
+        assert!(
+            publish_private_project_with(&root, "team/acme", |_, _| Err("Taken".into())).is_err()
+        );
+        assert_eq!(remote_url(&repo), None);
+        publish_private_project_with(&root, "team/acme-2", |_, _| Ok(())).unwrap();
+        publish_private_project_with(&root, "team/acme-2", |_, _| panic!("duplicate publication"))
+            .unwrap();
+        assert_eq!(project_mode(&repo), ProjectGitMode::Github);
+        repo.remote_set_url("origin", "https://github.com/client/other")
+            .unwrap();
+        assert_eq!(project_mode(&repo), ProjectGitMode::Manual);
+    }
+
+    #[test]
+    fn local_batches_keep_history_and_do_not_touch_origin_or_nested_checkouts() {
+        let temp = tempfile::tempdir().unwrap();
+        let remote = project_remote_fixture(temp.path());
+        let path = temp.path().join("team");
+        let repo = clone_repository(&remote, &path);
+        let remote_tip = Repository::open_bare(&remote)
+            .unwrap()
+            .head()
+            .unwrap()
+            .target();
+        fs::write(path.join(".git/FETCH_HEAD"), b"fetch sentinel").unwrap();
+        let nested = path.join("client");
+        let client = Repository::init(&nested).unwrap();
+        commit(&client, "contract.md", b"client only", "client work");
+        write_project_mode(&repo, ProjectGitMode::Local).unwrap();
+        let runtime = ManagedGitRuntime::default();
+        project_status(&runtime, &path, &repo).unwrap();
+        fs::write(path.join("notes.md"), b"one").unwrap();
+        sync_repository(&path, RepositoryKind::LocalProject).unwrap();
+        let first = repo.head().unwrap().target().unwrap();
+        fs::write(path.join("notes.md"), b"two").unwrap();
+        runtime.flush();
+        let next = repo.head().unwrap().peel_to_commit().unwrap();
+        assert_eq!(next.parent_id(0).unwrap(), first);
+        assert!(next.tree().unwrap().get_path(Path::new("client")).is_err());
+        assert_eq!(
+            Repository::open_bare(&remote)
+                .unwrap()
+                .head()
+                .unwrap()
+                .target(),
+            remote_tip
+        );
+        assert_eq!(
+            fs::read(path.join(".git/FETCH_HEAD")).unwrap(),
+            b"fetch sentinel"
+        );
+        assert!(unpublished_oid(&repo).is_none());
+        write_project_mode(&repo, ProjectGitMode::Manual).unwrap();
+        fs::write(path.join("notes.md"), b"manual").unwrap();
+        runtime.flush();
+        assert_eq!(repo.head().unwrap().target(), Some(next.id()));
+    }
+
+    #[test]
+    fn pull_cannot_write_into_an_ignored_client_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let remote = project_remote_fixture(temp.path());
+        let left = temp.path().join("team");
+        let right = temp.path().join("author");
+        let repo = clone_repository(&remote, &left);
+        let other = clone_repository(&remote, &right);
+        fs::write(repo.path().join("info/exclude"), "client/\n").unwrap();
+        let nested = Repository::init(left.join("client")).unwrap();
+        commit(&nested, "brief.md", b"confidential", "client work");
+        commit(&other, "client/brief.md", b"team work", "same path");
+        push_current(&other);
+        assert!(fetch_and_integrate(&left, RepositoryKind::Project)
+            .unwrap_err()
+            .contains("excluded locally"));
+        assert_eq!(
+            fs::read(left.join("client/brief.md")).unwrap(),
+            b"confidential"
+        );
+    }
+
+    #[test]
+    fn colleague_gets_and_returns_project_files_through_two_checkouts() {
+        let temp = tempfile::tempdir().unwrap();
+        let remote = project_remote_fixture(temp.path());
+        let creator = temp.path().join("creator");
+        let colleague = temp.path().join("colleague");
+        let first = clone_repository(&remote, &creator);
+        fs::create_dir(creator.join(".mimir")).unwrap();
+        fs::write(
+            creator.join(".mimir/workspace.toml"),
+            "version = 1\nid = 'ws'\nproject = 'acme'\ngraphScope = 'team'\n",
+        )
+        .unwrap();
+        fs::write(creator.join("brief.md"), b"Draft").unwrap();
+        sync_repository(&creator, RepositoryKind::Project).unwrap();
+        clone_new_project(remote.to_str().unwrap(), &colleague).unwrap();
+        let second = Repository::open(&colleague).unwrap();
+        assert_eq!(project_mode(&second), ProjectGitMode::Manual);
+        assert_eq!(head_file(&second, "brief.md"), b"Draft");
+        assert_eq!(
+            crate::workspace_config::load_descriptor_at(&colleague)
+                .unwrap()
+                .unwrap()
+                .project_id
+                .as_deref(),
+            Some("acme")
+        );
+        fs::write(colleague.join("brief.md"), b"Reviewed").unwrap();
+        sync_repository(&colleague, RepositoryKind::Project).unwrap();
+        fetch_and_integrate(&creator, RepositoryKind::Project).unwrap();
+        assert_eq!(head_file(&first, "brief.md"), b"Reviewed");
+    }
+
+    #[test]
+    fn first_open_and_legacy_settings_are_migrated_once() {
+        for (first, legacy, expected) in [
+            (true, None, ProjectGitMode::Manual),
+            (false, None, ProjectGitMode::Github),
+            (false, Some(false), ProjectGitMode::Manual),
+            (true, Some(true), ProjectGitMode::Github),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let repo = Repository::init(temp.path()).unwrap();
+            repo.remote("origin", "git@github.com:team/project.git")
+                .unwrap();
+            if let Some(value) = legacy {
+                local_config(&repo)
+                    .unwrap()
+                    .set_bool(PROJECT_AUTOMATIC_SYNC, value)
+                    .unwrap();
+            }
+            migrate_project_mode(&repo, first).unwrap();
+            assert_eq!(project_mode(&repo), expected);
+            write_project_mode(&repo, ProjectGitMode::Local).unwrap();
+            migrate_project_mode(&repo, !first).unwrap();
+            assert_eq!(project_mode(&repo), ProjectGitMode::Local);
+        }
+    }
+
+    #[test]
+    fn legacy_enabled_sync_requires_a_github_origin() {
         let directory = tempfile::tempdir().unwrap();
         let repo = Repository::init(directory.path()).unwrap();
         assert_eq!(automatic_project_remote(&repo), None);
 
+        local_config(&repo)
+            .unwrap()
+            .set_bool(PROJECT_AUTOMATIC_SYNC, true)
+            .unwrap();
         repo.remote("origin", "https://github.com/example/project.git")
             .unwrap();
         assert_eq!(
@@ -2645,6 +3138,12 @@ mod tests {
             .find_blob(tree.get_path(Path::new("notes.md")).unwrap().id())
             .unwrap();
         assert_eq!(binary.content(), b"old\0binary");
+        let staged = repo
+            .index()
+            .unwrap()
+            .get_path(Path::new("model.bin"), 0)
+            .unwrap();
+        assert_eq!(repo.find_blob(staged.id).unwrap().content(), b"new\0binary");
         assert_eq!(notes.content(), b"managed text");
     }
 

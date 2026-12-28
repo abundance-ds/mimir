@@ -44,7 +44,7 @@ const VALID_TAURI_COMMANDS = new Set([
   'git_file_history_available', 'git_file_history', 'git_file_version', 'git_restore_file_version',
   // managed Git and GitHub
   'team_repository_status', 'team_repository_setup', 'team_repository_move', 'team_repository_sync',
-  'team_resource_import', 'team_resource_list', 'project_repository_origin', 'project_repository_clone', 'project_repository_publish', 'managed_project_status', 'managed_project_set_enabled',
+  'team_resource_import', 'team_resource_list', 'project_repository_origin', 'project_repository_clone', 'project_repository_publish', 'project_repository_check', 'project_folder_prepare', 'managed_project_status', 'managed_project_set_enabled', 'managed_project_set_mode',
   'managed_project_set_remote', 'managed_project_sync', 'managed_repositories_sync', 'github_connection_status',
   'github_connect', 'github_disconnect',
   // IPC / window coordination (top-level)

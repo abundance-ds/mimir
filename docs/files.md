@@ -104,18 +104,34 @@ Layout and sizing belong to
 
 ## Managed Project Git
 
-- First open of a GitHub checkout uses manual Git. A local Git setting,
-  `mimir.automaticSync`, records the user's choice. Previously used GitHub
-  workspaces keep their existing automatic behavior. Settings can turn
-  automatic sync on or off for a GitHub workspace.
-- Creating a workspace initializes local Git. Sharing a folder from Project
-  Home creates a private repository under the chosen GitHub owner, connects
-  its origin and starts managed sync. Settings can also connect an existing
-  empty GitHub repository. Linking a repository URL to a Project only updates
-  the Graph record.
+- The Files header shows the mode for the open folder. Select the icon to
+  inspect the branch, origin, pending changes, and exclusions, or change mode.
+
+  | Icon | Mode | What Mimir does |
+  |---|---|---|
+  | Circled minus | No Git | Leaves the folder unversioned until you initialize Git. |
+  | Branch | Manual Git | Leaves commits, pulls, and pushes to you. |
+  | Branch with loop | Auto-commit locally | Creates local commits. Each closed batch adds a commit. |
+  | GitHub | Auto-commit and sync | Commits eligible changes, pulls, and pushes the current branch. |
+
+- A new folder starts with local auto-commit when remote sync is off. Opening
+  an existing checkout uses manual Git on first use. Mimir preserves earlier
+  sync choices. Turning off remote sync keeps the origin.
+- **Get files…** reopens a known checkout or downloads the selected repository.
+  A new download uses the mode in the Project's optional `repositoryModes`
+  map, keyed by its canonical GitHub URL. A link without a mode uses manual
+  Git. The Files dialog can save a default for future downloads. Existing
+  checkouts keep their local choice in Git config (`mimir.projectGitMode`).
+- Project Home can publish a folder or link an existing repository. The Files
+  dialog can also connect an empty GitHub repository. Linking a URL alone
+  does not upload files.
 - One local batch closes after five quiet minutes, thirty continuous minutes,
   or application close. Routine sync state stays out of the UI unless it fails.
 - Automatic commits exclude ignored files, binaries, and files larger than
   10 MiB, including deletion of a tracked file that now meets an exclusion.
+  Mimir skips nested Git repositories in Project batches. Open a nested
+  checkout as a folder to manage its own origin and mode. A colleague who
+  needs that checkout must obtain it separately. Create the nested repository
+  before adding client files. Earlier parent commits retain their history.
 - A manual commit ahead of GitHub is pushed by the next sync. File History also
   works in manual and nested Git repositories.

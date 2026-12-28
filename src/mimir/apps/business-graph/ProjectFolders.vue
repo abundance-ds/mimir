@@ -91,10 +91,17 @@ async function run(label, action) {
   catch (cause) { if (alive) error.value = String(cause?.message || cause) }
   finally { busy.value = false; progress.value = '' }
 }
-async function writeLinks(urls) {
+async function writeLinks(urls, published = null) {
   const { id, provenance } = props.project
-  await graph.update({ id, expectedSourcePath: provenance.sourcePath, expectedRevision: provenance.sourceRevision,
-    setProperties: { repositories: urls } })
+  const modes = props.project.properties?.repositoryModes
+  const setProperties = { repositories: urls }
+  if (published || modes) {
+    setProperties.repositoryModes = Object.fromEntries(urls.flatMap(url => {
+      const mode = url === published ? 'github' : modes?.[url]
+      return mode ? [[url, mode]] : []
+    }))
+  }
+  await graph.update({ id, expectedSourcePath: provenance.sourcePath, expectedRevision: provenance.sourceRevision, setProperties })
   if (alive) { urlDraft.value = ''; emit('changed') }
 }
 const saveLinks = urls => run('Saving link…', () => writeLinks(urls))
@@ -131,7 +138,7 @@ function publish() {
     publishing.value = false
     urlDraft.value = url
     try {
-      await writeLinks([...new Set([...repositories.value, githubRepository(url)])])
+      await writeLinks([...new Set([...repositories.value, githubRepository(url)])], githubRepository(url))
       await syncManagedProject(workspace)
     } catch (cause) {
       editing.value = true

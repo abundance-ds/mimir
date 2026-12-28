@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { queryGraph } from './businessGraph.js'
+import { queryGraph, getGraphNode, updateGraphNode } from './businessGraph.js'
 import { projectWorkspacePaths } from './workspaceConfig.js'
 
 // One portable identity for GitHub's HTTPS and SSH forms. Never store credentials.
@@ -43,6 +43,29 @@ export function projectsForOrigin(projects, origin) {
   return url ? projects.filter(project => projectRepositoryUrls(project).includes(url)) : []
 }
 
-export function publishProjectRepository(workspace, repository) {
-  return invoke('project_repository_publish', { workspace, repository })
+export function publishProjectRepository(workspace, repository, expectedProjectId) {
+  return invoke('project_repository_publish', { workspace, repository, ...(expectedProjectId ? { expectedProjectId } : {}) })
+}
+
+export function checkoutMode(project, url) {
+  const mode = project?.properties?.repositoryModes?.[githubRepository(url)]
+  return ['github', 'local'].includes(mode) ? mode : 'manual'
+}
+
+export async function saveRepositoryMode(project, url, mode, { link = false } = {}) {
+  const repository = githubRepository(url)
+  const current = await getGraphNode(project.id)
+  if (!repository || current?.kind !== 'project' || current.provenance.sourcePath !== project.provenance.sourcePath) {
+    throw new Error('The project has changed. Open it again.')
+  }
+  const repositories = projectRepositoryUrls(current)
+  if (!repositories.includes(repository) && !link) throw new Error('This repository is no longer linked to the project.')
+  if (repositories.includes(repository) && checkoutMode(current, repository) === mode) return current
+  return updateGraphNode({
+    id: current.id, expectedSourcePath: current.provenance.sourcePath, expectedRevision: current.provenance.sourceRevision,
+    setProperties: {
+      ...(repositories.includes(repository) ? {} : { repositories: [...repositories, repository] }),
+      repositoryModes: { ...current.properties?.repositoryModes, [repository]: mode },
+    },
+  })
 }

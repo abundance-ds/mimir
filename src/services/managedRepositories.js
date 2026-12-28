@@ -36,8 +36,12 @@ export function disconnectGithub() {
   return invoke('github_disconnect')
 }
 
-export function managedProjectStatus(workspace, { firstOpen = false } = {}) {
-  return invoke('managed_project_status', { workspace: requiredPath(workspace), ...(firstOpen ? { firstOpen } : {}) })
+export function managedProjectStatus(workspace, { firstOpen } = {}) {
+  return invoke('managed_project_status', { workspace: requiredPath(workspace), ...(firstOpen === undefined ? {} : { firstOpen }) })
+}
+
+export function setProjectGitMode(workspace, mode, { initialize = false, expectedOrigin } = {}) {
+  return invoke('managed_project_set_mode', { workspace: requiredPath(workspace), mode, initialize, ...(expectedOrigin ? { expectedOrigin } : {}) })
 }
 
 export function setManagedProjectEnabled(workspace, enabled, { initialize = false } = {}) {
@@ -63,11 +67,18 @@ export function syncManagedRepositories() {
   return invoke('managed_repositories_sync')
 }
 
-export function installManagedSyncLifecycle({ onError = null } = {}) {
+export function installManagedSyncLifecycle({ onError = null, onProjectChanged = null } = {}) {
   if (typeof window === 'undefined' || !window.__TAURI_INTERNALS__) return () => {}
   let running = false
   let disposed = false
   let stopErrorListener = () => {}
+  let stopChangeListener = () => {}
+  if (onProjectChanged) {
+    void listen('mimir://project-git-changed', ({ payload }) => onProjectChanged(payload)).then(stop => {
+      if (disposed) stop()
+      else stopChangeListener = stop
+    }).catch(() => {})
+  }
   const sync = async () => {
     if (running) return
     running = true
@@ -93,6 +104,7 @@ export function installManagedSyncLifecycle({ onError = null } = {}) {
   return () => {
     disposed = true
     stopErrorListener()
+    stopChangeListener()
     window.removeEventListener('focus', activated)
     window.removeEventListener('online', sync)
     document.removeEventListener('visibilitychange', activated)
