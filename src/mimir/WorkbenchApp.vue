@@ -18,7 +18,7 @@
         :workspace-missing="currentWorkspaceMissing"
         :recent-workspaces="switcherProjects"
         :can-create-project="Boolean(navigationGraph.scopes.length)"
-        @create-project="createGraphProject"
+        @create-project="newProjectOpen = true"
         @open-project="switchProject"
         :tools="toolRows.filter(tool => tool.id !== 'core:chats')"
         :active-tool-id="activeToolId"
@@ -224,6 +224,8 @@
     @move="activityWorkspaceMove.move"
   />
 
+  <NewProjectFolderDialog v-if="newProjectOpen" :team="navigationGraph.scopes.some(scope => scope.id === 'team:main')"
+    :workspace="workspaceFiles.workspacePath" :activate="activateNewProject" @close="newProjectOpen = false" />
   <WorkspaceSetupDialog
     :open="workspaceSetupOpen"
     :workspace-path="workspaceSetupPath"
@@ -297,6 +299,7 @@ import WorkbenchShell from './components/WorkbenchShell.vue'
 import WorkbenchSidebar from './components/WorkbenchSidebar.vue'
 import ChatPaneActions from './components/ChatPaneActions.vue'
 import ChatNavigation from './components/ChatNavigation.vue'
+import NewProjectFolderDialog from './components/NewProjectFolderDialog.vue'
 import WorkspaceSetupDialog from './components/WorkspaceSetupDialog.vue'
 import { useActivityLifecycle } from './composables/useActivityLifecycle.js'
 import { useWorkbenchKeyboardRouting } from './composables/useWorkbenchKeyboardRouting.js'
@@ -392,6 +395,7 @@ async function dismissScratchpadArchive() {
   catch (cause) { showDiagnostic(errorMessage(cause)) }
 }
 const pendingManagedSyncDiagnostic = ref('')
+const newProjectOpen = ref(false)
 const workspaceSetupOpen = ref(false)
 const workspaceSetupPath = ref('')
 const workspaceSetupProjects = ref([])
@@ -683,9 +687,8 @@ const quickOpenRecentFiles = computed(() => {
   })
 })
 
-async function createGraphProject() {
-  navigationGraph.requestedProjectCreation = true
-  await onLaunch('app:business-graph')
+async function activateNewProject(path, project) {
+  if (!await openWorkspace(path, { project })) throw new Error(diagnostic.value || 'Open the new folder from the project switcher.')
 }
 
 async function switchProject(project) {
@@ -983,7 +986,7 @@ watch(() => graphIdentity.snapshot?.teamScopeId, async (team, previous) => {
 const windowFocused = ref(document.hasFocus())
 function updateWindowFocus() { windowFocused.value = document.hasFocus() }
 const focusContext = computed(() => {
-  if (!tracker.enabled || !windowFocused.value || quickOpen.value || workspaceSetupOpen.value
+  if (!tracker.enabled || !windowFocused.value || quickOpen.value || newProjectOpen.value || workspaceSetupOpen.value
       || identitySetupOpen.value || editorRef.value?.trackerModalOpen) return { context: null, project: null }
   const context = currentTrackerContext()
   if (!tracker.status.config.recordProjects) return { context, project: null }
@@ -1573,7 +1576,7 @@ async function activateQuickOpenResult(result) {
     else await openWorkspace(result.path)
     return
   }
-  if (result.type === 'graph-project-create') return createGraphProject()
+  if (result.type === 'new-project-folder') { newProjectOpen.value = true; return }
   if (result.type === 'project-open') {
     await chooseWorkspace()
     return

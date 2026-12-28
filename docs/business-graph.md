@@ -42,7 +42,8 @@ resolve to several local workspaces; absolute local paths never enter Team.
   or more GitHub repository URLs in the optional `repositories` list in its
   Markdown header. Private Projects use the same format in Private storage.
   A link shares the repository name with readers of the record. GitHub owns
-  access to the files. Creating a Project creates only its Graph record.
+  access to the files. **New project** in Graph creates the record. The same
+  action in the Sidebar also creates and opens a local folder.
 - Opening a Project from Projects or Home activates Home and the most recently
   used available linked folder. Switching to a Project from either switcher
   activates that folder and restores its last open tab, falling back to Home

@@ -63,7 +63,6 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
   const searching = ref(false)
   const selectedNode = ref(null)
   const requestedNodeId = ref('')
-  const requestedProjectCreation = ref(false)
   const requestedProjectWork = ref(null)
   const homeProjectId = ref('')
   const workProjectId = ref('')
@@ -772,7 +771,6 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     stop()
     status.value = null
     requestedNodeId.value = ''
-    requestedProjectCreation.value = false
     requestedProjectWork.value = null
     homeProjectId.value = ''
     workProjectId.value = ''
@@ -904,7 +902,6 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
     searching,
     selectedNode,
     requestedNodeId,
-    requestedProjectCreation,
     requestedProjectWork,
     homeProjectId,
     workProjectId,

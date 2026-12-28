@@ -129,8 +129,8 @@ export function buildQuickOpenResults({
     results.push(...(scope === 'all' ? matches.slice(0, DEFAULT_GROUP_LIMIT) : matches))
     if (scope === 'projects' && !searching) {
       if (canCreateProject) results.push(result({
-        key: 'new-project-record', type: 'graph-project-create', group: 'Project actions',
-        title: 'New project…', meta: 'Create a Project record', verb: 'Create', icon: 'project-create',
+        key: 'new-project-folder', type: 'new-project-folder', group: 'Project actions',
+        title: 'New project…', meta: 'Create a project and folder', verb: 'Create', icon: 'project-create',
       }))
       results.push(openProjectResult(), createProjectResult())
     }

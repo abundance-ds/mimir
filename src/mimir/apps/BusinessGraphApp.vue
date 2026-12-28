@@ -322,12 +322,6 @@ const {
   openNode,
   openProject: openHome,
 })
-watch(() => [graph.requestedProjectCreation, props.active, graph.loading], ([requested, active, loading]) => {
-  if (!requested || !active || loading) return
-  graph.requestedProjectCreation = false
-  setSection('projects')
-  openCreate('project')
-}, { immediate: true })
 const { onKeydown } = useGraphKeyboard({
   sections,
   appHeader,

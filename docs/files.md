@@ -104,6 +104,11 @@ Layout and sizing belong to
 
 ## Managed Project Git
 
+- Use **New project…** in the Sidebar to create a Project and its folder.
+  Choose Team or Private to set the visibility of the Graph record. **Sync
+  files with GitHub** starts on for Team and off for Private. Confirm the
+  GitHub owner and repository name to create a private repository. GitHub
+  controls file access. Each Project can have its own repositories.
 - The Files header shows the mode for the open folder. Select the icon to
   inspect the branch, origin, pending changes, and exclusions, or change mode.
 

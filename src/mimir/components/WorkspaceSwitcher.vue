@@ -272,7 +272,7 @@ function workspaceOptions(workspace) {
 const options = computed(() => [
   ...filteredWorkspaces.value.flatMap(workspaceOptions),
   ...(props.canCreateProject ? [{
-    key: 'new-project-record', type: 'new-project',
+    key: 'new-project-folder', type: 'new-project',
     title: 'New project…', divider: true,
   }] : []),
   {
