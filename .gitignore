@@ -44,3 +44,6 @@ workflows-tbd/
 # Local agent tasks and scratch output
 .pi/
 output/
+
+# Verified build-time GitHub helper
+/src-tauri/binaries/mimir-gh-*

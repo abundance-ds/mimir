@@ -1,5 +1,5 @@
 //! One-way migration of the old shared Scratchpad. No runtime aliases.
-use super::{git, regular_or_missing, tracked, SavedText};
+use super::{discover_repository, regular_or_missing, tracked, worktree_root, SavedText};
 use crate::persistence;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -163,21 +163,14 @@ fn clean(home: &Path, workspace: &Path) -> Result<(), String> {
     let removed =
         fs::symlink_metadata(&link).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     if removed {
-        if let (Some(root), Some(exclude)) = (
-            git(workspace, &["rev-parse", "--show-toplevel"]),
-            git(
-                workspace,
-                &[
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--git-path",
-                    "info/exclude",
-                ],
-            ),
-        ) {
-            if let Ok(relative) = link.strip_prefix(root) {
+        if let Some(repo) = discover_repository(workspace)? {
+            let folder = workspace.canonicalize().map_err(|e| e.to_string())?;
+            if let Ok(relative) = folder
+                .join("scratchpad.md")
+                .strip_prefix(worktree_root(&repo)?)
+            {
                 remove_owned_rules(
-                    Path::new(&exclude),
+                    &repo.commondir().join("info/exclude"),
                     &[format!("/{}", relative.to_string_lossy())],
                 )?;
             }
@@ -256,6 +249,7 @@ fn body(raw: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
+    use super::super::git;
     use super::*;
     use tempfile::tempdir;
 

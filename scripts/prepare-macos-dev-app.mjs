@@ -92,6 +92,7 @@ export function prepareMacDevApp({
 
   mkdirSync(macosRoot, { recursive: true })
   mkdirSync(resourcesRoot, { recursive: true })
+  copyFileSync(resolve(dirname(sourceBinary), 'mimir-gh'), resolve(macosRoot, 'mimir-gh'))
   copyFileSync(sourceBinary, executablePath)
   chmodSync(executablePath, (statSync(sourceBinary).mode & 0o777) | 0o111)
   copyFileSync(resolve(repositoryRoot, 'src-tauri/Info.plist'), plistPath)

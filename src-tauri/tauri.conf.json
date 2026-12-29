@@ -24,7 +24,9 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
+    "externalBin": ["binaries/mimir-gh"],
     "resources": [
+      "vendor/github-cli-LICENSE",
       "vendor/THIRD_PARTY_NOTICES.md",
       "vendor/THIRD_PARTY_LICENSES.md",
       "vendor/SBOM.spdx.json"

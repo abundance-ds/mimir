@@ -17,7 +17,7 @@ local user account have normal operating-system authority.
 | AI | `validate_url_host` allowlist (`ai_transport.rs`); Keychain credentials; providers receive submitted context by design |
 | Tracker | Disabled native guard, lazy permissions, no public tools or automatic context |
 | Scribe | Human-controlled capture, endpoint-bound credentials, verified owned audio paths |
-| Managed Git | Installed `git`; active GitHub CLI login; GitHub receives repository content |
+| Managed Git | Bundled libgit2 and GitHub CLI use the active account for GitHub sync |
 | Chat | WSS and SASL for one small-team service; no enterprise tenancy model |
 
 ## Important distinctions

@@ -43,7 +43,7 @@ import { homeDir } from '@tauri-apps/api/path'
 import { save } from '@tauri-apps/plugin-dialog'
 import { IconLock, IconUsersGroup } from '@tabler/icons-vue'
 import GraphSelect from '../apps/business-graph/GraphSelect.vue'
-import { connectGithub, githubConnectionStatus, teamRepositoryStatus } from '../../services/managedRepositories.js'
+import { connectGithub, githubConnectionStatus, githubSignInHint, teamRepositoryStatus } from '../../services/managedRepositories.js'
 import { githubRepository } from '../../services/projectRepositories.js'
 import { createProjectFolder } from '../../services/createProjectFolder.js'
 import ProjectGitDialog from './ProjectGitDialog.vue'
@@ -116,7 +116,7 @@ watch(sync, async enabled => {
 }, { immediate: true })
 async function signIn() {
   busy.value = true
-  progress.value = 'Waiting for GitHub sign-in…'
+  progress.value = githubSignInHint
   error.value = ''
   try { connection.value = await connectGithub() }
   catch (cause) { error.value = String(cause?.message || cause) }

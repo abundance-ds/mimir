@@ -6,7 +6,7 @@ Bun owns JavaScript; Cargo owns Rust. Release packaging targets macOS arm64.
 
 - Bun 1.3.14, Node.js 22, stable Rust with rustfmt and clippy
 - Tauri v2 platform dependencies
-- Git and GitHub CLI (`gh`)
+- Git for source control. The release scripts also use GitHub CLI (`gh`).
 - macOS Scribe: Xcode command-line tools, CMake, libclang
 
 ## Development
@@ -38,8 +38,10 @@ MIMIR_GOOGLE_OAUTH_CLIENT_SECRET=
 ```
 
 The Google client is a Desktop app with the scopes declared in
-`connections.rs`. GitHub uses installed `git` and `gh`; it has no build
-credential. Slack and Granola credentials are entered at runtime and must not
+`connections.rs`. Cargo prepares the official GitHub CLI for the target during the build.
+The first build downloads a pinned release and checks its SHA-256 digest.
+Later builds can use the verified archive in `src-tauri/target/github-cli/`.
+Tauri packages the helper beside the executable. GitHub needs no build credential. Slack and Granola credentials are entered at runtime and must not
 enter `.env` or CI secrets (`scripts/release-env.mjs` strips personal Slack
 tokens from the build environment).
 

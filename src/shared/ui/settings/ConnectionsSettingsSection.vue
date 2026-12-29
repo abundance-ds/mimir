@@ -166,9 +166,9 @@
 
 <script setup>
 import { invoke } from '@tauri-apps/api/core'
+import { githubSignInHint } from '../../../services/managedRepositories.js'
 import { listen } from '@tauri-apps/api/event'
 import { nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { openExternalUrl } from '../../../services/externalLinks.js'
 
 const connections = ref([])
 const loading = ref(true)
@@ -240,16 +240,6 @@ async function handleAction(connection) {
   feedbackProvider.value = connection.provider
   error.value = ''
   notice.value = ''
-  if (connection.provider === 'github' && connection.action.startsWith('install-')) {
-    try {
-      const installGit = connection.action === 'install-git'
-      await openExternalUrl(installGit ? 'https://git-scm.com/downloads' : 'https://cli.github.com/')
-      notice.value = `Install ${installGit ? 'Git' : 'GitHub CLI'}, then return to Mimir.`
-    } catch (cause) {
-      error.value = errorMessage(cause)
-    }
-    return
-  }
   if (connection.provider === 'google') {
     await connectBrowserProvider(connection)
     return
@@ -296,6 +286,7 @@ async function disconnectGithubCli() {
 async function connectBrowserProvider(connection) {
   feedbackProvider.value = connection.provider
   busyProvider.value = connection.provider
+  if (connection.provider === 'github') notice.value = githubSignInHint
   try {
     const updated = connection.provider === 'github'
       ? githubConnection(await invoke('github_connect'))
@@ -307,6 +298,7 @@ async function connectBrowserProvider(connection) {
         ? 'Google account added. Its tools are ready now.'
         : `${connection.name} is connected. Its tools are ready now.`
   } catch (cause) {
+    notice.value = ''
     error.value = errorMessage(cause)
   } finally {
     busyProvider.value = ''
@@ -419,20 +411,10 @@ function githubConnection(status = {}) {
     name: 'GitHub',
     state: status.connected ? 'connected' : 'disconnected',
     account: status.login || '',
-    action: status.connected
-      ? 'manage'
-      : !status.gitAvailable
-        ? 'install-git'
-        : !status.cliAvailable
-          ? 'install-gh'
-          : 'connect',
+    action: status.connected ? 'manage' : 'connect',
     detail: status.connected
-      ? 'Managed by GitHub CLI. Mimir uses this account for Team and Project sync.'
-      : !status.gitAvailable
-        ? 'Git is not installed.'
-        : !status.cliAvailable
-          ? 'GitHub CLI is not installed.'
-          : 'Sign in with your existing GitHub CLI setup.',
+      ? 'Mimir uses this account for Team and Project sync.'
+      : 'Sign in to sync Team and Project files with GitHub.',
   }
 }
 
@@ -451,8 +433,6 @@ function actionLabel(connection) {
   if (busyProvider.value === connection.provider) {
     return connection.provider === 'github' ? 'Waiting for GitHub…' : 'Working…'
   }
-  if (connection.provider === 'github' && connection.action === 'install-git') return 'Install Git'
-  if (connection.provider === 'github' && connection.action === 'install-gh') return 'Install GitHub CLI'
   if (connection.provider === 'github' && connection.action === 'manage') return 'Manage'
   if (connection.provider === 'github') return 'Sign in'
   if (connection.provider === 'google') {

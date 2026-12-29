@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -79,8 +79,11 @@ test('the development app has the Mimir identity and audio purpose strings', {
   const temporaryRoot = mkdtempSync(join(tmpdir(), 'mimir-dev-app-'))
   try {
     const appRoot = join(temporaryRoot, 'Mimir.app')
+    const binaryPath = join(temporaryRoot, 'mimir')
+    copyFileSync('/usr/bin/true', binaryPath)
+    copyFileSync('/usr/bin/true', join(temporaryRoot, 'mimir-gh'))
     const prepared = prepareMacDevApp({
-      binaryPath: '/usr/bin/true',
+      binaryPath,
       repositoryRoot,
       appRoot,
       signingIdentity: '-',
@@ -92,6 +95,7 @@ test('the development app has the Mimir identity and audio purpose strings', {
       }).trim(),
       'com.abundanceds.mimir',
     )
+    assert.ok(statSync(join(appRoot, 'Contents', 'MacOS', 'mimir-gh')).mode & 0o111)
     const plist = readFileSync(plistPath, 'utf8')
     assert.match(plist, /NSMicrophoneUsageDescription/u)
     assert.match(plist, /NSAudioCaptureUsageDescription/u)

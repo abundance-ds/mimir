@@ -230,7 +230,7 @@ validation and Keychain storage. AI, Scribe, and Chat setup is separate.
 
 | Provider | Setup |
 |---|---|
-| GitHub | Requires `git` and `gh`; shared CLI login. No Mimir token or data tools. Team setup is separate. |
+| GitHub | Bundled Git and GitHub helper. Sign-in is shared with GitHub CLI. No Mimir token or data tools. Team setup is separate. |
 | Google | Browser OAuth with a client ID; multiple accounts, default used when omitted. |
 | Slack | Browser OAuth with a client ID, or personal `xoxp-` token; one connection. |
 | Granola | Public API key; one connection. |

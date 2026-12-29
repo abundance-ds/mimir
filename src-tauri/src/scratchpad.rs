@@ -404,6 +404,7 @@ pub async fn scratchpad_migration(dismiss: bool) -> Result<Option<String>, Strin
     .map_err(|e| e.to_string())?
 }
 
+#[cfg(test)]
 pub(super) fn git(workspace: &Path, args: &[&str]) -> Option<String> {
     let output = std::process::Command::new("git")
         .arg("-C")
@@ -417,38 +418,34 @@ pub(super) fn git(workspace: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-pub(super) fn repository_root(workspace: &Path) -> Result<Option<String>, String> {
-    let output = std::process::Command::new("git")
-        .arg("-C")
-        .arg(workspace)
-        .args(["rev-parse", "--show-toplevel"])
-        .env("LC_ALL", "C")
-        .output()
-        .map_err(|e| format!("Could not check Scratchpad Git exclusions: {e}"))?;
-    if output.status.success() {
-        return Ok(Some(
-            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
-        ));
-    }
-    let error = String::from_utf8_lossy(&output.stderr);
-    if error.contains("not a git repository") {
-        Ok(None)
-    } else {
-        Err(format!(
+fn discover_repository(workspace: &Path) -> Result<Option<git2::Repository>, String> {
+    match git2::Repository::discover(workspace) {
+        Ok(repo) => Ok(Some(repo)),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(format!(
             "Could not check Scratchpad Git exclusions: {error}"
-        ))
+        )),
     }
 }
 
+fn worktree_root(repo: &git2::Repository) -> Result<&Path, String> {
+    repo.workdir()
+        .ok_or_else(|| "The Scratchpad needs a Git working folder.".into())
+}
+
 pub(super) fn tracked(workspace: &Path, paths: &[&str]) -> Result<bool, String> {
-    if repository_root(workspace)?.is_none() {
+    let Some(repo) = discover_repository(workspace)? else {
         return Ok(false);
-    }
-    let mut args = vec!["ls-files", "--"];
-    args.extend_from_slice(paths);
-    let files = git(workspace, &args)
-        .ok_or("Could not check whether Scratchpad files are tracked by Git.")?;
-    Ok(!files.is_empty())
+    };
+    let canonical = workspace.canonicalize().map_err(|e| e.to_string())?;
+    let relative = canonical
+        .strip_prefix(worktree_root(&repo)?)
+        .map_err(|e| e.to_string())?;
+    let index = repo.index().map_err(|e| e.to_string())?;
+    Ok(paths.iter().any(|path| {
+        let path = relative.join(path);
+        (0..=3).any(|stage| index.get_path(&path, stage).is_some())
+    }))
 }
 
 fn ensure_untracked(workspace: &Path) -> Result<(), String> {
@@ -490,21 +487,17 @@ fn prepare_ignore_rules(workspace: &Path) -> Result<(), String> {
     ensure_untracked(workspace)?;
     let ignore = workspace.join(".ignore");
     regular_or_missing(&ignore)?;
-    if let Some(root) = repository_root(workspace)? {
-        let exclude = git(
-            workspace,
-            &[
-                "rev-parse",
-                "--path-format=absolute",
-                "--git-path",
-                "info/exclude",
-            ],
-        )
-        .ok_or("Could not locate the repository's local Git exclusions.")?;
-        let relative = workspace
-            .strip_prefix(&root)
-            .map_err(|e| e.to_string())?
-            .to_string_lossy();
+    if let Some(repo) = discover_repository(workspace)? {
+        let exclude = repo.commondir().join("info/exclude");
+        let canonical = workspace.canonicalize().map_err(|e| e.to_string())?;
+        let relative_path = canonical
+            .strip_prefix(worktree_root(&repo)?)
+            .map_err(|e| e.to_string())?;
+        let relative = relative_path
+            .iter()
+            .map(|part| part.to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
         if relative.contains(['\n', '\r']) {
             return Err(
                 "Scratchpad Git exclusions cannot use a folder name with a line break.".into(),
@@ -537,8 +530,12 @@ fn prepare_ignore_rules(workspace: &Path) -> Result<(), String> {
         if !ignore.exists() {
             rules.push(format!("/{prefix}.ignore"));
         }
-        append_rules(Path::new(&exclude), EXCLUDE_MARKER, &rules)?;
-        if git(workspace, &["check-ignore", "--", ".mimir/scratchpad.md"]).is_none() {
+        fs::create_dir_all(repo.commondir().join("info")).map_err(|e| e.to_string())?;
+        append_rules(&exclude, EXCLUDE_MARKER, &rules)?;
+        if !repo
+            .status_should_ignore(&relative_path.join(".mimir/scratchpad.md"))
+            .map_err(|e| e.to_string())?
+        {
             return Err("The local Git rules do not exclude this Scratchpad.".into());
         }
     }

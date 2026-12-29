@@ -13,12 +13,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::{BTreeSet, HashMap},
-    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
     sync::{
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, Ordering},
         Arc, Mutex,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -40,11 +39,6 @@ const TEAM_RESOURCE_MAX_BYTES: u64 = 100 * 1024 * 1024;
 const POLL_SECONDS: u64 = 30;
 const RECOVERY_REF_LIMIT: usize = 20;
 const SYNC_ERROR_EVENT: &str = "mimir://managed-git-error";
-const GITHUB_AUTH_UNKNOWN: u8 = 0;
-const GITHUB_AUTH_UNAVAILABLE: u8 = 1;
-const GITHUB_AUTH_READY: u8 = 2;
-static GITHUB_CLI_AUTH: AtomicU8 = AtomicU8::new(GITHUB_AUTH_UNKNOWN);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RepositoryKind {
     Team,
@@ -849,9 +843,7 @@ fn validate_repository_name(repository: &str) -> Result<(), String> {
 pub async fn project_repository_check(repository: String) -> Result<(), String> {
     validate_repository_name(&repository)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let gh = crate::launchers::detect_binary("gh")
-            .map_err(|_| "Install the GitHub CLI and sign in first.".to_string())?;
-        let output = Command::new(gh)
+        let output = github_command()?
             .args([
                 "api",
                 "--hostname",
@@ -859,7 +851,6 @@ pub async fn project_repository_check(repository: String) -> Result<(), String> 
                 "--silent",
                 &format!("repos/{repository}"),
             ])
-            .env("GH_PROMPT_DISABLED", "1")
             .output()
             .map_err(|e| e.to_string())?;
         if output.status.success() {
@@ -976,11 +967,8 @@ fn publish_private_project_with(
 }
 
 fn create_private_repository(root: &Path, repository: &str) -> Result<(), String> {
-    let gh = crate::launchers::detect_binary("gh")
-        .map_err(|_| "Install the GitHub CLI and sign in first.".to_string())?;
-    let output = Command::new(gh)
+    let output = github_command()?
         .args(["repo", "create", repository, "--private"])
-        .env("GH_PROMPT_DISABLED", "1")
         .env("GH_HOST", "github.com")
         .current_dir(root)
         .output()
@@ -1006,7 +994,7 @@ fn clone_new_project(remote_url: &str, destination: &Path) -> Result<(), String>
     // Reserve the name before Git starts. Never clone into an existing folder.
     fs::create_dir(destination)
         .map_err(|e| format!("Choose a new folder for the download: {e}"))?;
-    if let Err(error) = clone_with_system_git(remote_url, destination) {
+    if let Err(error) = clone_repository_native(remote_url, destination) {
         let _ = fs::remove_dir(destination);
         return Err(error);
     }
@@ -1258,7 +1246,7 @@ fn set_project_remote(root: &Path, remote_url: &str, require_github: bool) -> Re
         Ok(_) => return Err("This Project already has a different origin remote.".into()),
         Err(_) => {}
     }
-    require_empty_remote(root, remote_url, require_github)?;
+    require_empty_remote(remote_url)?;
     repo.remote("origin", remote_url)
         .map(|_| ())
         .map_err(|error| format!("Could not connect the Project repository: {error}"))
@@ -1402,18 +1390,49 @@ pub async fn github_disconnect() -> Result<GithubConnectionStatus, String> {
         .map_err(|error| format!("GitHub sign-out task failed: {error}"))?
 }
 
+fn github_command() -> Result<Command, String> {
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let directory = executable.parent().ok_or("Could not locate Mimir.")?;
+    let filename = if cfg!(windows) {
+        "mimir-gh.exe"
+    } else {
+        "mimir-gh"
+    };
+    let path = directory.join(filename);
+    #[cfg(test)]
+    let path = if directory.ends_with("deps") {
+        directory.parent().unwrap().join(filename)
+    } else {
+        path
+    };
+    if path.is_file() {
+        let mut command = Command::new(path);
+        command
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1");
+        // Even querying Apple's git shim can show the Xcode installer on a new Mac.
+        // gh accesses Keychain by absolute path. Mimir handles the clipboard below.
+        #[cfg(target_os = "macos")]
+        command.env("PATH", "/var/empty");
+        Ok(command)
+    } else {
+        Err(
+            "The GitHub helper is missing from this copy of Mimir. Reinstall Mimir to sign in."
+                .into(),
+        )
+    }
+}
+
 fn github_cli_status() -> GithubConnectionStatus {
-    let git_available = crate::launchers::detect_binary("git").is_ok();
-    let Ok(gh) = crate::launchers::detect_binary("gh") else {
-        GITHUB_CLI_AUTH.store(GITHUB_AUTH_UNAVAILABLE, Ordering::Relaxed);
+    let Ok(mut gh) = github_command() else {
         return GithubConnectionStatus {
             connected: false,
-            git_available,
+            git_available: true,
             cli_available: false,
             login: None,
         };
     };
-    let output = Command::new(gh)
+    let output = gh
         .args([
             "auth",
             "status",
@@ -1423,22 +1442,13 @@ fn github_cli_status() -> GithubConnectionStatus {
             "--json",
             "hosts",
         ])
-        .env("GH_PROMPT_DISABLED", "1")
         .output();
     let login = output
         .ok()
         .and_then(|output| github_login_from_status(&output.stdout));
-    GITHUB_CLI_AUTH.store(
-        if login.is_some() {
-            GITHUB_AUTH_READY
-        } else {
-            GITHUB_AUTH_UNAVAILABLE
-        },
-        Ordering::Relaxed,
-    );
     GithubConnectionStatus {
-        connected: git_available && login.is_some(),
-        git_available,
+        connected: login.is_some(),
+        git_available: true,
         cli_available: true,
         login,
     }
@@ -1461,14 +1471,8 @@ fn github_login_from_status(bytes: &[u8]) -> Option<String> {
 }
 
 async fn connect_github_cli() -> Result<GithubConnectionStatus, String> {
-    crate::launchers::detect_binary("git").map_err(|_| {
-        "Git is not installed. Install Git, then try GitHub sign-in again.".to_string()
-    })?;
-    let gh = crate::launchers::detect_binary("gh").map_err(|_| {
-        "GitHub CLI is not installed. Install it from cli.github.com, then try again.".to_string()
-    })?;
     if !github_connection_status().await?.connected {
-        let mut command = tokio::process::Command::new(&gh);
+        let mut command = tokio::process::Command::from(github_command()?);
         command.args([
             "auth",
             "login",
@@ -1477,10 +1481,11 @@ async fn connect_github_cli() -> Result<GithubConnectionStatus, String> {
             "--git-protocol",
             "https",
             "--web",
-            "--clipboard",
             "--scopes",
             "repo",
         ]);
+        #[cfg(not(target_os = "macos"))]
+        command.arg("--clipboard");
         run_github_login(command).await?;
     }
 
@@ -1492,23 +1497,101 @@ async fn connect_github_cli() -> Result<GithubConnectionStatus, String> {
     }
 }
 
-async fn run_github_login(mut command: tokio::process::Command) -> Result<(), String> {
-    let output = command
+const GITHUB_DEVICE_URL: &str = "https://github.com/login/device";
+
+async fn run_github_login(command: tokio::process::Command) -> Result<(), String> {
+    run_github_login_with(command, |_code| {
+        #[cfg(target_os = "macos")]
+        {
+            use std::io::Write;
+            let code = _code.ok_or("GitHub did not supply a sign-in code.")?;
+            let mut clipboard = Command::new("/usr/bin/pbcopy")
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .map_err(|e| format!("Could not open the clipboard: {e}"))?;
+            let mut input = clipboard
+                .stdin
+                .take()
+                .ok_or("Could not open the clipboard.")?;
+            let written = input.write_all(code.as_bytes());
+            drop(input);
+            let status = clipboard.wait().map_err(|e| e.to_string())?;
+            if written.is_err() || !status.success() {
+                return Err("Could not copy the GitHub sign-in code.".into());
+            }
+        }
+        tauri_plugin_opener::open_url(GITHUB_DEVICE_URL, None::<&str>)
+            .map_err(|error| format!("Could not open GitHub sign-in in your browser: {error}"))
+    })
+    .await
+}
+
+async fn run_github_login_with(
+    mut command: tokio::process::Command,
+    open_browser: impl FnOnce(Option<&str>) -> Result<(), String>,
+) -> Result<(), String> {
+    use std::process::Stdio;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    let mut child = command
         .kill_on_drop(true)
-        .output()
-        .await
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1")
+        .spawn()
         .map_err(|error| format!("Could not start GitHub sign-in: {error}"))?;
-    require_command_success("GitHub sign-in failed", &output)
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or("Could not read the GitHub sign-in prompt.")?;
+    let mut lines = BufReader::new(stderr).lines();
+    let mut open_browser = Some(open_browser);
+    let mut clipboard_failed = false;
+    let mut device_code = None;
+    while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
+        // gh prints the URL instead of opening a browser when it has no terminal.
+        // Its output can also contain the device code. Keep that out of logs and errors.
+        if let Some((_, code)) = line.split_once("First copy your one-time code: ") {
+            let code = code.trim();
+            if code.len() <= 32
+                && !code.is_empty()
+                && code.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            {
+                device_code = Some(code.to_owned());
+            }
+        }
+        if line.contains("Failed to copy one-time code to clipboard") {
+            clipboard_failed = true;
+        }
+        if let Some(url) = line.strip_prefix("Open this URL to continue in your web browser: ") {
+            if clipboard_failed {
+                return Err(
+                    "Could not copy the GitHub code. Check clipboard access and sign in again."
+                        .into(),
+                );
+            }
+            if url.trim() != GITHUB_DEVICE_URL {
+                return Err("GitHub returned an unexpected sign-in address.".into());
+            }
+            if let Some(open) = open_browser.take() {
+                open(device_code.as_deref())?;
+            }
+        }
+    }
+    if child.wait().await.map_err(|e| e.to_string())?.success() {
+        Ok(())
+    } else {
+        Err("GitHub sign-in did not finish. Check your connection and try again.".into())
+    }
 }
 
 fn disconnect_github_cli() -> Result<GithubConnectionStatus, String> {
-    let gh = crate::launchers::detect_binary("gh")
-        .map_err(|_| "GitHub CLI is not installed.".to_string())?;
+    let mut gh = github_command()?;
     let status = github_cli_status();
     let Some(login) = status.login else {
         return Ok(status);
     };
-    let output = Command::new(gh)
+    let output = gh
         .args([
             "auth",
             "logout",
@@ -1517,7 +1600,6 @@ fn disconnect_github_cli() -> Result<GithubConnectionStatus, String> {
             "--user",
             &login,
         ])
-        .env("GH_PROMPT_DISABLED", "1")
         .output()
         .map_err(|error| format!("Could not sign out of GitHub CLI: {error}"))?;
     require_command_success("GitHub CLI sign-out failed", &output)?;
@@ -1570,7 +1652,7 @@ fn setup_team_repository(
         uuid::Uuid::new_v4().simple()
     ));
     let setup = (|| {
-        clone_with_system_git(remote_url, &temporary)?;
+        clone_repository_native(remote_url, &temporary)?;
         let repo = Repository::open(&temporary)
             .map_err(|error| format!("Could not open the Team repository: {error}"))?;
         let empty = repo.head().is_err();
@@ -1609,7 +1691,7 @@ fn move_team_repository(
         return Ok(());
     }
 
-    require_empty_remote(root, new_remote_url, require_github)
+    require_empty_remote(new_remote_url)
         .map_err(|error| format!("Could not use the new Team repository: {error}"))?;
 
     // Publish the final local state to the old repository before changing the
@@ -1618,18 +1700,29 @@ fn move_team_repository(
     let branch = current_branch(&repo)?;
     repo.remote_set_url("origin", new_remote_url)
         .map_err(|error| format!("Could not change the Team repository: {error}"))?;
-    let output = run_system_git(root, ["push", "--set-upstream", "origin", branch.as_str()])?;
-    if let Err(error) = require_command_success("Could not move Team", &output) {
-        let _ = repo.remote_set_url("origin", &previous_remote);
+    if let Err(error) = push_branch(&repo, &branch) {
+        repo.remote_set_url("origin", &previous_remote)
+            .map_err(|restore| {
+                format!("{error}. Could not restore the previous origin: {restore}")
+            })?;
         return Err(error);
     }
-    Ok(())
+    repo.find_branch(&branch, git2::BranchType::Local)
+        .and_then(|mut local| local.set_upstream(Some(&format!("origin/{branch}"))))
+        .map_err(|error| format!("The Team was copied. Could not set the upstream branch: {error}"))
 }
 
-fn require_empty_remote(root: &Path, remote_url: &str, github_auth: bool) -> Result<(), String> {
-    let output = run_system_git_configured(root, ["ls-remote", "--", remote_url], github_auth)?;
-    require_command_success("Could not inspect the repository", &output)?;
-    if output.stdout.is_empty() {
+fn require_empty_remote(remote_url: &str) -> Result<(), String> {
+    let url = transport_url(remote_url);
+    let mut remote = git2::Remote::create_detached(url).map_err(|e| e.to_string())?;
+    let connection = remote
+        .connect_auth(
+            git2::Direction::Fetch,
+            Some(transport_callbacks()),
+            Some(proxy_options()),
+        )
+        .map_err(|e| format!("Could not inspect the repository: {e}"))?;
+    if connection.list().map_err(|e| e.to_string())?.is_empty() {
         Ok(())
     } else {
         Err("The repository is not empty.".into())
@@ -2021,11 +2114,23 @@ fn fetch_and_integrate(root: &Path, kind: RepositoryKind) -> Result<(), String> 
 }
 
 fn fetch_origin(repo: &Repository) -> Result<(), String> {
-    let root = repo
-        .workdir()
-        .ok_or_else(|| "Bare repositories cannot use automatic sync.".to_string())?;
-    let output = run_system_git(root, ["fetch", "--prune", "origin"])?;
-    require_command_success("Could not pull managed changes", &output)
+    let mut origin = transport_origin(repo)?;
+    let mut options = fetch_options();
+    options.prune(git2::FetchPrune::On);
+    // A transport URL override creates an anonymous remote. Use the same
+    // fetch mapping as the named origin, including single-branch clones.
+    let config = repo
+        .find_remote("origin")
+        .and_then(|origin| origin.fetch_refspecs())
+        .map_err(|error| error.to_string())?;
+    let refspecs = config
+        .iter_bytes()
+        .map(std::str::from_utf8)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "The origin has an invalid fetch refspec.")?;
+    origin
+        .fetch(&refspecs, Some(&mut options), None)
+        .map_err(|error| format!("Could not pull managed changes: {error}"))
 }
 
 fn integrate_origin(repo: &Repository, kind: RepositoryKind) -> Result<(), String> {
@@ -2343,21 +2448,51 @@ fn push_unpublished(repo: &Repository) -> Result<(), String> {
                 .into(),
         );
     }
-    let refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
-    let root = repo
-        .workdir()
-        .ok_or_else(|| "Bare repositories cannot use automatic sync.".to_string())?;
-    let output = run_system_git(root, ["push", "origin", refspec.as_str()])?;
-    match require_command_success("Could not push managed changes", &output) {
-        Ok(()) => {
-            clear_unpublished(repo);
-            Ok(())
+    push_branch(repo, &branch)?;
+    clear_unpublished(repo);
+    Ok(())
+}
+
+fn push_branch(repo: &Repository, branch: &str) -> Result<(), String> {
+    let reference = format!("refs/heads/{branch}");
+    let refspec = format!("{reference}:{reference}");
+    let mut origin = transport_origin(repo)?;
+    let mut pushed_tip = repo.refname_to_id(&reference).map_err(|e| e.to_string())?;
+    let mut callbacks = transport_callbacks();
+    callbacks.push_negotiation(|updates| {
+        if let Some(update) = updates.first() {
+            pushed_tip = update.dst();
         }
-        Err(error) if error.to_ascii_lowercase().contains("non-fast-forward") => {
-            Err("The GitHub branch changed during sync. Mimir will pull and retry.".into())
+        Ok(())
+    });
+    callbacks.push_update_reference(|_, reason| match reason {
+        Some(reason) => Err(git2::Error::from_str(reason)),
+        None => Ok(()),
+    });
+    let mut options = git2::PushOptions::new();
+    options
+        .remote_callbacks(callbacks)
+        .proxy_options(proxy_options())
+        .follow_redirects(git2::RemoteRedirect::None);
+    origin.push(&[&refspec], Some(&mut options)).map_err(|e| {
+        if e.code() == git2::ErrorCode::NotFastForward || push_race(e.message()) {
+            "The GitHub branch changed during sync. Mimir will pull and retry.".into()
+        } else {
+            format!("Could not push managed changes: {e}")
         }
-        Err(error) => Err(error),
+    })?;
+    drop(options);
+    if origin.name().map_err(|e| e.to_string())?.is_none() {
+        // An anonymous transport has no fetch refspec to update this ref after push.
+        repo.reference(
+            &format!("refs/remotes/origin/{branch}"),
+            pushed_tip,
+            true,
+            "Mimir push",
+        )
+        .map_err(|e| e.to_string())?;
     }
+    Ok(())
 }
 
 fn current_branch(repo: &Repository) -> Result<String, String> {
@@ -2372,83 +2507,101 @@ fn current_branch(repo: &Repository) -> Result<String, String> {
         .map_err(|_| "The managed branch name is invalid.".to_string())
 }
 
-fn clone_with_system_git(remote_url: &str, destination: &Path) -> Result<(), String> {
-    let git = crate::launchers::detect_binary("git")
-        .map_err(|_| "Git is not installed. Install Git, then try again.".to_string())?;
-    let mut command = Command::new(git);
-    if validate_github_remote_url(remote_url).is_ok() {
-        configure_github_cli_helper(&mut command);
-    }
-    let output = command
-        .args(["clone", "--origin", "origin", "--"])
-        .arg(remote_url)
-        .arg(destination)
-        .env("GIT_TERMINAL_PROMPT", "0")
+fn github_token() -> Option<String> {
+    // Never pass credentials in arguments, URLs, logs, or command errors.
+    let output = github_command()
+        .ok()?
+        .args(["auth", "token", "--hostname", "github.com"])
         .output()
-        .map_err(|error| format!("Could not start Git: {error}"))?;
-    require_command_success("Could not download the repository", &output)
-}
-
-fn run_system_git<I, S>(root: &Path, arguments: I) -> Result<Output, String>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    let github_auth = Repository::open(root)
-        .ok()
-        .and_then(|repo| remote_url(&repo))
-        .is_some_and(|remote| validate_github_remote_url(&remote).is_ok());
-    run_system_git_configured(root, arguments, github_auth)
-}
-
-fn run_system_git_configured<I, S>(
-    root: &Path,
-    arguments: I,
-    github_auth: bool,
-) -> Result<Output, String>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<OsStr>,
-{
-    let git = crate::launchers::detect_binary("git")
-        .map_err(|_| "Git is not installed. Install Git, then try again.".to_string())?;
-    let mut command = Command::new(git);
-    if github_auth {
-        configure_github_cli_helper(&mut command);
+        .ok()?;
+    if !output.status.success() {
+        return None;
     }
-    command
-        .arg("-C")
-        .arg(root)
-        .args(arguments)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|error| format!("Could not start Git: {error}"))
+    let token = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (!token.is_empty()).then_some(token)
 }
 
-fn configure_github_cli_helper(command: &mut Command) {
-    let state = match GITHUB_CLI_AUTH.load(Ordering::Relaxed) {
-        GITHUB_AUTH_UNKNOWN => {
-            let _ = github_cli_status();
-            GITHUB_CLI_AUTH.load(Ordering::Relaxed)
+fn transport_url(url: &str) -> String {
+    // A GitHub login also works for an SSH origin. Keep the user's origin on disk.
+    let ssh_path = url
+        .strip_prefix("git@github.com:")
+        .or_else(|| url.strip_prefix("ssh://git@github.com/"));
+    if let Some(path) = ssh_path {
+        if validate_github_remote_url(url).is_ok() && github_token().is_some() {
+            return format!("https://github.com/{path}");
         }
-        state => state,
-    };
-    if state != GITHUB_AUTH_READY {
-        return;
     }
-    let Ok(gh) = crate::launchers::detect_binary("gh") else {
-        return;
-    };
-    let quoted = format!("'{}'", gh.replace(char::from(39), "'\"'\"'"));
-    command
-        .env("GIT_CONFIG_COUNT", "2")
-        .env("GIT_CONFIG_KEY_0", "credential.https://github.com.helper")
-        .env("GIT_CONFIG_VALUE_0", "")
-        .env("GIT_CONFIG_KEY_1", "credential.https://github.com.helper")
-        .env(
-            "GIT_CONFIG_VALUE_1",
-            format!("!{quoted} auth git-credential"),
-        );
+    url.to_string()
+}
+
+fn transport_origin(repo: &Repository) -> Result<git2::Remote<'_>, String> {
+    let origin = repo.find_remote("origin").map_err(|e| e.to_string())?;
+    let url = origin.url().map_err(|e| e.to_string())?;
+    let transport = transport_url(url);
+    if transport == url {
+        Ok(origin)
+    } else {
+        repo.remote_anonymous(&transport).map_err(|e| e.to_string())
+    }
+}
+
+fn transport_callbacks<'a>() -> git2::RemoteCallbacks<'a> {
+    let mut callbacks = git2::RemoteCallbacks::new();
+    let mut attempted = false;
+    callbacks.credentials(move |url, user, allowed| {
+        if validate_github_remote_url(url).is_err() || attempted {
+            return Err(git2::Error::from_str(
+                "GitHub did not accept the credentials for this repository.",
+            ));
+        }
+        if url.starts_with("https://")
+            && allowed.contains(git2::CredentialType::USER_PASS_PLAINTEXT)
+        {
+            attempted = true;
+            let token = github_token()
+                .ok_or_else(|| git2::Error::from_str("Sign in to GitHub in Mimir Settings."))?;
+            return git2::Cred::userpass_plaintext("x-access-token", &token);
+        }
+        if !url.starts_with("https://") && allowed.contains(git2::CredentialType::SSH_KEY) {
+            attempted = true;
+            return git2::Cred::ssh_key_from_agent("git");
+        }
+        if allowed.contains(git2::CredentialType::USERNAME) {
+            return git2::Cred::username(user.unwrap_or("git"));
+        }
+        Err(git2::Error::from_str(
+            "Sign in to GitHub in Mimir Settings.",
+        ))
+    });
+    callbacks
+}
+
+fn proxy_options() -> git2::ProxyOptions<'static> {
+    let mut options = git2::ProxyOptions::new();
+    options.auto();
+    options
+}
+
+fn fetch_options<'a>() -> git2::FetchOptions<'a> {
+    let mut options = git2::FetchOptions::new();
+    options
+        .remote_callbacks(transport_callbacks())
+        .proxy_options(proxy_options())
+        .follow_redirects(git2::RemoteRedirect::None);
+    options
+}
+
+fn clone_repository_native(remote_url: &str, destination: &Path) -> Result<(), String> {
+    let url = transport_url(remote_url);
+    let repo = git2::build::RepoBuilder::new()
+        .fetch_options(fetch_options())
+        .clone(&url, destination)
+        .map_err(|error| format!("Could not download the repository: {error}"))?;
+    if url != remote_url {
+        repo.remote_set_url("origin", remote_url)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 fn remote_url(repo: &Repository) -> Option<String> {
@@ -2499,6 +2652,7 @@ fn is_transient_network_error(error: &str) -> bool {
         "timed out",
         "timeout",
         "could not resolve",
+        "failed to resolve",
         "failed to connect",
         "connection reset",
         "connection refused",
@@ -2550,6 +2704,61 @@ mod tests {
             .unwrap()
             .push(&[&format!("refs/heads/{branch}:refs/heads/{branch}")], None)
             .unwrap();
+    }
+
+    #[test]
+    fn signed_in_ssh_origin_syncs_with_no_git_on_path() {
+        // Use a child process so the artificial login and empty PATH are isolated.
+        const PROBE: &str = "MIMIR_TEST_NATIVE_GIT_CHILD";
+        if std::env::var_os(PROBE).is_none() {
+            let config = tempfile::tempdir().unwrap();
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "managed_git::tests::signed_in_ssh_origin_syncs_with_no_git_on_path",
+                ])
+                .env(PROBE, "1")
+                .env("PATH", config.path())
+                .env("GH_CONFIG_DIR", config.path())
+                .env("GH_TOKEN", "test-only")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let bare = remote_fixture(temp.path());
+        let root = temp.path().join("checkout");
+        let repo = clone_repository(&bare, &root);
+        let ssh = "git@github.com:mimir-test/fixture.git";
+        let https = "https://github.com/mimir-test/fixture.git";
+        repo.remote_set_url("origin", ssh).unwrap();
+        assert_eq!(transport_url(ssh), https);
+        // Keep the entire transfer on disk while exercising the SSH-to-HTTPS mapping.
+        local_config(&repo)
+            .unwrap()
+            .set_str(&format!("url.{}.insteadOf", bare.display()), https)
+            .unwrap();
+        let transport = transport_origin(&repo).unwrap();
+        assert_eq!(transport.url().unwrap(), bare.to_str().unwrap());
+        drop(transport);
+        let branch = current_branch(&repo).unwrap();
+        let oid = commit(&repo, "shared.md", b"from a new laptop", "shared");
+        push_branch(&repo, &branch).unwrap();
+        assert_eq!(
+            Repository::open_bare(&bare)
+                .unwrap()
+                .head()
+                .unwrap()
+                .target(),
+            Some(oid)
+        );
+        let tracking = format!("refs/remotes/origin/{branch}");
+        assert_eq!(repo.refname_to_id(&tracking).unwrap(), oid);
+        repo.find_reference(&tracking).unwrap().delete().unwrap();
+        fetch_origin(&repo).unwrap();
+        assert_eq!(repo.refname_to_id(&tracking).unwrap(), oid);
+        assert_eq!(repo.find_remote("origin").unwrap().url().unwrap(), ssh);
     }
 
     fn managed_commit_at(repo: &Repository, path: &str, contents: &[u8], seconds: i64) -> Oid {
@@ -3582,7 +3791,48 @@ mod login_process_tests {
         assert!(run_github_login(failure)
             .await
             .unwrap_err()
-            .contains("test-login-failure"));
+            .contains("GitHub sign-in did not finish"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn desktop_login_opens_only_the_github_device_page() {
+        let prompt = "Open this URL to continue in your web browser: ";
+        let make_command = |url: &str| {
+            let mut command = tokio::process::Command::new("/bin/sh");
+            command.args([
+                "-c",
+                "echo '! First copy your one-time code: TEST-CODE' >&2; echo \"$1\" >&2",
+                "test-login",
+                &format!("{prompt}{url}"),
+            ]);
+            command
+        };
+        let mut opened = false;
+        run_github_login_with(make_command(GITHUB_DEVICE_URL), |code| {
+            assert_eq!(code, Some("TEST-CODE"));
+            opened = true;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(opened);
+        let invalid = run_github_login_with(make_command("https://example.org/"), |_| {
+            panic!("unexpected URL")
+        })
+        .await;
+        assert!(invalid.is_err());
+    }
+
+    #[test]
+    #[ignore = "read-only check against a small public GitHub repository"]
+    fn public_github_clone_and_fetch() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("download");
+        clone_new_project("https://github.com/octocat/Hello-World.git", &root).unwrap();
+        let repo = Repository::open(&root).unwrap();
+        assert!(root.join("README").is_file());
+        fetch_origin(&repo).unwrap();
     }
 
     #[tokio::test]

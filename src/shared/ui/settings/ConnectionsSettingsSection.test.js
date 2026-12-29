@@ -2,12 +2,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { openExternalUrl } from '../../../services/externalLinks.js'
 import ConnectionsSettingsSection from './ConnectionsSettingsSection.vue'
 
-vi.mock('../../../services/externalLinks.js', () => ({
-  openExternalUrl: vi.fn(),
-}))
 
 const initialConnections = [
   {
@@ -59,7 +55,7 @@ describe('ConnectionsSettingsSection', () => {
     expect(wrapper.text()).toContain('Connected as work@example.com')
     expect(wrapper.text()).toContain('Needs sign-in')
     expect(wrapper.text()).toContain('Not connected')
-    expect(wrapper.get('[data-connection-provider="github"]').text()).toContain('existing GitHub CLI setup')
+    expect(wrapper.get('[data-connection-provider="github"]').text()).toContain('Sign in to sync')
   })
 
   it('uses and explicitly manages the shared GitHub CLI login', async () => {
@@ -84,7 +80,7 @@ describe('ConnectionsSettingsSection', () => {
     await flushPromises()
     expect(invoke).toHaveBeenCalledWith('github_connect')
     expect(github.text()).toContain('Connected as waqr')
-    expect(github.text()).toContain('Managed by GitHub CLI')
+    expect(github.text()).toContain('Mimir uses this account')
     expect(github.get('.connection-action').text()).toBe('Manage')
     expect(wrapper.get('[role="status"]').text()).toContain('GitHub is ready')
 
@@ -100,23 +96,19 @@ describe('ConnectionsSettingsSection', () => {
     expect(wrapper.get('[role="status"]').text()).toContain('Local files are unchanged')
   })
 
-  it('points to GitHub CLI when the local tool is missing', async () => {
+  it('offers sign-in without a system Git or GitHub CLI installation', async () => {
     vi.mocked(invoke).mockImplementation(command => {
       if (command === 'connections_status') return Promise.resolve(initialConnections)
-      if (command === 'github_connection_status') {
-        return Promise.resolve({ connected: false, gitAvailable: true, cliAvailable: false })
-      }
-      return Promise.resolve(undefined)
+      if (command === 'github_connection_status') return Promise.resolve({ connected: false })
+      if (command === 'github_connect') return Promise.resolve({ connected: true, login: 'colleague' })
     })
     const wrapper = mount(ConnectionsSettingsSection)
     await flushPromises()
-
     const github = wrapper.get('[data-connection-provider="github"]')
-    expect(github.text()).toContain('GitHub CLI is not installed')
-    expect(github.get('.connection-action').text()).toBe('Install GitHub CLI')
-    expect(github.text()).not.toContain('.env')
+    expect(github.get('.connection-action').text()).toBe('Sign in')
     await github.get('.connection-action').trigger('click')
-    expect(openExternalUrl).toHaveBeenCalledWith('https://cli.github.com/')
+    await flushPromises()
+    expect(github.text()).toContain('Connected as colleague')
   })
 
   it('opens the supported Granola API key journey inline', async () => {

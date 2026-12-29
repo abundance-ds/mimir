@@ -40,6 +40,14 @@
   "overrides": {},
   "vendorComponents": [
     {
+      "id": "vendor:github-cli@2.108.0",
+      "name": "GitHub CLI",
+      "version": "2.108.0",
+      "license": "MIT",
+      "downloadLocation": "https://github.com/cli/cli/releases/tag/v2.108.0",
+      "purl": "pkg:github/cli/cli@v2.108.0"
+    },
+    {
       "id": "vendor:anarlog@08aad83f0c5cef1317d74a31519ae3190d726504",
       "name": "Fastrepl Anarlog adapted sources",
       "version": "08aad83f0c5cef1317d74a31519ae3190d726504",

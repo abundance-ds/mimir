@@ -5,7 +5,7 @@ Generated from `src-tauri/Cargo.lock`, `bun.lock`, and the reviewed
 Regenerate it together with `SBOM.spdx.json` using
 `bun run supply-chain:generate`.
 
-Inventory: 734 Cargo packages, 327 npm packages, and 9 reviewed embedded/downloadable assets.
+Inventory: 735 Cargo packages, 327 npm packages, and 10 reviewed embedded/downloadable assets.
 
 A license expression is accepted only when the policy contains a permitted
 choice. Unknown identifiers and expressions with no permitted choice fail the
@@ -285,6 +285,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:libloading@0.8.9 | ISC | https://crates.io/api/v1/crates/libloading/0.8.9/download | d7c4b02199fee7c5d21a5ae7d8cfa79a6ef5bb2fc834d6e9058e89c825efdc55 |
 | cargo:libredox@0.1.16 | MIT | https://crates.io/api/v1/crates/libredox/0.1.16/download | e02f3bb43d335493c96bf3fd3a321600bf6bd07ed34bc64118e9293bdffea46c |
 | cargo:libsqlite3-sys@0.39.1 | MIT | https://crates.io/api/v1/crates/libsqlite3-sys/0.39.1/download | 14a5f01b87b92705d07b433c06f96cbc764637d81a0bffb5734ce17cf0f9a2b3 |
+| cargo:libssh2-sys@0.3.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/libssh2-sys/0.3.1/download | 220e4f05ad4a218192533b300327f5150e809b54c4ec83b5a1d91833601811b9 |
 | cargo:libz-sys@1.1.33 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/libz-sys/1.1.33/download | fee3f59f4321dab0c78d828942e7aa09d0bd8ad6e78a501977e6bf3d02938045 |
 | cargo:link-section@0.19.4 | Apache-2.0 OR MIT | https://crates.io/api/v1/crates/link-section/0.19.4/download | 4d9aae57673c1a235149777a74d152f3210ebd3e3b13346d2cdb6809e566bd3c |
 | cargo:linux-raw-sys@0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/linux-raw-sys/0.12.1/download | 32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53 |
@@ -1083,4 +1084,5 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | npm:zod@4.6.7 | MIT | https://registry.npmjs.org/zod/-/zod-4.6.7.tgz | 83c5b60f6914e9af2e9ed734e777d7d6e5412b333bcaa0315bfdf3c24f37fba472176f9228eb95f9cd30043854c335753da19aa66647fab99c5333dffb7086c2 |
 | vendor:anarlog@08aad83f0c5cef1317d74a31519ae3190d726504 | MIT | https://github.com/fastrepl/anarlog/tree/08aad83f0c5cef1317d74a31519ae3190d726504 |  |
 | vendor:commit-mono@1.143 | OFL-1.1 | https://raw.githubusercontent.com/eigilnikolajsen/commit-mono/d407cd2bf8e01ca1db70544052fbbb9606406c3b/src/fonts/fontlab/CommitMonoV143-VF.woff2 | f342ca6c3f2597e6c0fcd84b3f3ed64d3ce5bdb6d0af19d190d645a558b1cf29 |
+| vendor:github-cli@2.108.0 | MIT | https://github.com/cli/cli/releases/tag/v2.108.0 |  |
 | vendor:whisper.cpp@1.8.3 | MIT | https://github.com/ggerganov/whisper.cpp/tree/v1.8.3 |  |

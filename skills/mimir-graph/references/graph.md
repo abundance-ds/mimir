@@ -78,8 +78,7 @@ Opportunity, Technology, Topic, Question, and Answer are not standard kinds.
 
 ## Team resources
 
-- Mimir owns and synchronizes `~/.mimir/team-graph/`; do not run Git commands
-  there during normal work.
+- Mimir syncs `~/.mimir/team-graph/` with bundled Git. Leave Git operations to Mimir.
 - `graph/*.md` contains nodes. `resources/` contains shared templates,
   documents, CSV files, and brand assets.
 - Reusable files normally belong to a `resource` node. Store paths in `files`,

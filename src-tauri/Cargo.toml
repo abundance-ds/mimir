@@ -47,7 +47,7 @@ chrono = "0.4"
 chrono-tz = "0.10"
 iana-time-zone = "0.1"
 cron = "0.17"
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "vendored-openssl", "https"] }
+git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "vendored-openssl", "https", "ssh"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"

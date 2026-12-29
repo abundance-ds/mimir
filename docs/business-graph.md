@@ -74,8 +74,11 @@ resolve to several local workspaces; absolute local paths never enter Team.
 
 ## Managed synchronization and history
 
-- Mimir uses installed `git` and the active GitHub CLI login. It stores no
-  GitHub token and exposes no routine commit, pull, or push UI.
+- Mimir includes Git and its GitHub sign-in helper. Sign in once in Settings →
+  Connections. Mimir can also use an existing GitHub CLI login.
+- Managed sync uses libgit2. For a GitHub SSH URL, a signed-in account uses
+  HTTPS. Otherwise Mimir uses the SSH agent and known hosts. The checkout
+  keeps its original remote URL.
 - Sync runs at startup, on focus and network recovery, and every five active
   minutes. A local batch closes after five quiet minutes, thirty continuous
   minutes, or application close.

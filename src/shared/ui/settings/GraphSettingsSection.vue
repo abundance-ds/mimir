@@ -332,6 +332,7 @@ import {
 import {
   connectGithub,
   githubConnectionStatus,
+  githubSignInHint,
   managedProjectStatus,
   moveTeamRepository,
   setManagedProjectEnabled,
@@ -414,11 +415,20 @@ async function loadTeamSetup() {
   }
 }
 
+async function signInToGithub(statusMessage) {
+  statusMessage.value = githubSignInHint
+  try {
+    githubStatus.value = await connectGithub()
+  } finally {
+    statusMessage.value = ''
+  }
+}
+
 async function connectTeamGithub() {
   teamBusy.value = true
   error.value = ''
   try {
-    githubStatus.value = await connectGithub()
+    await signInToGithub(notice)
     if (teamStatus.value?.managed) {
       teamStatus.value = await syncTeamRepository()
       notice.value = 'GitHub reconnected.'
@@ -435,7 +445,7 @@ async function openTeamSetup() {
   error.value = ''
   notice.value = ''
   try {
-    if (!githubStatus.value?.connected) githubStatus.value = await connectGithub()
+    if (!githubStatus.value?.connected) await signInToGithub(notice)
     teamSetupOpen.value = true
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : String(cause)
@@ -454,7 +464,7 @@ async function openTeamMove() {
   error.value = ''
   notice.value = ''
   try {
-    if (!githubStatus.value?.connected) githubStatus.value = await connectGithub()
+    if (!githubStatus.value?.connected) await signInToGithub(notice)
     teamMoveRepositoryUrl.value = ''
     teamMoveOpen.value = true
   } catch (cause) {
@@ -619,7 +629,7 @@ async function connectProjectGithub() {
   workspaceError.value = ''
   workspaceNotice.value = ''
   try {
-    githubStatus.value = await connectGithub()
+    await signInToGithub(workspaceNotice)
     workspaceNotice.value = 'GitHub is ready.'
   } catch (cause) {
     workspaceError.value = cause instanceof Error ? cause.message : String(cause)

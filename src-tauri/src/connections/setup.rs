@@ -119,7 +119,7 @@ async fn dispatch(
                     json!({"provider":status.provider,"status":status,"methods":methods,"availableTools":available_tools,"setupIssue":setup_issue})
                 })
                 .collect::<Vec<_>>();
-            providers.push(json!({"provider":"github","status":crate::managed_git::github_connection_status().await?,"methods":["browser"],"credentialOwner":"GitHub CLI","setup":"Install git and gh if missing. Login is shared with other tools."}));
+            providers.push(json!({"provider":"github","status":crate::managed_git::github_connection_status().await?,"methods":["browser"],"credentialOwner":"GitHub CLI","setup":"Sign in to GitHub in Mimir. The bundled helper shares the GitHub CLI login."}));
             let pending = manager
                 .operations
                 .lock()

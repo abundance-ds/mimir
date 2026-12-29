@@ -183,12 +183,6 @@ task scope.
 
 - Image preview: verify physical pinch, default-app opening, and return-focus refresh in the installed macOS app.
 
-- Git dependency review: revisit the local Git and `gh` dependency after real
-  Team onboarding. Keep it (no Mimir-owned token) unless `gh` install or
-  sign-in causes repeated setup friction; only then consider GitHub device
-  login. Keep the existing-repository-only URL handoff while GitHub's form
-  handles owner, visibility, and collaborator choices.
-
 - Managed Team: needs a signed-release smoke record covering GitHub login,
   repository URL setup, two-machine sync, offline recovery, History, and
   repository migration. Automated tests cover rollback, validation, limits,
