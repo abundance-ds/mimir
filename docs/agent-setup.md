@@ -228,6 +228,7 @@ within the [inclusion budget](#inclusion-budget).
 Canonical paths prevent duplicate and cyclic imports. Truncated content and
 skipped imports carry notices; the agent can read omitted content explicitly.
 Only the included portion of an imported file can select further imports.
+If an import would hide its own reference, omit it and redistribute its share.
 Missing, binary, invalid UTF-8, and non-regular files do not stop the run.
 
 Automatic imports stay inside Pi's working directory, with symbolic links

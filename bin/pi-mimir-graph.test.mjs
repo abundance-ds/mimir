@@ -106,6 +106,23 @@ test('finds only canonical inline Graph links in prose, in order, without duplic
   assert.deepEqual(graphReferenceIds(`${link('valid')}\\`), ['valid'])
 })
 
+test('quoted code cannot load Graph entries or start completion', async () => {
+  const h = harness()
+  const example = [
+    '> ~~~md', `> ${link('quoted')}`, '> @g:example', '> ~~~',
+    '  > > ```', `  > > ${link('nested')}`, '  > > ```',
+  ].join('\n')
+  assert.deepEqual(await h.input(example), { action: 'continue' })
+  assert.equal(h.calls.length, 0)
+  assert.equal(graphMentionAt(example.split('\n'), 2, 12), null)
+  const text = `${example}\n> ${link('prose')}\n${link('outside')}`
+  assert.deepEqual(graphReferenceIds(text), ['prose', 'outside'])
+  assert.deepEqual(alwaysOnGraphReferenceIds([instructions('## Project context\n' + text)]), ['prose', 'outside'])
+  // A quoted fence ends with its quote. Quoted delimiters inside plain code are literal.
+  assert.deepEqual(graphReferenceIds(`> ~~~\n> ${link('literal')}\n${link('after')}`), ['after'])
+  assert.deepEqual(graphReferenceIds(`~~~\n> ~~~\n${link('literal')}\n~~~`), [])
+})
+
 test('uses native Graph search with cancellation and title, kind, and scope suggestions', async () => {
   const h = harness({ tool: async () => ({ items: [
     node('pricing', { title: 'Price [A] & B\n\u001b[31m', kind: 'decision' }),

@@ -54,6 +54,7 @@ test('ignores literal examples, comments, links, escaped mentions, email, Graph,
   assert.deepEqual(fileReferencePaths([
     '`@inline.md`', '`` @ticks.md ``', '```md', '@fenced.md', '```',
     '~~~', '@tilde-fence.md', '~~~', '    @indented.md', '\t@tabbed.md',
+    '> ~~~md', '> @quoted-fence.md', '> ~~~', '>     @quoted-indent.md',
     '<!-- @comment.md -->', '<!--', '@multiline.md', '-->', '\\@escaped.md',
     'user@example.com', '"@quoted.md"', "'@single.md'", '[link](@linked.md)',
     '[@label.md](somewhere.md)', '<@angle.md>', '@g:project', '@https://example.com/doc',
@@ -158,6 +159,16 @@ test('a later sibling cannot expose a nested file outside the final parent excer
   const result = await expandFileReferences([source(root, '@a.md\n@b.md')], { cwd: root })
   assert.equal(result.files.length, 2)
   assert.doesNotMatch(formatFileReferences(result), /hidden\.md|Not included/)
+})
+
+test('a nested import cannot consume the budget after it hides its own reference', async t => {
+  const parent = `${'a'.repeat(50_000)}\n@large.md\n${'z'.repeat(9_980)}`
+  const root = await fixture(t, { 'parent.md': parent, 'large.md': 'x'.repeat(100_000) })
+  const result = await expandFileReferences([source(root, '@parent.md')], { cwd: root })
+  assert.equal(result.files[0].truncated, false)
+  assert.equal(result.files[0].content, parent)
+  assert.match(result.notices.join('\n'), /nested imports.*omitted/)
+  assert.ok(formatFileReferences(result).length <= 72_000)
 })
 
 test('AGENTS.md graph entries and imported files share one startup budget', async t => {

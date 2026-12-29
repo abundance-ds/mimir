@@ -158,22 +158,27 @@ export async function expandFileReferences(sources, { cwd, signal, graphs = [], 
   }
   for (const source of sources) await visit(source, 0)
   signal?.throwIfAborted()
-  // A later sibling can reduce a parent's share. Only keep imports that are
-  // still reachable from the included text, even via another source or alias.
-  const result = fitImports(files, notices, graphs, budget)
-  const byPath = new Map(result.files.map(file => [file.path, file]))
-  const reachable = new Set()
-  function follow(source) {
-    for (const reference of fileReferencePaths(visibleSource(source))) {
-      const path = targets.get(absolutePath(reference, dirname(absolutePath(source.path, cwd))))
-      if (!byPath.has(path) || reachable.has(path)) continue
-      reachable.add(path)
-      follow(byPath.get(path))
+  // A later import can push its own reference (or a sibling's) out of
+  // the parent excerpt. Refit the originals, including Graph entries, after
+  // each removal. Never add a pruned file back into the same allocation.
+  let candidates = files
+  for (;;) {
+    const result = fitImports(candidates, notices, graphs, budget)
+    const byPath = new Map(result.files.map(file => [file.path, file]))
+    const reachable = new Set()
+    function follow(source) {
+      for (const reference of fileReferencePaths(visibleSource(source))) {
+        const path = targets.get(absolutePath(reference, dirname(absolutePath(source.path, cwd))))
+        if (!byPath.has(path) || reachable.has(path)) continue
+        reachable.add(path)
+        follow(byPath.get(path))
+      }
     }
+    sources.forEach(follow)
+    if (reachable.size === candidates.length) return result
+    if (candidates === files) note('Some nested imports were omitted to keep their parent text. Use read for those files.')
+    candidates = candidates.filter(file => reachable.has(file.path))
   }
-  sources.forEach(follow)
-  result.files = result.files.filter(file => reachable.has(file.path))
-  return result
 }
 
 export function formatFileReferences({ files, notices }) {

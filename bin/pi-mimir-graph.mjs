@@ -17,16 +17,22 @@ export function prose(text) {
   }
   let fence, ticks = 0, comment = false, offset = 0
   for (const line of text.split('\n')) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    // A fenced block belongs to the quote in which it starts. Only a
+    // delimiter at the same depth can close it; leaving the quote also ends it.
+    const quote = /^(?: {0,3}>[ \t]?)+/.exec(line)?.[0]
+    const depth = quote ? quote.split('>').length - 1 : 0
+    const content = quote ? line.slice(quote.length) : line
+    if (fence && depth < fence.depth) fence = undefined
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)\r?$/.exec(content)
     if (fence || (!ticks && !comment && marker)) {
       hide(offset, offset + line.length)
-      if (!fence) fence = { char: marker[1][0], length: marker[1].length }
-      else if (marker && marker[1][0] === fence.char
+      if (!fence) fence = { char: marker[1][0], length: marker[1].length, depth }
+      else if (marker && depth === fence.depth && marker[1][0] === fence.char
         && marker[1].length >= fence.length && !marker[2].trim()) fence = undefined
       offset += line.length + 1
       continue
     }
-    if (!ticks && !comment && /^(?: {4}|\t)/.test(line)) {
+    if (!ticks && !comment && /^(?: {4}|\t)/.test(content)) {
       hide(offset, offset + line.length)
       offset += line.length + 1
       continue
