@@ -68,6 +68,27 @@ describe('Projects Board and List', () => {
     expect(wrapper.get('[data-project-entry="Study"]').exists()).toBe(true)
   })
 
+  it('supports keyboard use of compact filters and keeps the panel open for nested options', async () => {
+    const trigger = wrapper.get('[data-graph-control="projects-filters"]')
+    await trigger.trigger('keydown', { key: 'ArrowDown' })
+    await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-graph-control="projects-category-filter"]').element)
+    await wrapper.get('[data-graph-control="projects-category-filter"]').trigger('click')
+    await flushPromises()
+    const option = document.querySelector('[data-graph-select-option="initiative"]')
+    option.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    option.click()
+    await flushPromises()
+    expect(trigger.attributes('aria-expanded')).toBe('true')
+    expect(trigger.attributes('title')).toBe('Initiative')
+    await wrapper.get('[data-graph-control="projects-category-filter"]').trigger('keydown', { key: 'Escape' })
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger.element)
+    await trigger.trigger('click')
+    await wrapper.get('[data-graph-control="projects-view-list"]').trigger('pointerdown')
+    expect(trigger.attributes('aria-expanded')).toBe('false')
+  })
+
   it('groups unknown values with missing ones without treating them as selectable stages', async () => {
     graph.nodes = [...graph.nodes, project('Old', 'warm-lead', { projectCategory: 'external', projectType: 'lead' })]
     await choose('projects-category-filter', '')

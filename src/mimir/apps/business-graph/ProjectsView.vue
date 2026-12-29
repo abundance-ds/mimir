@@ -6,22 +6,40 @@
           :data-graph-control="`projects-view-${view}`" :aria-pressed="graph.view === view"
           @click="graph.setView(view)">{{ view === 'board' ? 'Board' : 'List' }}</button>
       </div>
-      <GraphSelect v-model="graph.projectFilters.category" :options="categoryFilters" variant="quiet"
-        data-graph-control="projects-category-filter" aria-label="Filter projects by category"
-        :class="{ 'projects-filter-active': graph.projectFilters.category !== '*' }" />
-      <GraphSelect v-model="graph.projectFilters.type" :options="typeFilters" variant="quiet"
-        data-graph-control="projects-type-filter" aria-label="Filter projects by type"
-        :class="{ 'projects-filter-active': graph.projectFilters.type !== '*' }" />
-      <GraphSelect :model-value="graph.projectFilters.status" :options="statusFilters" variant="quiet"
-        data-graph-control="projects-status-filter" aria-label="Filter projects by status"
-        :class="{ 'projects-filter-active': graph.projectFilters.status !== '*' }"
-        @update:model-value="setStatusFilter" />
-      <GraphSelect v-model="graph.projectFilters.client" :options="clientFilters" variant="quiet" searchable
-        data-graph-control="projects-client-filter" aria-label="Filter projects by client" search-placeholder="Find a client"
-        :class="{ 'projects-filter-active': graph.projectFilters.client }" />
+      <div ref="filterRoot" class="project-filter-set" @keydown.esc="dismissFilters">
+        <button ref="filterTrigger" type="button" class="project-filter-trigger" data-graph-control="projects-filters"
+          :aria-expanded="filtersOpen" :title="activeFilters.join(' · ') || 'Filter projects'"
+          :class="{ 'projects-filter-active': activeFilters.length }"
+          @click="filtersOpen ? dismissFilters($event) : openFilters()" @keydown.down.prevent="openFilters">
+          <IconFilter :size="13" /> Filter
+          <template v-if="activeFilters.length">
+            <span class="project-filter-labels truncate">{{ activeFilters.join(' · ') }}</span>
+            <span class="project-filter-count">{{ activeFilters.length }}</span>
+          </template>
+        </button>
+        <div class="project-filters" role="group" aria-label="Project filters">
+          <span>Category</span>
+          <GraphSelect v-model="graph.projectFilters.category" :options="categoryFilters" variant="quiet"
+            data-graph-control="projects-category-filter" aria-label="Filter projects by category"
+            :class="{ 'projects-filter-active': graph.projectFilters.category !== '*' }" />
+          <span>Type</span>
+          <GraphSelect v-model="graph.projectFilters.type" :options="typeFilters" variant="quiet"
+            data-graph-control="projects-type-filter" aria-label="Filter projects by type"
+            :class="{ 'projects-filter-active': graph.projectFilters.type !== '*' }" />
+          <span>Status</span>
+          <GraphSelect :model-value="graph.projectFilters.status" :options="statusFilters" variant="quiet"
+            data-graph-control="projects-status-filter" aria-label="Filter projects by status"
+            :class="{ 'projects-filter-active': graph.projectFilters.status !== '*' }"
+            @update:model-value="setStatusFilter" />
+          <span>Client</span>
+          <GraphSelect v-model="graph.projectFilters.client" :options="clientFilters" variant="quiet" searchable
+            data-graph-control="projects-client-filter" aria-label="Filter projects by client" search-placeholder="Find a client"
+            :class="{ 'projects-filter-active': graph.projectFilters.client }" />
+        </div>
+      </div>
       <GraphCheckbox :model-value="graph.projectFilters.showClosed" data-graph-control="projects-show-closed"
         @update:model-value="setShowClosed">Show closed</GraphCheckbox>
-      <button v-if="hasFilters" type="button"
+      <button v-if="activeFilters.length" type="button"
         data-graph-control="projects-clear-filters" @click="clearFilters">Clear filters</button>
     </div>
     <p v-if="error" class="projects-message projects-error" role="alert">{{ error }}</p>
@@ -46,7 +64,7 @@
     </div>
     <div v-else ref="list" class="projects-list" data-projects-list>
       <div class="projects-list-content">
-        <div class="projects-list-heading"><span>Project</span><span>Category / type</span><span>Client</span><span>Status</span><span>Summary</span><span /></div>
+        <div class="projects-list-heading"><span>Project</span><span>Category / type</span><span>Client</span><span>Status</span><span>Description</span><span /></div>
         <ProjectEntry v-for="project in rows" :key="project.id" :project="project"
           :clients="clients(project)" :busy="pending.has(project.id)"
           @open="$emit('open', $event)" @work="openWork" @status="saveStatus(project, $event)" />
@@ -60,8 +78,8 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
-import { IconPlus } from '@tabler/icons-vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { IconFilter, IconPlus } from '@tabler/icons-vue'
 import { useBusinessGraphStore } from '../../../stores/businessGraph.js'
 import { projectClients } from '../../../stores/businessGraphProjects.js'
 import {
@@ -103,9 +121,40 @@ function setShowClosed(value) {
   graph.projectFilters.showClosed = value
   if (!value && ['done', 'cancelled'].includes(graph.projectFilters.status)) graph.projectFilters.status = '*'
 }
-const hasFilters = computed(() => {
+const filterRoot = ref(null), filterTrigger = ref(null), filtersOpen = ref(false)
+const activeFilters = computed(() => {
   const { category, type, status, client } = graph.projectFilters
-  return category !== '*' || type !== '*' || status !== '*' || Boolean(client)
+  return [
+    category !== '*' && categoryFilters.find(item => item.id === category)?.label,
+    type !== '*' && typeFilters.find(item => item.id === type)?.label,
+    status !== '*' && statusFilters.find(item => item.id === status)?.label,
+    client && clientFilters.value.find(item => item.id === client)?.label,
+  ].filter(Boolean)
+})
+async function openFilters() {
+  filtersOpen.value = true
+  await nextTick()
+  filterRoot.value?.querySelector('[role="combobox"]')?.focus()
+}
+function dismissFilters(event) {
+  if (!filtersOpen.value) return
+  event.stopPropagation()
+  filtersOpen.value = false
+  filterTrigger.value?.focus()
+}
+watch(filtersOpen, (open, _, cleanup) => {
+  if (!open) return
+  function onOutside(event) {
+    // GraphSelect puts the options outside the toolbar.
+    if (filterRoot.value?.contains(event.target) || event.target.closest?.('[data-graph-select-menu]')) return
+    filtersOpen.value = false
+  }
+  document.addEventListener('pointerdown', onOutside)
+  document.addEventListener('focusin', onOutside)
+  cleanup(() => {
+    document.removeEventListener('pointerdown', onOutside)
+    document.removeEventListener('focusin', onOutside)
+  })
 })
 function clearFilters() {
   Object.assign(graph.projectFilters, { category: '*', type: '*', status: '*', client: '' })
@@ -162,9 +211,39 @@ defineExpose({
 
 <style scoped>
 .projects-view { display: flex; min-height: 0; min-width: 0; flex: 1; flex-direction: column; }
-.projects-toolbar { display: flex; align-items: center; gap: 6px; overflow-x: auto; scrollbar-width: thin; }
+.projects-toolbar { position: relative; display: flex; align-items: center; gap: 6px; }
 .projects-toolbar > * { flex-shrink: 0; }
-.projects-toolbar > :deep(.graph-select-trigger) { width: 124px; min-height: 22px; height: 22px; font-size: 11px; }
+.project-filter-set, .project-filters { display: contents; }
+.project-filter-trigger, .project-filter-count, .project-filters > span { display: none; }
+.project-filters > :deep(.graph-select-trigger) { width: 120px; min-height: 22px; height: 22px; font-size: 11px; }
+.project-filters > :deep([data-graph-control="projects-type-filter"]) { width: 136px; }
+@container business-graph (max-width: 810px) {
+  .project-filter-trigger { display: inline-flex; min-width: 0; align-items: center; gap: 5px; }
+  .project-filter-trigger svg { flex: none; }
+  .project-filters {
+    display: none;
+    position: absolute;
+    z-index: 250;
+    top: 100%;
+    left: 12px;
+    width: min(320px, calc(100% - 24px));
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 6px;
+    align-items: center;
+    padding: 8px;
+    border: 1px solid var(--color-rule);
+    border-radius: 3px;
+    background: var(--color-surface);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--color-ink) 12%, transparent);
+  }
+  .project-filter-trigger[aria-expanded="true"] + .project-filters { display: grid; }
+  .project-filters > span { display: block; font-size: 11px; color: var(--color-ink-3); }
+  .project-filters > :deep(.graph-select-trigger) { width: 100%; }
+}
+@container business-graph (max-width: 470px) {
+  .project-filter-labels { display: none; }
+  .project-filter-count { display: inline; }
+}
 .projects-toolbar > :deep(.graph-checkbox-control) { min-height: 22px; font-size: 10px; gap: 5px; }
 .projects-filter-active { background: var(--color-accent-soft); }
 .projects-toggle { display: flex; align-items: center; }
