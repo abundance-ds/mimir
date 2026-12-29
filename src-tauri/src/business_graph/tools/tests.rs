@@ -135,6 +135,52 @@ fn agent_reads_are_complete_markdown_with_separate_edit_metadata() {
 }
 
 #[test]
+fn graph_context_and_display_omit_secrets_inside_objects_and_arrays() {
+    let (_root, runtime) = fixture();
+    let properties = json!({
+        "token": "hidden-root",
+        "config": {
+            "label": "Public label",
+            "token": "hidden-token",
+            "accounts": [
+                {"name": "Public account", "credentials": {"apiKey": "hidden-api-key"}},
+                [{"secret": "hidden-secret", "role": "Public role"}],
+                {"sensitive": true, "comment": "hidden-note"}
+            ]
+        }
+    });
+    execute_native_tool(
+        &runtime,
+        "graph.create",
+        json!({"id":"example","kind":"note","title":"Example","properties":properties}),
+    )
+    .unwrap();
+    let pack = execute_native_tool(
+        &runtime,
+        "graph.context",
+        json!({"focusId":"example","maxNodes":1}),
+    )
+    .unwrap()
+    .into_result();
+    assert!(!pack.value.to_string().contains("hidden-"));
+    let config = &pack.value["nodes"][0]["properties"]["config"];
+    assert_eq!(config["accounts"][1][0]["role"], "Public role");
+    assert!(config.get("token").is_none());
+
+    let direct = execute_native_tool(&runtime, "graph.get", json!({"id":"example"}))
+        .unwrap()
+        .into_result();
+    for text in [pack.display_text.unwrap(), direct.display_text.unwrap()] {
+        assert!(!text.contains("hidden-"));
+        assert!(text.contains("Public label"));
+        assert!(text.contains("Public account"));
+        assert!(text.contains("Public role"));
+    }
+    // Explicit structured reads retain the original fields for editing.
+    assert_eq!(direct.value["properties"]["config"], properties["config"]);
+}
+
+#[test]
 fn graph_relation_aliases_work_for_create_and_update() {
     let (_root, runtime) = fixture();
     for (index, mut relation) in [

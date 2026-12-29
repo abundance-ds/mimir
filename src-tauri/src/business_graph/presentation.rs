@@ -1,6 +1,6 @@
 //! Agent-facing Markdown. Source identity, revisions and edit data stay in structured results.
 use super::{GraphNode, GraphNodeSummary, GraphRuntime, GraphScopeKind};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 pub(super) const CONTEXT_CHARS: usize = 72_000;
 pub(super) const PRIVATE_WARNING: &str =
@@ -45,7 +45,7 @@ pub(super) fn search_results(items: &[GraphNodeSummary], offset: usize, total: u
     rows.join("\n")
 }
 
-pub(super) fn body(node: &GraphNode) -> String {
+fn body(node: &GraphNode) -> String {
     let canvas = super::project_home::canvas(node);
     if canvas.is_empty() {
         node.body.clone()
@@ -57,6 +57,30 @@ pub(super) fn body(node: &GraphNode) -> String {
     }
 }
 
+// Apply the same projection to Markdown and structured context, never to
+// stored entries or the explicit graph_get JSON used for edits.
+pub(super) fn redact_properties(properties: &mut Map<String, Value>) {
+    fn visible(value: &mut Value) -> bool {
+        match value {
+            Value::Object(fields) => {
+                if fields.get("sensitive").and_then(Value::as_bool) == Some(true) {
+                    return false;
+                }
+                redact_properties(fields);
+            }
+            Value::Array(rows) => rows.retain_mut(visible),
+            _ => {}
+        }
+        true
+    }
+    properties.retain(|key, value| {
+        !matches!(
+            key.as_str(),
+            "sensitive" | "secret" | "token" | "apiKey" | "home"
+        ) && visible(value)
+    });
+}
+
 // Keep user-authored fields (including resource paths and time rows), not
 // application bookkeeping. Never open a linked document to render a field.
 fn field(value: &Value) -> String {
@@ -65,7 +89,10 @@ fn field(value: &Value) -> String {
         Value::String(s) => s.clone(),
         Value::Object(map) => map
             .iter()
-            .map(|(key, value)| format!("{key}: {}", field(value)))
+            .filter_map(|(key, value)| {
+                let text = field(value);
+                (!text.is_empty()).then(|| format!("{key}: {text}"))
+            })
             .collect::<Vec<_>>()
             .join(" · "),
         Value::Array(values) => values.iter().map(field).collect::<Vec<_>>().join("; "),
@@ -73,12 +100,15 @@ fn field(value: &Value) -> String {
     }
 }
 
-pub(super) fn heading(
+// Use a disposable node. Extract the Project canvas before removing the
+// internal home object, then render only the properties safe for context.
+pub(super) fn entry(
     runtime: &GraphRuntime,
-    node: &GraphNode,
-    body: &str,
+    node: &mut GraphNode,
     include_links: bool,
-) -> Result<String, String> {
+) -> Result<(String, String), String> {
+    let body = body(node);
+    redact_properties(&mut node.properties);
     let scope = match node.provenance.scope_kind {
         GraphScopeKind::Private => "Private",
         GraphScopeKind::Team => "Team",
@@ -110,8 +140,7 @@ pub(super) fn heading(
     for (key, value) in &node.properties {
         if matches!(
             key.as_str(),
-            "home"
-                | "labels"
+            "labels"
                 | "rank"
                 | "sourceMeetingId"
                 | "sourceSummaryHash"
@@ -120,10 +149,6 @@ pub(super) fn heading(
                 | "graphRevision"
                 | "scribeId"
                 | "teamMember"
-                | "sensitive"
-                | "secret"
-                | "token"
-                | "apiKey"
         ) {
             continue;
         }
@@ -145,7 +170,9 @@ pub(super) fn heading(
             other => other,
         };
         if let Some(rows) = value.as_array().filter(|v| v.iter().any(Value::is_object)) {
-            fields.extend(rows.iter().map(|row| format!("- {key}: {}", field(row))));
+            for text in rows.iter().map(field).filter(|text| !text.is_empty()) {
+                fields.push(format!("- {key}: {text}"));
+            }
         } else {
             let text = field(value);
             if !text.is_empty() {
@@ -159,7 +186,7 @@ pub(super) fn heading(
     if !fields.is_empty() {
         parts.push(fields.join("\n"));
     }
-    Ok(parts.join("\n\n"))
+    Ok((parts.join("\n\n"), body))
 }
 
 // Same policy as Pi's inclusion allocator: protect entries that fit an equal

@@ -31,15 +31,14 @@ pub(super) fn execute(
         }
         "graph.get" => {
             let id = required_string(&input, "id")?;
-            let node = require_node(runtime, id)?;
-            let body = presentation::body(&node);
-            let mut markdown =
-                presentation::heading(runtime, &node, &body, true).map_err(internal_error)?;
+            let mut node = require_node(runtime, id)?;
+            let mut result = serde_json::to_value(&node).map_err(internal_error)?;
+            let (mut markdown, body) =
+                presentation::entry(runtime, &mut node, true).map_err(internal_error)?;
             if !body.is_empty() {
                 markdown.push_str("\n\n");
                 markdown.push_str(&body);
             }
-            let mut result = serde_json::to_value(node).map_err(internal_error)?;
             result["bodyReferences"] = serde_json::to_value(
                 runtime
                     .references(id, &string_set(input.get("scopeIds")))

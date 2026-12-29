@@ -111,7 +111,9 @@ produce a diagnostic. Unknown metadata fields are preserved.
 - Tasks are `issue` nodes. Project and assignee use `part_of` and `assigned_to`.
 - Backlinks provide inverse relations; write only the forward edge.
 - `record` and `sensitive: true` content is redacted from automatic context,
-  but remains directly readable.
+  but remains directly readable. Agent-facing Markdown and structured context
+  omit `secret`, `token`, `apiKey` and objects marked `sensitive: true` within
+  nested properties. Explicit `graph_get` JSON retains the original properties for edits.
 - A filed Scribe meeting stores its summary and stable Scribe id. The transcript
   remains in Scribe.
 

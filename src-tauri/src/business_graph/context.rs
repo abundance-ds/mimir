@@ -105,23 +105,23 @@ impl GraphRuntime {
             }
             let related = focused && !nodes.is_empty();
             let hidden = sensitive(&node);
-            let mut body = String::new();
-            let mut heading = if hidden {
-                "[Sensitive Graph entry redacted.]".into()
+            let (mut heading, body) = if hidden {
+                ("[Sensitive Graph entry redacted.]".into(), String::new())
             } else if related {
+                presentation::redact_properties(&mut node.properties);
                 let listing =
                     presentation::listing(&node.title, &node.id, &node.kind, &node.description);
                 let relation = nodes[0]
                     .relations
                     .iter()
                     .find(|edge| edge.target == id && edge.relation != "references");
-                match relation {
+                let heading = match relation {
                     Some(edge) => format!("{listing} ({})", edge.relation.replace('_', " ")),
                     None => listing,
-                }
+                };
+                (heading, String::new())
             } else {
-                body = presentation::body(&node);
-                presentation::heading(self, &node, &body, max_nodes == 1 || !focused)?
+                presentation::entry(self, &mut node, max_nodes == 1 || !focused)?
             };
             if related && nodes.len() == 1 {
                 heading = format!("## Related\n\n{heading}");
@@ -245,21 +245,9 @@ fn context_node(
             .into_iter()
             .filter(|relation| visible_ids.contains(&relation.target))
             .collect(),
-        properties: safe_properties(node.properties),
+        properties: node.properties,
         redacted: false,
     }
-}
-
-fn safe_properties(properties: Map<String, Value>) -> Map<String, Value> {
-    properties
-        .into_iter()
-        .filter(|(key, _)| {
-            !matches!(
-                key.as_str(),
-                "sensitive" | "secret" | "token" | "apiKey" | "home"
-            )
-        })
-        .collect()
 }
 
 fn render_context_markdown(
