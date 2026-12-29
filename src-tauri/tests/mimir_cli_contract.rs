@@ -451,6 +451,40 @@ async fn mimir_cli_discovers_and_calls_tools_over_the_wire() {
 }
 
 #[tokio::test]
+async fn cli_discovers_and_calls_paper_fetch() {
+    let registry = test_registry();
+    register_core_tool(
+        &registry,
+        "paper.fetch",
+        "paper_fetch",
+        "Fetch a paper.",
+        json!({"type":"object", "required":["identifier"], "properties":{"identifier":{"type":"string"}}}),
+        ToolSource::Native,
+        |_context: ToolCallContext, input: Value| async move {
+            assert_eq!(input["identifier"], "10.1234/traffic");
+            Ok(ToolResult::new(json!({"status":"available","primaryPath":"/cache/paper.md"})))
+        },
+    ).unwrap();
+    let server = TestServer::boot_with_registry(registry).await;
+    let Some(listing) = run_mimir(&server.mcp_url(), &["tools", "research"]).await else {
+        server.shutdown().await;
+        return;
+    };
+    assert_success(&listing, "discover paper_fetch");
+    assert!(stdout_of(&listing).contains("paper_fetch identifier"));
+    let call = run_mimir(
+        &server.mcp_url(),
+        &["call", "paper_fetch", r#"{"identifier":"10.1234/traffic"}"#],
+    )
+    .await
+    .unwrap();
+    assert_success(&call, "call paper_fetch");
+    let result: Value = serde_json::from_str(stdout_of(&call).trim()).unwrap();
+    assert_eq!(result["primaryPath"], "/cache/paper.md");
+    server.shutdown().await;
+}
+
+#[tokio::test]
 async fn cli_discovers_and_calls_today_append() {
     let registry = test_registry();
     register_core_tool(

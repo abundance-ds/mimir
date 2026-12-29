@@ -40,7 +40,16 @@ pub(crate) struct AgentToolSpec {
     pub connection: Option<&'static str>,
 }
 
-pub(crate) const AGENT_TOOLS: [AgentToolSpec; 53] = [
+pub(crate) const AGENT_TOOLS: [AgentToolSpec; 54] = [
+    AgentToolSpec {
+        canonical_name: "paper.fetch",
+        public_name: "paper_fetch",
+        description: "Fetch papers or selected parts by DOI, PMID or PMCID.",
+        group: "research",
+        effect: "write",
+        direct: false,
+        connection: None,
+    },
     AgentToolSpec {
         canonical_name: "connections.list",
         public_name: "connections_list",
@@ -660,6 +669,7 @@ impl ToolRuntime {
             .map_err(|error| error.to_string())?;
         crate::business_graph::tools::register_native_tools(&self.registry, app)?;
         crate::meetings::tools::register_native_tools(&self.registry, app)?;
+        crate::paper_tools::register(&self.registry)?;
         *self
             .core_ui
             .lock()
@@ -1684,7 +1694,7 @@ mod tests {
 
     #[test]
     fn agent_catalog_is_small_unique_and_progressively_disclosed() {
-        assert_eq!(AGENT_TOOLS.len(), 53);
+        assert_eq!(AGENT_TOOLS.len(), 54);
 
         let canonical_names: HashSet<_> =
             AGENT_TOOLS.iter().map(|spec| spec.canonical_name).collect();
@@ -1709,7 +1719,7 @@ mod tests {
             );
             assert!(matches!(
                 spec.group,
-                "workbench" | "graph" | "meetings" | "chat" | "connections"
+                "workbench" | "graph" | "meetings" | "chat" | "connections" | "research"
             ));
             assert_eq!(
                 spec.connection.is_some(),

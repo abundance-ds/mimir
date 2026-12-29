@@ -18,6 +18,50 @@ Use `bun run` wrappers, not Vitest or Vite directly (`scripts/test.mjs` sets
 `NODE_OPTIONS`). Vitest includes `src/**/*.test.js`. Rust tests sit beside their
 module; `src-tauri/tests/` holds the CLI contract test and fixtures.
 
+The application tests do not run the standalone paper engine tests.
+Run these checks when you change paper retrieval:
+
+```bash
+cargo test --locked --manifest-path src-tauri/crates/mimir-papers/Cargo.toml
+cargo clippy --locked --manifest-path src-tauri/crates/mimir-papers/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib paper_tools
+```
+
+The normal tests use local fixtures. For an optional live check, run
+`cargo test --locked --manifest-path src-tauri/Cargo.toml --lib live_paper_batch_and_cache -- --ignored`.
+This sends two public DOIs to external services and uses a temporary cache.
+It also reads a reference from a citation range and a PDF page on macOS.
+To check Vision on an image-only fixture, run
+`cargo test --locked --manifest-path src-tauri/crates/mimir-papers/Cargo.toml native_ocr_is_opt_in_and_labeled -- --ignored`.
+
+To test the Chrome download with a temporary local site and a test cookie,
+run the following command on macOS. It opens a separate browser window
+and closes it after the test. It does not use a real publisher account.
+
+```bash
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib chrome_handoff_uses_one_temporary_session -- --ignored
+```
+
+### Paper retrieval coverage
+
+The reference implementation is [fetchpdf 0.1.13](https://github.com/The-Metascience-Observatory/fetchpdf).
+Compare behavior on the same inputs, not the number of source files.
+
+| Area | Regression checks |
+|---|---|
+| Retrieval | Replay identifier, redirect, publisher, preprint, PMC revision, denial, and fallback responses. |
+| Text | Compare the headings, table spans, notes, captions, and excluded bibliography in `src-tauri/crates/mimir-papers/tests/fixtures/article.xml` with the upstream Markdown conversion. |
+| Attachments | Check publisher ownership, alternate mirrors, dataset relations, file types, and limits. |
+| Identity | Check conflicting DOIs, short previews, missing text, and unverified PDFs. |
+| Institutional access | Simulate separate publisher sessions, expiry, partial files, wrong PDFs, and sensitive filenames. These tests do not prove a real subscription works. |
+| Mimir additions | Check private caching, bounded part reads, citations, Crossref matches, PDF pages, and OCR separately. |
+
+The tests do not establish full upstream parity. The port does not import
+browser cookies, use paid API keys, fetch LaTeX source archives, automate
+publisher pages, extract archives, generate PDFs, or run the upstream AI
+agent. Provider coverage and the upstream regression suite are partial.
+Use [the tool contract](agent-interface.md#research-papers) for supported inputs.
+
 ## Important limits
 
 - Renderer tests use happy-dom and mocked Tauri modules. They do not prove Rust,

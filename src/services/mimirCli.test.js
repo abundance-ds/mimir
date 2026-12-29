@@ -70,6 +70,23 @@ describe('mimir MCP client', () => {
     })
   })
 
+  it('allows enough time for paper retrieval without extending other requests', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ jsonrpc: '2.0', id: 1, result: { structuredContent: { status: 'available' } } }),
+      })))
+      const options = { protocolVersion: '2025-11-25' }
+      await callTool('paper_fetch', { identifier: '10.1234/traffic' }, options)
+      expect(timeout).toHaveBeenLastCalledWith(110_000)
+      await callTool('graph_status', {}, options)
+      expect(timeout).toHaveBeenLastCalledWith(10_000)
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
   it('preserves structured tool error details', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,

@@ -7,8 +7,11 @@ const OLD_PROPOSE = 'Use `mimir_propose` to show document changes as a diff for 
 const PROPOSE = starter.match(/^Use `mimir_propose`[\s\S]*?(?=\n\n)/m)[0]
 const PROJECT_SCRATCHPAD = starter.match(/^Use this project's[\s\S]*?(?=\n\n## Custom instructions)/m)?.[0] || ''
 const withoutContextGuide = text => text.replace(/^### Context and skills\n[\s\S]*?(?=^### Guide\n)/m, '')
-const PREVIOUS_STARTERS = new Set([OLD_SCRATCHPAD, OLD_PROJECT_SCRATCHPAD].flatMap(clause => {
-  const previous = starter.replace(PROJECT_SCRATCHPAD, clause).replace(PROPOSE, OLD_PROPOSE)
+const beforeResearch = starter.replace('mimir tools <group>', 'mimir tools <workbench|graph|meetings|chat|connections>')
+const PREVIOUS_STARTERS = new Set([OLD_SCRATCHPAD, OLD_PROJECT_SCRATCHPAD, PROJECT_SCRATCHPAD].flatMap(clause => {
+  const previous = clause === PROJECT_SCRATCHPAD
+    ? beforeResearch
+    : beforeResearch.replace(PROJECT_SCRATCHPAD, clause).replace(PROPOSE, OLD_PROPOSE)
   return [previous, withoutContextGuide(previous)]
 })
   .flatMap(text => [text, text.replace('{{organisation_context}}', '<!-- Add a Graph link to your organisation\'s context index. -->')]))

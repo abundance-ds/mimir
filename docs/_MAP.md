@@ -32,7 +32,7 @@ topic; other docs link to it.
 | Editor, diffs, comments | [editor-system.md](editor-system.md), [comments.md](comments.md) | `src/editor/`, file/diff/comment stores; native `document_files.rs`, `document_reviews.rs`, `spelling.rs` |
 | Project Scratchpad | [scratchpad.md](scratchpad.md) | native `scratchpad.rs`; Scratchpad service, store, and Editor components |
 | Inline and provider AI | [ai-system.md](ai-system.md), [inline-ai.md](inline-ai.md) | native `ai*`; `src/services/ai/`, Inline AI, ghost extension |
-| Tools and agent API | [agent-interface.md](agent-interface.md), [mcp.md](mcp.md) | `tool_*`, `mimir_cli.rs`, `external_integrations.rs`, `connections.rs`, `connections/`, `shell_exec.rs`, `bin/mimir*`, `skills/` |
+| Tools and agent API | [agent-interface.md](agent-interface.md), [mcp.md](mcp.md) | `tool_*`, `paper_tools*`, `crates/mimir-papers/`, `mimir_cli.rs`, `external_integrations.rs`, `connections.rs`, `connections/`, `shell_exec.rs`, `bin/mimir*`, `skills/` |
 | Apps | [apps-system.md](apps-system.md) | `apps.rs`, app catalog, hosts, and SDK |
 | Routines | [routines.md](routines.md) | `routines.rs`, `routine_runtime.rs`, Routine store and Activity |
 | Chat | [chat.md](chat.md) | native `chat/`; chat service, store, and surfaces |
@@ -56,7 +56,7 @@ module; cross-process CLI tests are in `src-tauri/tests/`.
 | `~/.mimir/models.json`, `models/stt/` | AI model state; downloaded Whisper models |
 | `~/.mimir/tracker/` | Tracker database |
 | `~/.mimir/chat.sqlite3`, `chat.json` | Chat history and configuration |
-| `~/.mimir/downloads/` | [Connected-provider download cache](agent-interface.md) |
+| `~/.mimir/downloads/` | [Connected-provider and research download cache](agent-interface.md) |
 | `~/.mimir/routines/`, `routines-state.json`, `launchers.json` | Routine definitions, planner cursor, launcher presets |
 | `~/.mimir/apps/`, `app-data/<app-id>/` | Local App definitions and data |
 | `<workspace>/.mimir/scratchpad.md`, `scratchpad-history.json` | Project Scratchpad and saved history |

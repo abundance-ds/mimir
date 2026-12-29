@@ -93,6 +93,7 @@ mod managed_git;
 mod meeting_filing;
 pub mod meetings;
 pub mod mimir_cli;
+mod paper_tools;
 mod persistence;
 pub mod routine_runtime;
 pub mod routines;

@@ -24,7 +24,7 @@ Read conditional references when their stated condition applies.
 
 - `mimir tools` — list available tool groups.
 - `mimir tools graph` — list knowledge graph tools.
-- `mimir tools <workbench|graph|meetings|chat|connections>` — list one group.
+- `mimir tools <group>` — list one group.
 - `mimir tool <name>` — read tool instructions and arguments.
 - `mimir call <name> '<json>'` — call a tool.
 - `mimir skill <query>` — find a workflow.

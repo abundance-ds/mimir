@@ -19,7 +19,7 @@ import { addAgent, formatAgents, listAgents } from './mimir-agents.mjs'
 
 const FALLBACK_URL = 'http://127.0.0.1:17532/mcp'
 const REQUEST_TIMEOUT_MS = 10_000
-const TOOL_GROUPS = Object.freeze(['workbench', 'graph', 'meetings', 'chat', 'connections'])
+const TOOL_GROUPS = Object.freeze(['workbench', 'graph', 'meetings', 'chat', 'connections', 'research'])
 
 export async function main() {
   const [command, ...args] = process.argv.slice(2)
@@ -671,7 +671,8 @@ function scoreTool(tool, query, terms) {
 }
 
 export async function callTool(name, args, options = {}) {
-  const body = await request('tools/call', { name, arguments: args }, options)
+  const body = await request('tools/call', { name, arguments: args },
+    name === 'paper_fetch' ? { timeout: 110_000, ...options } : options)
   if (!body || typeof body !== 'object') {
     throw new Error(`mimir server returned no result for '${name}'. Run \`mimir doctor\`.`)
   }
@@ -1216,7 +1217,7 @@ Use docs/_MAP.md to locate the owning document for a subsystem.`,
   tools: `Tool discovery
 
   mimir tools            concise available catalog
-  mimir tools <group>    compact signatures for workbench, graph, meetings, chat, or connections
+  mimir tools <group>    compact signatures for workbench, graph, meetings, chat, connections, or research
   mimir tools --json     machine-readable available catalog
   mimir tool <name>      complete inputs and ready call`,
 })
@@ -1307,6 +1308,7 @@ const TOOL_GROUP_NOTES = Object.freeze({
   workbench: 'mimir_propose opens a review; it does not change the file. files_trash is the only sanctioned deletion — never rm workspace files; other file operations use your shell and Mimir follows along.',
   graph: 'Graph links: [Title](mimir://graph/<id>), using an ID from graph_find. Omitting scopeIds searches every mounted scope, including private. Use graph_get --json (provenance.sourceRevision) as graph_update/graph_delete expectedRevision; graph_delete returns graph_restore.undoToken.',
   meetings: 'Live meetings are read-only. Delete requires a stopped meeting and explicit user request.',
+  research: 'Use a DOI, PMID, PMCID, or up to four identifiers. For one paper, start with part: outline. Check the version before citation.',
   chat: 'target defaults to the linked or open room.',
   connections: 'Setup: connections_list. Secrets: --stdin. Poll returned IDs with connections_operation. external-write sends or creates remote data.',
 })

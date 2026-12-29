@@ -18,6 +18,7 @@ describe('agent instruction template', () => {
   it.each([
     previousStarter,
     previousProjectStarter,
+    AGENTS_STARTER.replace('mimir tools <group>', 'mimir tools <workbench|graph|meetings|chat|connections>'),
     previousStarter.replace('{{organisation_context}}', '<!-- Add a Graph link to your organisation\'s context index. -->'),
   ])('updates an exact previous default and preserves user edits', old => {
     expect(normalizeAgentsTemplate(old)).toBe(AGENTS_STARTER)
