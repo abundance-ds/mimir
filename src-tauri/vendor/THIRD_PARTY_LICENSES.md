@@ -5,7 +5,7 @@ Generated from `src-tauri/Cargo.lock`, `bun.lock`, and the reviewed
 Regenerate it together with `SBOM.spdx.json` using
 `bun run supply-chain:generate`.
 
-Inventory: 735 Cargo packages, 327 npm packages, and 10 reviewed embedded/downloadable assets.
+Inventory: 738 Cargo packages, 327 npm packages, and 11 reviewed embedded/downloadable assets.
 
 A license expression is accepted only when the policy contains a permitted
 choice. Unknown identifiers and expressions with no permitted choice fail the
@@ -306,6 +306,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:mime@0.3.17 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/mime/0.3.17/download | 6877bb514081ee2a7ff5ef9de3281f14a4dd4bceac4c09388074a6b5df8a139a |
 | cargo:mimir-meeting-audio@0.1.0 | MIT | first-party |  |
 | cargo:mimir-meeting-detect@0.1.0 | MIT | first-party |  |
+| cargo:mimir-papers@0.1.0 | MIT | first-party |  |
 | cargo:mimir@0.5.2 | NOASSERTION | first-party |  |
 | cargo:minimal-lexical@0.2.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/minimal-lexical/0.2.1/download | 68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a |
 | cargo:minisign-verify@0.3.0 | MIT | https://crates.io/api/v1/crates/minisign-verify/0.3.0/download | 871285dc19d8d0ebe0eef3d0e99a205f2a71363b122632cbbfa4a6c370a960ce |
@@ -442,6 +443,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:rfd@0.16.0 | MIT | https://crates.io/api/v1/crates/rfd/0.16.0/download | a15ad77d9e70a92437d8f74c35d99b4e4691128df018833e99f90bcd36152672 |
 | cargo:ring@0.17.14 | Apache-2.0 AND ISC | https://crates.io/api/v1/crates/ring/0.17.14/download | a4689e6c2294d81e88dc6261c768b63bc4fcdb852be6d1352498b114f61383b7 |
 | cargo:ringbuf@0.5.2 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/ringbuf/0.5.2/download | 0b123165531e325df9079f56c036f2da4103a5d5abfef9e2fda4b9c34d1ef7aa |
+| cargo:roxmltree@0.20.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/roxmltree/0.20.0/download | 6c20b6793b5c2fa6553b250154b78d6d0db37e72700ae35fad9387a46f487c97 |
 | cargo:rsqlite-vfs@0.2.0 | MIT | https://crates.io/api/v1/crates/rsqlite-vfs/0.2.0/download | 353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7 |
 | cargo:rusqlite@0.41.1 | MIT | https://crates.io/api/v1/crates/rusqlite/0.41.1/download | da9bba6f3506135e120a6586df05be18b48d18896600646a4bec8f993d91a594 |
 | cargo:rustc_version@0.4.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/rustc_version/0.4.1/download | cfcb3a22ef46e85b45de6ee7e79d063319ebb6594faafcf1c225ea92ab6e9b92 |
@@ -474,7 +476,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:serde_core@1.0.228 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_core/1.0.228/download | 41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad |
 | cargo:serde_derive_internals@0.29.1 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_derive_internals/0.29.1/download | 18d26a20a969b9e3fdf2fc2d9f21eda6c40e2de84c9408bb5d3b05d499aae711 |
 | cargo:serde_derive@1.0.228 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_derive/1.0.228/download | d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79 |
-| cargo:serde_json@1.0.150 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_json/1.0.150/download | e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9 |
+| cargo:serde_json@1.0.157 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_json/1.0.157/download | debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc |
 | cargo:serde_path_to_error@0.1.20 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_path_to_error/0.1.20/download | 10a9ff822e371bb5403e391ecd83e182e0e77ba7f6fe0160b795797109d1b457 |
 | cargo:serde_repr@0.1.20 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_repr/0.1.20/download | 175ee3e80ae9982737ca543e96133087cbd9a485eecc3bc4de9c1a37b47ea59c |
 | cargo:serde_spanned@0.6.9 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/serde_spanned/0.6.9/download | bf41e0cfaf7226dca15e8197172c295a782857fcb97fad1808a166870dee75a3 |
@@ -733,9 +735,10 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:yasna@0.6.0 | MIT OR Apache-2.0 | https://crates.io/api/v1/crates/yasna/0.6.0/download | b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282 |
 | cargo:yoke-derive@0.8.2 | Unicode-3.0 | https://crates.io/api/v1/crates/yoke-derive/0.8.2/download | de844c262c8848816172cef550288e7dc6c7b7814b4ee56b3e1553f275f1858e |
 | cargo:yoke@0.8.2 | Unicode-3.0 | https://crates.io/api/v1/crates/yoke/0.8.2/download | abe8c5fda708d9ca3df187cae8bfb9ceda00dd96231bed36e445a1a48e66f9ca |
-| cargo:zbus_macros@5.15.0 | MIT | https://crates.io/api/v1/crates/zbus_macros/5.15.0/download | 51fa5406ad9175a8c825a931f8cf347116b531b3634fcb0b627c290f1f2516ff |
-| cargo:zbus_names@4.3.2 | MIT | https://crates.io/api/v1/crates/zbus_names/4.3.2/download | 7074f3e50b894eac91750142016d30d0a89be8e67dbfd9704fb875825760e52d |
-| cargo:zbus@5.15.0 | MIT | https://crates.io/api/v1/crates/zbus/5.15.0/download | c3bcbf15c8708d7fc1be0c993622e0a5cbd5e8b52bfa40afa4c3e0cd8d724ac1 |
+| cargo:zbus_macros@5.19.2 | MIT | https://crates.io/api/v1/crates/zbus_macros/5.19.2/download | c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd |
+| cargo:zbus_names@4.3.5 | MIT | https://crates.io/api/v1/crates/zbus_names/4.3.5/download | 812a12be4ead7a59e18ea8f047d08add0066b73bc62fc1467066a2472ae088dd |
+| cargo:zbus@5.19.1 | MIT | https://crates.io/api/v1/crates/zbus/5.19.1/download | 2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b |
+| cargo:zcheapstr@1.4.0 | MIT | https://crates.io/api/v1/crates/zcheapstr/1.4.0/download | 2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907 |
 | cargo:zerocopy-derive@0.8.48 | BSD-2-Clause OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/zerocopy-derive/0.8.48/download | 70e3cd084b1788766f53af483dd21f93881ff30d7320490ec3ef7526d203bad4 |
 | cargo:zerocopy@0.8.48 | BSD-2-Clause OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/zerocopy/0.8.48/download | eed437bf9d6692032087e337407a86f04cd8d6a16a37199ed57949d415bd68e9 |
 | cargo:zerofrom-derive@0.1.7 | Unicode-3.0 | https://crates.io/api/v1/crates/zerofrom-derive/0.1.7/download | 11532158c46691caf0f2593ea8358fed6bbf68a0315e80aae9bd41fbade684a1 |
@@ -746,9 +749,9 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:zerovec@0.11.6 | Unicode-3.0 | https://crates.io/api/v1/crates/zerovec/0.11.6/download | 90f911cbc359ab6af17377d242225f4d75119aec87ea711a880987b18cd7b239 |
 | cargo:zip@9.4.1 | MIT | https://crates.io/api/v1/crates/zip/9.4.1/download | 23f17fbc870bfac28c6228aed7d6e6df352e26bf7015c4313727e16a7a01ce5e |
 | cargo:zmij@1.0.21 | MIT | https://crates.io/api/v1/crates/zmij/1.0.21/download | b8848ee67ecc8aedbaf3e4122217aff892639231befc6a1b58d29fff4c2cabaa |
-| cargo:zvariant_derive@5.11.0 | MIT | https://crates.io/api/v1/crates/zvariant_derive/5.11.0/download | c7d5b780599bbde114e39d9a0799577fad1ced5105d38515745f7b3099d8ceda |
-| cargo:zvariant_utils@3.3.1 | MIT | https://crates.io/api/v1/crates/zvariant_utils/3.3.1/download | 6d464f5733ffa07a3164d656f18533caace9d0638596721355d73256a410d691 |
-| cargo:zvariant@5.11.0 | MIT | https://crates.io/api/v1/crates/zvariant/5.11.0/download | 1c1567a6ec68df868cbbfde844cfc6d81649fe5109a62b116b19fabd53e618ee |
+| cargo:zvariant_derive@5.15.1 | MIT | https://crates.io/api/v1/crates/zvariant_derive/5.15.1/download | ef2672456ba1cb54b5eaec136e63135b3c7495fb938e53b28a62e633496d486d |
+| cargo:zvariant_utils@4.2.1 | MIT | https://crates.io/api/v1/crates/zvariant_utils/4.2.1/download | 4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da |
+| cargo:zvariant@5.15.2 | MIT | https://crates.io/api/v1/crates/zvariant/5.15.2/download | e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346 |
 | model:ggml-base.bin@5359861c739e955e79d9a303bcbc70fb988958b1 | MIT | https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin | 60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe |
 | model:ggml-large-v3-q5_0.bin@5359861c739e955e79d9a303bcbc70fb988958b1 | MIT | https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-q5_0.bin | d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1 |
 | model:ggml-large-v3-turbo-q5_0.bin@5359861c739e955e79d9a303bcbc70fb988958b1 | MIT | https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin | 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2 |
@@ -1084,5 +1087,6 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | npm:zod@4.6.7 | MIT | https://registry.npmjs.org/zod/-/zod-4.6.7.tgz | 83c5b60f6914e9af2e9ed734e777d7d6e5412b333bcaa0315bfdf3c24f37fba472176f9228eb95f9cd30043854c335753da19aa66647fab99c5333dffb7086c2 |
 | vendor:anarlog@08aad83f0c5cef1317d74a31519ae3190d726504 | MIT | https://github.com/fastrepl/anarlog/tree/08aad83f0c5cef1317d74a31519ae3190d726504 |  |
 | vendor:commit-mono@1.143 | OFL-1.1 | https://raw.githubusercontent.com/eigilnikolajsen/commit-mono/d407cd2bf8e01ca1db70544052fbbb9606406c3b/src/fonts/fontlab/CommitMonoV143-VF.woff2 | f342ca6c3f2597e6c0fcd84b3f3ed64d3ce5bdb6d0af19d190d645a558b1cf29 |
+| vendor:fetchpdf@0.1.13 | MIT | https://github.com/The-Metascience-Observatory/fetchpdf/tree/v0.1.13 |  |
 | vendor:github-cli@2.108.0 | MIT | https://github.com/cli/cli/releases/tag/v2.108.0 |  |
 | vendor:whisper.cpp@1.8.3 | MIT | https://github.com/ggerganov/whisper.cpp/tree/v1.8.3 |  |

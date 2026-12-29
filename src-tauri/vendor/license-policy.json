@@ -40,6 +40,14 @@
   "overrides": {},
   "vendorComponents": [
     {
+      "id": "vendor:fetchpdf@0.1.13",
+      "name": "fetchpdf adapted sources",
+      "version": "0.1.13",
+      "license": "MIT",
+      "downloadLocation": "https://github.com/The-Metascience-Observatory/fetchpdf/tree/v0.1.13",
+      "purl": "pkg:pypi/fetchpdf@0.1.13"
+    },
+    {
       "id": "vendor:github-cli@2.108.0",
       "name": "GitHub CLI",
       "version": "2.108.0",

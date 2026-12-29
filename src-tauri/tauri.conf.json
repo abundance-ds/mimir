@@ -28,6 +28,7 @@
     "resources": [
       "vendor/github-cli-LICENSE",
       "vendor/THIRD_PARTY_NOTICES.md",
+      "crates/mimir-papers/LICENSE-fetchpdf",
       "vendor/THIRD_PARTY_LICENSES.md",
       "vendor/SBOM.spdx.json"
     ],

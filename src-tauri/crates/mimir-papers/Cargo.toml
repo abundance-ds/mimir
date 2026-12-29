@@ -1,0 +1,23 @@
+[package]
+name = "mimir-papers"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Structured scholarly article retrieval for Mimir"
+
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
+[dependencies]
+dom_query = { version = "0.27", default-features = false }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+roxmltree = "0.20"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+url = "2"
+flate2 = "1"
+unicode-normalization = "0.1"
