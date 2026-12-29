@@ -2,7 +2,7 @@
   "id": "issue-sidebar-ordering",
   "kind": "issue",
   "title": "Sidebar rows lose recency ordering",
-  "summary": "Archived rows jump to the top after respawn.",
+  "description": "Archived rows jump to the top after respawn.",
   "body": "Repro:\n\n1. Archive a durable agent.\n2. Respawn it from the sidebar.\n",
   "tags": [
     "mimir",

@@ -12,6 +12,7 @@ const COMMON_FIELDS: &[&str] = &[
     "title",
     "type",
     "kind",
+    "description",
     "summary",
     "tags",
     "links",
@@ -145,6 +146,12 @@ pub fn serialize_graph_markdown(node: &GraphNode) -> Result<String, GraphMarkdow
         GraphSourceFormat::Knowledge => serialize_knowledge(node, &mut meta),
         GraphSourceFormat::Issue => serialize_issue(node, &mut meta),
     }
+    if !node.description.is_empty() {
+        meta.insert(
+            "description".into(),
+            Value::String(node.description.clone()),
+        );
+    }
     let mut yaml = serde_yaml::to_string(&Value::Object(meta))
         .map_err(|error| GraphMarkdownError::SerializeFrontmatter(error.to_string()))?;
     if let Some(without_marker) = yaml.strip_prefix("---\n") {
@@ -156,9 +163,7 @@ pub fn serialize_graph_markdown(node: &GraphNode) -> Result<String, GraphMarkdow
 fn serialize_graph(node: &GraphNode, meta: &mut Map<String, Value>) {
     meta.insert("kind".into(), Value::String(node.kind.clone()));
     meta.insert("title".into(), Value::String(node.title.clone()));
-    if !node.summary.is_empty() {
-        meta.insert("summary".into(), Value::String(node.summary.clone()));
-    }
+
     if !node.tags.is_empty() {
         meta.insert(
             "tags".into(),
@@ -188,9 +193,6 @@ pub fn source_revision(raw: &str) -> String {
 fn serialize_knowledge(node: &GraphNode, meta: &mut Map<String, Value>) {
     meta.insert("title".into(), Value::String(node.title.clone()));
     meta.insert("type".into(), Value::String(node.kind.clone()));
-    if !node.summary.is_empty() {
-        meta.insert("summary".into(), Value::String(node.summary.clone()));
-    }
     if !node.tags.is_empty() {
         meta.insert(
             "tags".into(),
@@ -237,6 +239,8 @@ fn serialize_issue(node: &GraphNode, meta: &mut Map<String, Value>) {
             "dueDate",
             "legacyProject",
             "legacyAssignee",
+            "description",
+            "summary",
             "labels",
             "waitingFor",
             "snoozeUntil",
@@ -303,7 +307,9 @@ fn parse_knowledge(
         .unwrap_or_else(|| "note".into());
     let kind = canonical_kind(&kind_raw);
     let title = string_field(&meta, "title").unwrap_or_default();
-    let summary = string_field(&meta, "summary").unwrap_or_default();
+    let description = string_field(&meta, "description")
+        .or_else(|| string_field(&meta, "summary"))
+        .unwrap_or_default();
     let tags = string_list(meta.get("tags"));
     let relations = relation_list(meta.get("links").or_else(|| meta.get("relations")));
     let created_at = string_field(&meta, "created")
@@ -319,7 +325,7 @@ fn parse_knowledge(
             id,
             kind,
             title,
-            summary,
+            description,
             body,
             tags,
             relations,
@@ -339,7 +345,9 @@ fn parse_issue(
     provenance: GraphProvenance,
 ) -> ParsedGraphNode {
     let title = string_field(&meta, "title").unwrap_or_default();
-    let summary = string_field(&meta, "summary").unwrap_or_default();
+    let description = string_field(&meta, "description")
+        .or_else(|| string_field(&meta, "summary"))
+        .unwrap_or_default();
     let status = string_field(&meta, "status").unwrap_or_else(|| "backlog".into());
     let priority = string_field(&meta, "priority").unwrap_or_else(|| "normal".into());
     let labels = normalize_labels(meta.get("labels"), meta.get("tags"));
@@ -405,7 +413,7 @@ fn parse_issue(
             id,
             kind: "issue".into(),
             title,
-            summary,
+            description,
             body,
             tags,
             relations,
@@ -655,6 +663,26 @@ mod tests {
             raw,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn legacy_descriptions_round_trip_once_across_source_formats() {
+        for format in [
+            GraphSourceFormat::Graph,
+            GraphSourceFormat::Issue,
+            GraphSourceFormat::Knowledge,
+        ] {
+            let raw = "---\ntitle: Existing\nsummary: Original\n---\nBody";
+            let mut node = parse(format, raw).node;
+            assert_eq!(node.description, "Original");
+            node.description = "Revised".into();
+            let saved = serialize_graph_markdown(&node).unwrap();
+            assert!(saved.contains("description: Revised"));
+            assert!(!saved.contains("summary:"));
+            let parsed = parse(format, &saved).node;
+            assert_eq!(parsed.description, "Revised");
+            assert_eq!(parsed.body, "Body");
+        }
     }
 
     #[test]
@@ -1179,7 +1207,7 @@ mod proptest_roundtrip {
                     id,
                     kind,
                     title,
-                    summary,
+                    description,
                     body,
                     tags,
                     relations,
@@ -1191,7 +1219,7 @@ mod proptest_roundtrip {
                         id,
                         kind,
                         title,
-                        summary,
+                        description,
                         body,
                         tags,
                         relations,
@@ -1318,8 +1346,7 @@ mod proptest_roundtrip {
                         id,
                         kind: "issue".into(),
                         title,
-                        // `parse_issue` always resets issue summaries.
-                        summary: String::new(),
+                        description: String::new(),
                         body,
                         // Issue tags are derived from label names on parse.
                         tags: labels.into_iter().map(|(name, _)| name).collect(),
@@ -1401,7 +1428,7 @@ mod proptest_roundtrip {
             id: "dash-title".into(),
             kind: "note".into(),
             title: "before\n---\nafter".into(),
-            summary: String::new(),
+            description: String::new(),
             body: "Body.\n".into(),
             tags: Vec::new(),
             relations: Vec::new(),

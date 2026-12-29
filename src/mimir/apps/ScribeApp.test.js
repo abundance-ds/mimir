@@ -1500,7 +1500,7 @@ describe('ScribeApp', () => {
     await wrapper.get('[data-scribe-update-graph]').trigger('click')
     await vi.waitFor(() => expect(updateGraphNode).toHaveBeenCalledExactlyOnceWith({
       id: 'graph-m1', expectedRevision: 'revision-1',
-      body: 'Reviewed replacement.', summary: 'Reviewed replacement.',
+      body: 'Reviewed replacement.', description: 'Reviewed replacement.',
       setProperties: { sourceSummaryHash: expect.stringMatching(/^[a-f0-9]{64}$/) },
     }))
     expect(updateMeeting).toHaveBeenCalledWith('m1', { summary: 'Reviewed replacement.' })

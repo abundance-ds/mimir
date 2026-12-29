@@ -366,6 +366,33 @@ impl GraphRuntime {
             .cloned())
     }
 
+    // Resolve only the authored targets' labels. Never load a target body or
+    // disclose a private or sensitive title through another entry's context.
+    pub(super) fn relation_labels(&self, node: &GraphNode) -> Result<Vec<String>, String> {
+        let store = self.store.read().map_err(|error| error.to_string())?;
+        let mut labels = Vec::new();
+        for edge in &node.relations {
+            let Some(target) = store.get(&edge.target) else {
+                continue;
+            };
+            if target.provenance.scope_id != node.provenance.scope_id
+                || super::context::sensitive(target)
+                || (edge.relation == "references"
+                    && node
+                        .body
+                        .contains(&format!("mimir://graph/{})", edge.target)))
+            {
+                continue;
+            }
+            labels.push(format!(
+                "- {}: {}",
+                edge.relation.replace('_', " "),
+                super::presentation::link(&target.title, &target.id)
+            ));
+        }
+        Ok(labels)
+    }
+
     pub fn query(&self, query: &GraphQuery) -> Result<GraphQueryResult, String> {
         Ok(self
             .store
@@ -1034,9 +1061,9 @@ fn graph_field_changes(
     );
     push_change(
         &mut changes,
-        "summary",
-        json!(before.summary),
-        json!(after.summary),
+        "description",
+        json!(before.description),
+        json!(after.description),
     );
     if before.body != after.body {
         push_change(

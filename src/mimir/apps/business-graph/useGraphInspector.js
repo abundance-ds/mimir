@@ -259,7 +259,7 @@ export function useGraphInspector(props, emit) {
   watch(
     () => [
       ...growingInputs.map(input => input.value),
-      draft.value.title, draft.value.summary, draft.value.deliverables, draft.value.files,
+      draft.value.title, draft.value.description, draft.value.deliverables, draft.value.files,
     ],
     (values, previous) => {
       grow(values.slice(0, growingInputs.length).filter((input, index) => (

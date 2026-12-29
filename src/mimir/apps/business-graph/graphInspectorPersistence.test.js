@@ -50,7 +50,7 @@ describe('Project field persistence', () => {
     const node = project(properties), draft = {}
     hydrateInspectorDraft(draft, node)
     expect(draft.projectStatus).toBe(displayed)
-    draft.summary = 'Updated context'
+    draft.description = 'Updated context'
     const { payload } = buildInspectorSave({ node, draft, tags: [], nodes: [] })
     expect(payload.setProperties).not.toHaveProperty('projectStatus')
     expect(payload.removeProperties).not.toContain('status')
@@ -61,9 +61,9 @@ describe('Project field persistence', () => {
     const node = project({ projectCategory: 'other', projectType: 'client', projectStatus: 'lost' })
     const draft = {}
     hydrateInspectorDraft(draft, node)
-    draft.summary = 'Still under review'
+    draft.description = 'Still under review'
     const patch = () => buildInspectorSave({ node, draft, tags: [], nodes: [] }).payload
-    expect(patch()).toMatchObject({ setProperties: {}, removeProperties: [] })
+    expect(patch().removeProperties).toEqual([])
     expect(patch().setProperties).toEqual({})
     draft.projectCategory = 'engagement'
     expect(patch().setProperties).toEqual({ projectCategory: 'engagement' })

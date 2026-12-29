@@ -293,7 +293,7 @@ describe('GraphInspector', () => {
       const file = wrapper.props('documentFile')
       layout.heights = [38, 32]
       file.graph.draft.title = 'Short title'
-      file.graph.draft.summary = 'Short summary'
+      file.graph.draft.description = 'Short summary'
       await nextTick()
       expect(inputs.map(input => input.style.height)).toEqual(['48px', '40px'])
       expect(wrapper.emitted('draftChange')).toBeUndefined()

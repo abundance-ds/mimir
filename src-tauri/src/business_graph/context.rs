@@ -1,3 +1,4 @@
+use super::presentation::{self, CONTEXT_CHARS, PRIVATE_WARNING};
 use super::{GraphNode, GraphNodeSummary, GraphQuery, GraphRelation, GraphRuntime, GraphScopeKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -5,8 +6,6 @@ use std::collections::{BTreeSet, HashSet, VecDeque};
 
 const DEFAULT_CONTEXT_NODES: usize = 12;
 const MAX_CONTEXT_NODES: usize = 40;
-const MAX_BODY_CHARS_PER_NODE: usize = 2_400;
-const MAX_BODY_CHARS_TOTAL: usize = 12_000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +30,9 @@ pub struct GraphContextPack {
     pub omitted_nodes: usize,
     pub sensitive_nodes_redacted: usize,
     pub truncated_bodies: usize,
+    /// Original size lets Pi weight several independently bounded snapshots.
+    #[serde(default)]
+    pub untruncated_chars: usize,
     pub graph_revision: u64,
 }
 
@@ -40,7 +42,8 @@ pub struct GraphContextNode {
     pub id: String,
     pub kind: String,
     pub title: String,
-    pub summary: String,
+    #[serde(default, alias = "summary")]
+    pub description: String,
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -85,27 +88,56 @@ impl GraphRuntime {
             max_nodes,
         )?;
 
-        let mut nodes = Vec::new();
-        let mut body_budget = MAX_BODY_CHARS_TOTAL;
-        let mut sensitive_nodes_redacted = 0;
-        let mut truncated_bodies = 0;
+        let mut nodes: Vec<GraphContextNode> = Vec::new();
+        let mut headings = Vec::new();
+        let focused = request
+            .focus_id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty());
         for id in selected {
             let Some(mut node) = self.get(&id)? else {
                 continue;
             };
-            // This is a read projection only; authored YAML relations remain
-            // untouched. Sensitive nodes are still redacted by context_node.
-            node.relations = self.effective_relations(&id)?;
-            nodes.push(context_node(
-                node,
-                &visible_ids,
-                &mut body_budget,
-                &mut sensitive_nodes_redacted,
-                &mut truncated_bodies,
-            ));
+            if !request.scope_ids.is_empty()
+                && !request.scope_ids.contains(&node.provenance.scope_id)
+            {
+                return Err("Graph entry moved outside the selected scopes.".into());
+            }
+            let related = focused && !nodes.is_empty();
+            let hidden = sensitive(&node);
+            let mut body = String::new();
+            let mut heading = if hidden {
+                "[Sensitive Graph entry redacted.]".into()
+            } else if related {
+                let listing =
+                    presentation::listing(&node.title, &node.id, &node.kind, &node.description);
+                let relation = nodes[0]
+                    .relations
+                    .iter()
+                    .find(|edge| edge.target == id && edge.relation != "references");
+                match relation {
+                    Some(edge) => format!("{listing} ({})", edge.relation.replace('_', " ")),
+                    None => listing,
+                }
+            } else {
+                body = presentation::body(&node);
+                presentation::heading(self, &node, &body, max_nodes == 1 || !focused)?
+            };
+            if related && nodes.len() == 1 {
+                heading = format!("## Related\n\n{heading}");
+            }
+            headings.push(heading);
+            // Keep the effective edges in the structured result, not a second
+            // list of body-derived IDs in the Markdown.
+            if !hidden {
+                node.relations = self.effective_relations(&id)?;
+            }
+            nodes.push(context_node(node, &visible_ids, body, hidden));
         }
         let status = self.open_result()?;
-        let markdown = render_context_markdown(request.focus_id.as_deref(), &nodes);
+        let sensitive_nodes_redacted = nodes.iter().filter(|n| n.redacted).count();
+        let (markdown, truncated_bodies, untruncated_chars) =
+            render_context_markdown(&mut nodes, headings);
         Ok(GraphContextPack {
             focus_id: request.focus_id,
             scope_ids: request.scope_ids.into_iter().collect(),
@@ -113,6 +145,7 @@ impl GraphRuntime {
             total_visible_nodes: catalog.total,
             sensitive_nodes_redacted,
             truncated_bodies,
+            untruncated_chars,
             graph_revision: status.graph_revision,
             nodes,
             markdown,
@@ -161,26 +194,22 @@ fn select_context_nodes(
     Ok(selected)
 }
 
+pub(super) fn sensitive(node: &GraphNode) -> bool {
+    node.kind == "record" || node.properties.get("sensitive").and_then(Value::as_bool) == Some(true)
+}
+
 fn context_node(
     node: GraphNode,
     visible_ids: &HashSet<String>,
-    body_budget: &mut usize,
-    sensitive_nodes_redacted: &mut usize,
-    truncated_bodies: &mut usize,
+    body: String,
+    sensitive: bool,
 ) -> GraphContextNode {
-    let sensitive = node.kind == "record"
-        || node
-            .properties
-            .get("sensitive")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
     if sensitive {
-        *sensitive_nodes_redacted += 1;
         return GraphContextNode {
             id: node.id,
             kind: node.kind,
             title: "[sensitive record redacted]".into(),
-            summary: String::new(),
+            description: String::new(),
             tags: Vec::new(),
             status: None,
             priority: None,
@@ -195,33 +224,14 @@ fn context_node(
         };
     }
 
-    let canvas = super::project_home::canvas(&node);
-    let text = if canvas.is_empty() {
-        node.body.clone()
-    } else {
-        format!(
-            "### Team canvas\n\n{canvas}\n\n### Project context\n\n{}",
-            node.body
-        )
-    };
-    let (body_excerpt, truncated) =
-        bounded_excerpt(&text, (*body_budget).min(MAX_BODY_CHARS_PER_NODE));
-    if truncated {
-        *truncated_bodies += 1;
-    }
-    *body_budget = body_budget.saturating_sub(
-        body_excerpt
-            .as_deref()
-            .map(|body| body.chars().count())
-            .unwrap_or_default(),
-    );
+    let body_excerpt = (!body.is_empty()).then_some(body);
     let status = node.status().map(str::to_string);
     let priority = node.priority().map(str::to_string);
     GraphContextNode {
         id: node.id,
         kind: node.kind,
         title: node.title,
-        summary: node.summary,
+        description: node.description,
         tags: node.tags,
         status,
         priority,
@@ -240,18 +250,6 @@ fn context_node(
     }
 }
 
-fn bounded_excerpt(body: &str, limit: usize) -> (Option<String>, bool) {
-    let body = body.trim();
-    if body.is_empty() || limit == 0 {
-        return (None, !body.is_empty());
-    }
-    if body.chars().count() <= limit {
-        return (Some(body.into()), false);
-    }
-    let excerpt = body.chars().take(limit).collect::<String>();
-    (Some(format!("{}…", excerpt.trim_end())), true)
-}
-
 fn safe_properties(properties: Map<String, Value>) -> Map<String, Value> {
     properties
         .into_iter()
@@ -264,42 +262,66 @@ fn safe_properties(properties: Map<String, Value>) -> Map<String, Value> {
         .collect()
 }
 
-fn render_context_markdown(focus_id: Option<&str>, nodes: &[GraphContextNode]) -> String {
-    let mut output = String::from("# Business graph context\n\n");
-    if let Some(focus_id) = focus_id {
-        output.push_str(&format!("Focus: `{focus_id}`\n\n"));
-    }
-    for node in nodes {
-        output.push_str(&format!(
-            "## {} · {} (`{}`)\n\nScope: `{}` · Source: `{}`\n\n",
-            node.kind, node.title, node.id, node.scope_id, node.source_path
-        ));
-        if node.redacted {
-            output.push_str("Sensitive record metadata and contents were redacted.\n\n");
-            continue;
-        }
-        if !node.summary.is_empty() {
-            output.push_str(&node.summary);
-            output.push_str("\n\n");
+fn render_context_markdown(
+    nodes: &mut [GraphContextNode],
+    headings: Vec<String>,
+) -> (String, usize, usize) {
+    let warning = if nodes
+        .iter()
+        .any(|n| n.scope_kind == GraphScopeKind::Private)
+    {
+        format!("> {PRIVATE_WARNING}\n\n")
+    } else {
+        String::new()
+    };
+    let available = CONTEXT_CHARS - warning.chars().count() - nodes.len().saturating_sub(1) * 2;
+    let lengths: Vec<_> = nodes
+        .iter()
+        .zip(&headings)
+        .map(|(node, heading)| {
+            heading.chars().count()
+                + node
+                    .body_excerpt
+                    .as_ref()
+                    .map_or(0, |s| s.chars().count() + 2)
+        })
+        .collect();
+    let budgets = presentation::shares(&lengths, available);
+    let mut sections = Vec::new();
+    let mut truncated = 0;
+    for (i, (node, mut heading)) in nodes.iter_mut().zip(headings).enumerate() {
+        let shortened = lengths[i] > budgets[i];
+        let notice = if shortened {
+            truncated += 1;
+            format!(
+                "\n\n[Truncated. Read the full entry with graph_get: {}.]",
+                node.id
+            )
+        } else {
+            String::new()
+        };
+        let limit = budgets[i].saturating_sub(notice.chars().count());
+        if shortened {
+            let body_limit = limit.saturating_sub(heading.chars().count() + 2);
+            heading = presentation::excerpt(&heading, limit).to_string();
+            node.body_excerpt = node.body_excerpt.take().and_then(|body| {
+                let text = presentation::excerpt(&body, body_limit);
+                (!text.is_empty()).then(|| text.to_string())
+            });
         }
         if let Some(body) = &node.body_excerpt {
-            output.push_str(body);
-            output.push_str("\n\n");
+            heading.push_str("\n\n");
+            heading.push_str(body);
         }
-        if !node.relations.is_empty() {
-            output.push_str("Relations: ");
-            output.push_str(
-                &node
-                    .relations
-                    .iter()
-                    .map(|relation| format!("{} → {}", relation.relation, relation.target))
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            );
-            output.push_str("\n\n");
-        }
+        heading.push_str(&notice);
+        sections.push(heading);
     }
-    output
+    let untruncated_chars = lengths.iter().sum::<usize>() + CONTEXT_CHARS - available;
+    (
+        warning + &sections.join("\n\n"),
+        truncated,
+        untruncated_chars,
+    )
 }
 
 #[cfg(test)]
@@ -321,6 +343,20 @@ mod tests {
     }
 
     #[test]
+    fn inclusion_budget_keeps_short_entries_and_shares_the_rest() {
+        let lengths = [2_000, 30_000, 60_000];
+        assert_eq!(
+            presentation::shares(&lengths, 72_000),
+            [2_000, 23_333, 46_667]
+        );
+        assert_eq!(presentation::shares(&[60_000], 72_000), [60_000]);
+        assert_eq!(
+            presentation::shares(&[4_000, 50_000], 72_000),
+            [4_000, 50_000]
+        );
+    }
+
+    #[test]
     fn builds_bounded_traversal_context_with_provenance() {
         let context = golden_runtime()
             .context(GraphContextRequest {
@@ -332,7 +368,8 @@ mod tests {
         assert_eq!(context.nodes[0].id, "project-atlas");
         assert_eq!(context.nodes.len(), 4);
         assert_eq!(context.nodes[0].scope_id, "project:golden");
-        assert!(context.markdown.contains("Business graph context"));
+        assert!(context.markdown.starts_with("# "));
+        assert!(context.markdown.contains("## Related"));
         assert!(context.omitted_nodes > 0);
     }
 

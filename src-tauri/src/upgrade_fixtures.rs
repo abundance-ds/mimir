@@ -664,7 +664,7 @@ fn generate_current_version_snapshot() {
         id: Some("acme-health".into()),
         kind: "company".into(),
         title: "Acme Health".into(),
-        summary: "HEOR consultancy client.".into(),
+        description: "HEOR consultancy client.".into(),
         body: "Regional health analytics company; renewal expected in Q4.\n".into(),
         tags: vec!["client".into(), "heor".into()],
         properties: Map::from_iter([("website".into(), json!("https://acme-health.example"))]),
@@ -674,7 +674,7 @@ fn generate_current_version_snapshot() {
         id: Some("dana-reyes".into()),
         kind: "person".into(),
         title: "Dana Reyes".into(),
-        summary: "Director of market access at Acme Health.".into(),
+        description: "Director of market access at Acme Health.".into(),
         tags: vec!["contact".into()],
         relations: vec![GraphRelation {
             relation: "works_at".into(),
@@ -687,7 +687,7 @@ fn generate_current_version_snapshot() {
         id: Some("evidence-roadmap".into()),
         kind: "project".into(),
         title: "Evidence roadmap".into(),
-        summary: "2026 evidence generation plan.".into(),
+        description: "2026 evidence generation plan.".into(),
         body: "Milestones:\n\n- Gap analysis\n- Study shortlist\n- Publication plan\n".into(),
         relations: vec![GraphRelation {
             relation: "for_company".into(),
@@ -713,7 +713,7 @@ fn generate_current_version_snapshot() {
         id: Some("issue-1753600000-fx01".into()),
         kind: "issue".into(),
         title: "Draft evidence gap analysis".into(),
-        summary: "First deliverable of the roadmap.".into(),
+        description: "First deliverable of the roadmap.".into(),
         body: "Collect published endpoints and map coverage gaps.\n".into(),
         properties: Map::from_iter([
             ("status".into(), json!("in-progress")),

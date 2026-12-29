@@ -80,9 +80,10 @@ export async function main() {
       console.log(formatToolHelp(await discoverTool(name)))
       return
     }
-    assertKnownFlags(inputParts, ['--stdin', '--file'])
-    const input = await readJson(inputParts)
-    printResult(await callTool(name, input))
+    assertKnownFlags(inputParts, ['--stdin', '--file', '--json'])
+    const input = await readJson(inputParts.filter(part => part !== '--json'))
+    const markdown = ['graph_find', 'graph_get', 'graph_context'].includes(name) && !inputParts.includes('--json')
+    printResult(await callTool(name, input, { markdown }))
     return
   }
   if (command === 'skill') {
@@ -681,6 +682,7 @@ export async function callTool(name, args, options = {}) {
     error.data = body.structuredContent?.data
     throw error
   }
+  if (options.markdown && text) return text
   if (Object.prototype.hasOwnProperty.call(body, 'structuredContent')) {
     return body.structuredContent
   }
@@ -1226,7 +1228,7 @@ Find one Mimir capability and show only the inputs needed to call it.`
 }
 
 function callCommandHelp() {
-  return `Usage: mimir call <tool> [json | --stdin | --file path]
+  return `Usage: mimir call <tool> [json | --stdin | --file path] [--json]
        mimir call <tool> --help`
 }
 
@@ -1303,7 +1305,7 @@ export function formatPublicTools(tools) {
 
 const TOOL_GROUP_NOTES = Object.freeze({
   workbench: 'mimir_propose opens a review; it does not change the file. files_trash is the only sanctioned deletion — never rm workspace files; other file operations use your shell and Mimir follows along.',
-  graph: 'Graph links: [Title](mimir://graph/<id>), using an ID from graph_find. Omitting scopeIds searches every mounted scope, including private. Use graph_get.sourceRevision as graph_update/graph_delete expectedRevision; graph_delete returns graph_restore.undoToken.',
+  graph: 'Graph links: [Title](mimir://graph/<id>), using an ID from graph_find. Omitting scopeIds searches every mounted scope, including private. Use graph_get --json (provenance.sourceRevision) as graph_update/graph_delete expectedRevision; graph_delete returns graph_restore.undoToken.',
   meetings: 'Live meetings are read-only. Delete requires a stopped meeting and explicit user request.',
   chat: 'target defaults to the linked or open room.',
   connections: 'Setup: connections_list. Secrets: --stdin. Poll returned IDs with connections_operation. external-write sends or creates remote data.',

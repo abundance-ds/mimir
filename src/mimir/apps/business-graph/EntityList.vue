@@ -112,7 +112,7 @@
                 </span>
               </template>
               <template v-else>
-                <span v-if="node.summary" class="entity-summary">{{ node.summary }}</span>
+                <span v-if="node.description ?? node.summary" class="entity-summary">{{ node.description ?? node.summary }}</span>
                 <span class="entity-updated">{{ shortDate(node.updatedAt) }}</span>
               </template>
             </span>

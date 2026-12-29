@@ -19,10 +19,18 @@ export function graphDocumentState(document) {
 }
 
 export function restoredGraphState(graph) {
+  const saved = cloneGraphDocument(graph)
+  // Older session snapshots can contain unsaved edits under the old name.
+  for (const item of [saved?.node, saved?.draft]) {
+    if (item && 'summary' in item) {
+      item.description ??= item.summary
+      delete item.summary
+    }
+  }
   return {
     node: null, nodeId: graph?.nodeId || graph?.node?.id || null, draft: {},
     sourceRevision: '', bodyFrom: 0, version: 0, unavailable: false,
-    ...cloneGraphDocument(graph),
+    ...saved,
   }
 }
 
@@ -33,9 +41,10 @@ export function graphExportContent(file, nodes = []) {
   const { draft } = file.graph
   const { payload } = buildInspectorSave({ node, draft, nodes, validate: false,
     tags: splitValues(node.kind === 'issue' ? draft.labels : draft.tags) })
-  for (const key of ['title', 'summary', 'body', 'tags', 'relations']) {
+  for (const key of ['title', 'description', 'body', 'tags', 'relations']) {
     if (payload[key] !== undefined) node[key] = payload[key]
   }
+  if (node.description !== undefined) delete node.summary
   Object.assign(node.properties, payload.setProperties)
   for (const key of payload.removeProperties) delete node.properties[key]
   return serializeGraphSource(node)

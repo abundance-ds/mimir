@@ -837,7 +837,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
       id: node.id,
       kind: node.kind,
       title: node.title,
-      summary: node.summary || '',
+      description: node.description ?? node.summary ?? '',
       tags: node.tags || [],
       status: node.kind === 'project' ? node.properties?.projectStatus ?? node.properties?.status : node.properties?.status ?? node.properties?.projectStatus,
       projectCategory: node.properties?.projectCategory,
@@ -963,7 +963,7 @@ export const useBusinessGraphStore = defineStore('businessGraph', () => {
 
 function optimisticNode(node, patch) {
   const next = cloneGraphValue(node)
-  for (const field of ['title', 'summary', 'body', 'tags', 'relations']) {
+  for (const field of ['title', 'description', 'body', 'tags', 'relations']) {
     if (patch[field] !== undefined) next[field] = cloneGraphValue(patch[field])
   }
   next.properties = { ...(next.properties || {}), ...(patch.setProperties || {}) }

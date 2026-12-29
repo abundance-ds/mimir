@@ -100,7 +100,7 @@ fn project_record_decision(
             id: optional_string(input, "decisionId").filter(|value| !value.is_empty()),
             kind: "decision".into(),
             title: required_string(input, "title")?.into(),
-            summary: optional_string(input, "summary").unwrap_or_default(),
+            description: optional_string(input, "summary").unwrap_or_default(),
             body: optional_string(input, "body").unwrap_or_default(),
             tags: vec!["decision".into()],
             relations: vec![GraphRelation {

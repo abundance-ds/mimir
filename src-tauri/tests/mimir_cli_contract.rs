@@ -327,7 +327,7 @@ async fn mimir_cli_discovers_and_calls_tools_over_the_wire() {
     assert!(graph_stdout.starts_with("GRAPH\n\n"));
     assert!(graph_stdout.contains("graph_get id  [read]"));
     assert!(graph_stdout.contains("graph_events"));
-    assert!(graph_stdout.contains("graph_get.sourceRevision"));
+    assert!(graph_stdout.contains("graph_get --json (provenance.sourceRevision)"));
     assert!(!graph_stdout.contains("mimir_state"));
 
     let meetings_drawer = run_mimir(&url, &["tools", "meetings"]).await.unwrap();

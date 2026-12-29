@@ -3,7 +3,7 @@
     "id": "note-source",
     "kind": "note",
     "title": "Working note 🌙",
-    "summary": "",
+    "description": "",
     "body": "Ask [Jon](mimir://graph/person-jon).\n",
     "tags": [],
     "relations": [],

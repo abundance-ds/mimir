@@ -304,7 +304,7 @@ fn issues_create_next_action(
             id: None,
             kind: "issue".into(),
             title: required_string(input, "title")?.into(),
-            summary: String::new(),
+            description: String::new(),
             body: optional_string(input, "body").unwrap_or_default(),
             tags: string_vec(input.get("tags")),
             relations,

@@ -104,6 +104,9 @@ Accepted kinds (`ENTITY_KINDS`): `issue`, `person`, `company`, `project`,
 other kind are rejected. Existing files with unknown kinds remain readable and
 produce a diagnostic. Unknown metadata fields are preserved.
 
+- `description` is optional and identifies the entry. Legacy `summary` is
+  read as a description. Structured saves write `description`; opening the
+  Graph never rewrites existing files.
 - Client is a Company role, not a separate kind.
 - Tasks are `issue` nodes. Project and assignee use `part_of` and `assigned_to`.
 - Backlinks provide inverse relations; write only the forward edge.
@@ -165,10 +168,11 @@ independent. Derived references never enter YAML `links` or editable relation
 drafts. Code, images, and HTML comments do not create body references. Native
 and editor parsers share one syntax fixture; change both together.
 
-Title changes and scope moves preserve the generated filename and ID. New
-generated IDs include a UUID v4 suffix, so creating an entry with a deleted
-entry's title does not reuse its identity. Existing and explicitly supplied IDs
-remain unchanged. Deleting an entry preserves referring text and marks links
+Title changes and scope moves preserve the generated filename and ID.
+New IDs use the initial title slug (kind if empty), then four random lowercase
+letters or digits. Generation retries mounted IDs and outstanding references.
+There is no global reservation across offline copies. Existing and explicitly
+supplied IDs remain unchanged. Deleting an entry preserves referring text and marks links
 **Unavailable**. Restoring the same ID resolves them again. Hidden or unmounted
 targets also show Unavailable. Restore rejects an unmounted source before
 writing. Diagnostics report unresolved body targets. Renaming source files outside Mimir changes
@@ -271,7 +275,7 @@ Projects has Board and List views over the complete Project catalog in the
 selected scopes. Projects without tasks or local workspace links remain visible.
 Work and Graph filters never restrict this catalog. Both views filter by
 category, type, status, and client. Search includes those labels, Project
-title, summary, and tags. Client links use `for_company` and resolve against
+title, description, and tags. Client links use `for_company` and resolve against
 the complete company catalog, not the first entry page.
 
 The three optional Project fields are independent. Changing a category retains

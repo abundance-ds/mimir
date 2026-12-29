@@ -5,7 +5,7 @@
 - Use graph tools, never backing Markdown files.
 - Find before get. Never guess ids; require an exact title or id match.
 - Graph links: `[Title](mimir://graph/<id>)`, using an ID from `graph_find`.
-- `graph_find.query` searches ids, titles, tags, summaries, and bodies. `kinds`
+- `graph_find.query` searches ids, titles, tags, descriptions, and bodies. `kinds`
   filters kinds; all filters combine; maximum `limit` is 100.
 - Use `graph_context` for an exact node's related context.
 
@@ -31,8 +31,8 @@ study evidence dataset analysis model endpoint publication submission
 research-question method client-request
 ```
 
-Companies use `roles`: `own|client|prospect|partner|vendor`. Assignable People use
-`teamMember: true`, `status: active`. Projects have three independent optional
+Companies use `roles`: `own|client|prospect|partner|vendor`. Colleagues:
+`works_at` your organisation, excluding `former`. Projects have three independent optional
 fields: `projectCategory` (client engagement or self-directed initiative),
 `projectType` (kind of work), and `projectStatus` (stage, independent of issues).
 Use the schema values. Omit `projectStatus` for None; clear both `projectStatus`
@@ -41,7 +41,7 @@ and `status`. Use tags for topics.
 Issue statuses: `backlog plan in-progress waiting review done cancelled`.
 Priorities: `low normal high urgent`.
 
-`timesheet`: any date span; user and AI choose. Project: `part_of`; person: `assigned_to`.
+`timesheet`: any dates. Project: `part_of`; person: `assigned_to`.
 See `graph_create` and `graph_update` for row rules.
 
 Preferred relations:
@@ -59,9 +59,10 @@ any --references/related_to--> any
 ```
 
 Store only the forward relation; backlinks provide the inverse.
-Opportunity, Technology, Topic, Question, and Answer are not standard kinds.
 
 ## Writes and scopes
+
+Update facts in place. Keep dated changes, not repeated reports.
 
 - `private:local` is private, `project:*` is Workspace, and `team:*` is shared.
   Without `scopeId`, workspace configuration applies first; otherwise normal
@@ -71,8 +72,8 @@ Opportunity, Technology, Topic, Question, and Answer are not standard kinds.
   This link does not restrict reads.
 - Workspace file references are relative, never absolute. Mimir resolves them
   through the node's Project workspaces, then the open workspace.
-- Use `graph_get`'s `provenance.sourceRevision` as `expectedRevision`
-  for update or delete.
+- For updates/deletes, use `provenance.sourceRevision` from `graph_get --json`
+  as `expectedRevision`.
   Delete returns a `graph_restore` token.
 - Private data stays Private. `graph_context` hides sensitive content.
 
@@ -85,8 +86,6 @@ Opportunity, Technology, Topic, Question, and Answer are not standard kinds.
   for example `{ "path": "resources/proposal.html", "label": "Template" }`.
   Connect other nodes to that Resource with `references`.
 - `deliverables` remain Project-workspace paths, not Team resources.
-- Import bytes with `graph_resource_add` or the Graph inspector's **Add Team
-  file** action; do not write into the checkout. For an existing Resource, pass
-  `resourceId` and its `sourceRevision` as `expectedRevision`. Mimir batches
-  synchronization. The later recorded edit wins a same-file conflict; older
-  versions remain in History.
+- Import files with `graph_resource_add` or **Add Team file** in the Graph inspector.
+  For existing Resources, pass `resourceId` and `sourceRevision` as `expectedRevision`.
+  Mimir batches changes. The later edit wins a same-file conflict. History keeps older versions.

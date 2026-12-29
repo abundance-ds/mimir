@@ -236,7 +236,7 @@ impl GraphStore {
             id,
             kind,
             title: create.title.trim().to_string(),
-            summary: create.summary,
+            description: create.description,
             body: create.body,
             tags: create
                 .tags
@@ -414,8 +414,8 @@ impl GraphStore {
         if let Some(title) = patch.title {
             node.title = title.trim().to_string();
         }
-        if let Some(summary) = patch.summary {
-            node.summary = summary;
+        if let Some(description) = patch.description {
+            node.description = description;
         }
         if let Some(body) = patch.body {
             node.body = body;
@@ -1267,17 +1267,20 @@ fn allocate_id(
         }
         return Ok(requested.into());
     }
-    let slug = if kind == "issue" {
-        format!("issue-{}", chrono::Utc::now().timestamp())
-    } else {
-        slug_id(title)
-    };
+    let slug = slug_id(title);
     let base = if slug.is_empty() { kind } else { &slug };
-    // IDs are stable filenames. A complete random suffix prevents a new entry
-    // from taking a deleted entry's identity, without durable tombstones.
+    // Never claim a mounted ID or a dangling link to a deleted entry.
     for _ in 0..16 {
-        let candidate = format!("{base}-{}", Uuid::new_v4().simple());
-        if !store.nodes.contains_key(&candidate) {
+        let mut random = Uuid::new_v4().as_u128();
+        let mut candidate = format!("{base}-");
+        for _ in 0..4 {
+            candidate.push(char::from_digit((random % 36) as u32, 36).unwrap());
+            random /= 36;
+        }
+        if !store.nodes.contains_key(&candidate)
+            && !store.incoming.contains_key(&candidate)
+            && !store.reference_sources.contains_key(&candidate)
+        {
             return Ok(candidate);
         }
     }
@@ -1289,7 +1292,7 @@ fn allocate_id(
 fn slug_id(value: &str) -> String {
     let mut slug = String::new();
     let mut last_dash = false;
-    for character in value.to_ascii_lowercase().chars() {
+    for character in normalize_title(value).chars() {
         if character.is_ascii_alphanumeric() {
             slug.push(character);
             last_dash = false;
@@ -1505,7 +1508,7 @@ pub(crate) fn search_terms(query: &str) -> Vec<String> {
 pub(crate) fn search_score(node: &GraphNode, terms: &[String], query: &str) -> u32 {
     let id = node.id.to_lowercase();
     let title = node.title.to_lowercase();
-    let summary = node.summary.to_lowercase();
+    let description = node.description.to_lowercase();
     let body = format!("{}\n{}", node.body, super::project_home::canvas(node)).to_lowercase();
     let tags = node
         .tags
@@ -1533,7 +1536,7 @@ pub(crate) fn search_score(node: &GraphNode, terms: &[String], query: &str) -> u
         } else if tags.iter().any(|tag| tag.contains(term)) {
             term_score = term_score.max(10);
         }
-        if summary.contains(term) {
+        if description.contains(term) {
             term_score = term_score.max(8);
         }
         if body.contains(term) {
@@ -2087,7 +2090,7 @@ mod tests {
                 GraphNodeCreate {
                     kind: "project".into(),
                     title: "Value evidence strategy".into(),
-                    summary: "Shared engagement context".into(),
+                    description: "Shared engagement context".into(),
                     ..GraphNodeCreate::default()
                 },
             )
@@ -2111,7 +2114,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert!(issue.id.starts_with("issue-"));
+        assert!(issue.id.starts_with("review-extraction-grid-"));
         assert_eq!(issue.status(), Some("backlog"));
         assert_eq!(issue.priority(), Some("normal"));
         assert!(root
@@ -2591,7 +2594,7 @@ mod tests {
             id: id.into(),
             kind: "note".into(),
             title: title.into(),
-            summary: String::new(),
+            description: String::new(),
             body: body.into(),
             tags: vec![],
             relations: vec![],
@@ -2945,7 +2948,7 @@ mod tests {
     }
 
     #[test]
-    fn generated_ids_cannot_reuse_a_deleted_title_and_accept_long_or_unicode_titles() {
+    fn generated_ids_use_short_random_suffixes_and_accept_long_or_unicode_titles() {
         let store = GraphStore::default();
         let first = allocate_id(&store, None, "person", "Jon Minton").unwrap();
         let second = allocate_id(&store, None, "person", "Jon Minton").unwrap();
@@ -2956,8 +2959,10 @@ mod tests {
             assert!(is_valid_id(&id));
             assert!(id.len() <= 120);
             let suffix = id.rsplit('-').next().unwrap();
-            assert_eq!(suffix.len(), 32);
-            assert!(Uuid::parse_str(suffix).is_ok());
+            assert_eq!(suffix.len(), 4);
+            assert!(suffix
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
         }
         assert_eq!(
             allocate_id(&store, Some("jon"), "person", "Jon").unwrap(),

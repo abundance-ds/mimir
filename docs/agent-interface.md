@@ -113,8 +113,16 @@ graph_delete  graph_restore  graph_context  graph_events
 graph_resource_add
 ```
 
-`rel` aliases `relation` in create/update; `sourceRevision` aliases
-`expectedRevision` in delete; canonical names take precedence.
+`rel` aliases `relation` and `summary` aliases `description` in create/update;
+`sourceRevision` aliases `expectedRevision` in delete. Canonical names win.
+
+MCP text and `mimir call` render Markdown for `graph_find` (linked titles,
+kinds and descriptions), `graph_get` (full entry), and `graph_context`
+(focus and named connections, or recent entries without a focus). Use MCP
+`structuredContent` or `mimir call graph_get '{"id":"…"}' --json` for edit
+metadata such as `provenance.sourceRevision`. The flag works on all three.
+Direct reads have no inclusion limit. Context uses the
+[shared inclusion policy](agent-setup.md#inclusion-budget).
 
 `graph_get` returns authored `relations` and a separate read-only
 `bodyReferences` object (outgoing references and backlinks). Do not copy

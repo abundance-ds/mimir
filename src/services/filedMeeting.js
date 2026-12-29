@@ -24,7 +24,7 @@ export async function resolveMeetingSummary(node, summary, replace) {
   }
   if (replace) {
     patch.body = summary
-    patch.summary = Array.from((summary.split('\n').map(line => line.trim())
+    patch.description = Array.from((summary.split('\n').map(line => line.trim())
       .find(line => line && !line.startsWith('#')) || 'Meeting brief')
       .replace(/^[-*• ]+/, '').trim()).slice(0, 280).join('')
   }

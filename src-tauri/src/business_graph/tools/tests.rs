@@ -42,6 +42,99 @@ fn fixture() -> (TempDir, GraphRuntime) {
 }
 
 #[test]
+fn graph_description_accepts_old_writes_and_keeps_identity_after_a_rename() {
+    let (_root, runtime) = fixture();
+    let created = execute_native_tool(
+        &runtime,
+        "graph.create",
+        json!({
+            "kind": "issue", "title": "Réview extraction", "summary": "Legacy description"
+        }),
+    )
+    .unwrap()
+    .value;
+    let id = created["id"].as_str().unwrap();
+    assert!(id.starts_with("review-extraction-"));
+    assert_eq!(id.rsplit('-').next().unwrap().len(), 4);
+    assert_eq!(created["description"], "Legacy description");
+    let updated = execute_native_tool(
+        &runtime,
+        "graph.update",
+        json!({
+            "id": id, "title": "New title", "summary": "Legacy", "description": "Replacement",
+            "expectedRevision": created["provenance"]["sourceRevision"]
+        }),
+    )
+    .unwrap()
+    .value;
+    assert_eq!(updated["id"], id);
+    assert_eq!(
+        updated["provenance"]["sourcePath"],
+        created["provenance"]["sourcePath"]
+    );
+    assert_eq!(updated["description"], "Replacement");
+    let result = execute_native_tool(&runtime, "graph.find", json!({"query":"Replacement"}))
+        .unwrap()
+        .into_result();
+    assert_eq!(result.value["items"][0]["id"], id);
+    assert_eq!(
+        result.display_text.unwrap(),
+        format!("- [New title](mimir://graph/{id}) · issue — Replacement")
+    );
+}
+
+#[test]
+fn agent_reads_are_complete_markdown_with_separate_edit_metadata() {
+    let (_root, runtime) = fixture();
+    let body = format!("## History\n\n{}\n\nEnd.", "🌍".repeat(80_000));
+    execute_native_tool(
+        &runtime,
+        "graph.update",
+        json!({
+            "id":"project-alpha", "description":"Planning", "body":body
+        }),
+    )
+    .unwrap();
+    let direct = execute_native_tool(&runtime, "graph.get", json!({"id":"project-alpha"}))
+        .unwrap()
+        .into_result();
+    let text = direct.display_text.unwrap();
+    assert!(text.contains("Planning"));
+    assert!(text.contains("[Client](mimir://graph/client)"));
+    assert!(text.ends_with(&body));
+    assert!(!text.contains("sourceRevision"));
+    assert!(!text.contains(direct.value["provenance"]["sourcePath"].as_str().unwrap()));
+    assert_eq!(direct.value["body"], body);
+    assert!(direct.value["provenance"]["sourceRevision"].is_string());
+    let pack = execute_native_tool(
+        &runtime,
+        "graph.context",
+        json!({"focusId":"project-alpha"}),
+    )
+    .unwrap()
+    .into_result();
+    let text = pack.display_text.unwrap();
+    assert_eq!(text, pack.value["markdown"]);
+    assert!(text.chars().count() <= 72_000);
+    assert!(text.chars().count() > 71_000);
+    assert!(text.contains("[Truncated."));
+    assert!(text.contains("## Related"));
+    assert!(text.contains("[Client](mimir://graph/client)"));
+    assert!(!text.contains("End."));
+    assert!(!text.contains("Body"));
+    assert!(pack.value["untruncatedChars"].as_u64().unwrap() > 80_000);
+    assert_eq!(pack.value["truncatedBodies"], 1);
+    assert_eq!(
+        pack.value["nodes"][0]["bodyExcerpt"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        text.matches('🌍').count() + "## History\n\n".len()
+    );
+}
+
+#[test]
 fn graph_relation_aliases_work_for_create_and_update() {
     let (_root, runtime) = fixture();
     for (index, mut relation) in [
@@ -402,7 +495,7 @@ async fn pi_graph_completion_uses_native_mcp_data() {
                     let runtime = runtime.clone();
                     async move {
                         execute_native_tool(&runtime, name, input)
-                            .map(|result| ToolResult::new(result.value))
+                            .map(|result| result.into_result())
                     }
                 },
             ))
@@ -831,7 +924,7 @@ fn context_tool_returns_bounded_agent_ready_provenance() {
     assert!(context.value["markdown"]
         .as_str()
         .unwrap()
-        .contains("Business graph context"));
+        .contains("## Related"));
 }
 
 #[test]
@@ -865,9 +958,7 @@ fn private_graph_reads_add_one_short_scope_warning() {
     assert!(context.value["markdown"]
         .as_str()
         .unwrap()
-        .starts_with(&format!(
-            "# Business graph context\n\n> {PRIVATE_SCOPE_WARNING}\n\n"
-        )));
+        .starts_with(&format!("> {PRIVATE_SCOPE_WARNING}\n\n")));
 
     let mut events = json!({ "items": [{ "scopeId": "private:local" }] });
     add_private_scope_warning("graph.events", &mut events);

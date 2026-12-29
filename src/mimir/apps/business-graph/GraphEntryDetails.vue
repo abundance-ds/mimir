@@ -228,7 +228,7 @@
       <textarea autocomplete="off" spellcheck="false" writingsuggestions="false"
         v-else-if="node.kind !== 'timesheet'"
         ref="summaryInput"
-        v-model="draft.summary"
+        v-model="draft.description"
         data-inspector-summary
         data-graph-control="focus-summary"
         class="focus-summary-text"

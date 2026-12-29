@@ -13,7 +13,7 @@ import { buildTimeProperties, hydrateTimeRows } from './timesheet.js'
 
 export function hydrateInspectorDraft(draft, node) {
   draft.title = node.title || ''
-  draft.summary = node.summary || ''
+  draft.description = node.description ?? node.summary ?? ''
   draft.body = node.body || ''
   draft.tags = (node.tags || []).join(', ')
   draft.status = node.properties?.status || 'backlog'
@@ -124,7 +124,7 @@ export function buildInspectorSave({ node, nodes, draft, tags, validate = true }
       id: node.id,
       expectedRevision: node.provenance?.sourceRevision,
       title: draft.title.trim(),
-      summary: node.kind === 'issue' ? undefined : draft.summary.trim(),
+      description: node.kind === 'issue' ? undefined : draft.description.trim(),
       body: draft.body,
       tags,
       relations,

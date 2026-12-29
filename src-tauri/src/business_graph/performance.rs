@@ -241,7 +241,7 @@ fn synthetic_node(index: usize, total: usize) -> GraphNode {
         id: format!("node-{index}"),
         kind: kind.into(),
         title: format!("Comparative evidence item {index}"),
-        summary: format!("Synthetic HEOR retrieval fixture {index}"),
+        description: format!("Synthetic HEOR retrieval fixture {index}"),
         body: format!(
             "Evidence body for benchmark node {index}. It contains source-level comparative evidence."
         ),

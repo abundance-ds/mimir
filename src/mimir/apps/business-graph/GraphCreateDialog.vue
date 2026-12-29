@@ -231,22 +231,22 @@
           >
             <span>
               <strong>{{ detailsOpen ? 'Hide context' : 'Add context' }}</strong>
-              <small>Summary, tags, and Markdown working note</small>
+              <small>Description, tags, and Markdown working note</small>
             </span>
             <IconChevronDown :size="15" :class="{ 'rotate-180': detailsOpen }" />
           </button>
 
           <div v-if="detailsOpen && draft.kind !== 'issue'" class="create-details">
             <label v-if="draft.kind !== 'issue'" class="create-field">
-              <span>Retrieval summary</span>
+              <span>Description</span>
               <input autocomplete="off" spellcheck="false" writingsuggestions="false"
-                v-model="draft.summary"
+                v-model="draft.description"
                 data-create-summary
                 data-graph-control="create-summary"
                 type="text"
                 autocorrect="off"
                 autocapitalize="off"
-                placeholder="One concise hint for people and agents"
+                placeholder="What is this entry about? (optional)"
               />
             </label>
 
@@ -586,7 +586,7 @@ function emptyDraft() {
     kind: props.initialKind || 'issue',
     scopeId: defaultScope(props.initialKind),
     title: '',
-    summary: '',
+    description: '',
     tags: '',
     body: '',
     status: props.initialStatus || 'backlog',
@@ -620,7 +620,7 @@ function submit() {
     kind: draft.kind,
     scopeId: draft.scopeId,
     title: draft.title.trim(),
-    summary: draft.summary.trim(),
+    description: draft.description.trim(),
     body: draft.body,
     tags: draft.tags.split(',').map(tag => tag.trim()).filter(Boolean),
     properties,

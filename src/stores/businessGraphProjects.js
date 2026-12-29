@@ -22,7 +22,7 @@ export function filterProjects(projects, companies, query, {
     const clients = projectClients(project, companies)
     if (client === '__none__' ? clients.length : client && !clients.some(item => item.id === client)) return false
     if (!terms.length) return true
-    const text = normalize([project.title, project.summary, ...(project.tags || []),
+    const text = normalize([project.title, project.description ?? project.summary, ...(project.tags || []),
       project.projectCategory && projectFieldLabel(PROJECT_CATEGORIES, project.projectCategory),
       project.projectType && projectFieldLabel(PROJECT_TYPES, project.projectType),
       projectStatusLabel(project), ...clients.map(item => item.title)].join(' '))

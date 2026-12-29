@@ -68,7 +68,7 @@ describe('meeting Graph catalog', () => {
       kind: 'person',
       scopeId: 'team:main',
       title: 'New Person',
-      summary: '',
+      description: '',
       body: '',
       tags: [],
       relations: [],

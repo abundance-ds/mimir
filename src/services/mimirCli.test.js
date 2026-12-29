@@ -350,7 +350,7 @@ describe('mimir MCP client', () => {
 
     expect(output).toContain('GRAPH\n\ngraph_find [query, kinds, limit]  [read] Find graph nodes.')
     expect(output).toContain('graph_get id  [read] Read one complete graph node.')
-    expect(output).toContain('graph_get.sourceRevision')
+    expect(output).toContain('graph_get --json (provenance.sourceRevision)')
     expect(output.match(/expectedRevision/g)).toHaveLength(1)
     expect(output).not.toContain('inputSchema')
   })

@@ -8,6 +8,7 @@ use super::support::{
     usize_field, value,
 };
 use super::NativeExecution;
+use crate::business_graph::presentation;
 use crate::business_graph::{
     GraphContextRequest, GraphEventQuery, GraphNodeCreate, GraphNodeDelete, GraphNodePatch,
     GraphQuery, GraphRelation, GraphRestoreRequest, GraphRuntime, ENTITY_KINDS,
@@ -31,6 +32,13 @@ pub(super) fn execute(
         "graph.get" => {
             let id = required_string(&input, "id")?;
             let node = require_node(runtime, id)?;
+            let body = presentation::body(&node);
+            let mut markdown =
+                presentation::heading(runtime, &node, &body, true).map_err(internal_error)?;
+            if !body.is_empty() {
+                markdown.push_str("\n\n");
+                markdown.push_str(&body);
+            }
             let mut result = serde_json::to_value(node).map_err(internal_error)?;
             result["bodyReferences"] = serde_json::to_value(
                 runtime
@@ -38,7 +46,7 @@ pub(super) fn execute(
                     .map_err(internal_error)?,
             )
             .map_err(internal_error)?;
-            value(result)
+            Ok(NativeExecution::read(result).with_markdown(markdown))
         }
         "graph.search" => {
             let query = required_string(&input, "query")?;
@@ -62,15 +70,16 @@ pub(super) fn execute(
                 .map_err(internal_error)?,
         ),
         "graph.migration_report" => value(runtime.migration_report().map_err(internal_error)?),
-        "graph.context" => value(
-            runtime
+        "graph.context" => {
+            let context = runtime
                 .context(parse_input::<GraphContextRequest>(input)?)
-                .map_err(internal_error)?,
-        ),
+                .map_err(internal_error)?;
+            Ok(value(&context)?.with_markdown(context.markdown))
+        }
         "graph.resolve_reference" => resolve_legacy_reference(runtime, &input),
         "graph.create" => {
             let created = runtime
-                .create(parse_input::<GraphNodeCreate>(normalize_relation_alias(
+                .create(parse_input::<GraphNodeCreate>(normalize_graph_aliases(
                     input,
                 ))?)
                 .map_err(mutation_error)?;
@@ -78,7 +87,7 @@ pub(super) fn execute(
         }
         "graph.update" => {
             let updated = runtime
-                .update(parse_input::<GraphNodePatch>(normalize_relation_alias(
+                .update(parse_input::<GraphNodePatch>(normalize_graph_aliases(
                     input,
                 ))?)
                 .map_err(mutation_error)?;
@@ -106,7 +115,12 @@ pub(super) fn execute(
     }
 }
 
-fn normalize_relation_alias(mut input: Value) -> Value {
+fn normalize_graph_aliases(mut input: Value) -> Value {
+    if let Some(fields) = input.as_object_mut() {
+        if let Some(alias) = fields.remove("summary") {
+            fields.entry("description").or_insert(alias);
+        }
+    }
     if let Some(relations) = input.get_mut("relations").and_then(Value::as_array_mut) {
         for relation in relations {
             if let Some(fields) = relation.as_object_mut() {
@@ -303,13 +317,15 @@ fn find(runtime: &GraphRuntime, input: Value) -> Result<NativeExecution, ToolErr
         .skip(offset)
         .take(limit)
         .collect::<Vec<_>>();
-    value(json!({
+    let markdown = presentation::search_results(&items, offset, total);
+    Ok(NativeExecution::read(json!({
         "items": items,
         "total": total,
         "offset": offset.min(total),
         "limit": limit,
         "graphRevision": graph_revision,
     }))
+    .with_markdown(markdown))
 }
 
 fn resolve_legacy_reference(
@@ -572,7 +588,8 @@ fn graph_create_properties() -> Value {
         "id": string_schema("Lowercase slug; generated if omitted."),
         "kind": { "type": "string", "enum": ENTITY_KINDS },
         "title": { "type": "string" },
-        "summary": { "type": "string", "maxLength": 1000 },
+        "description": { "type": "string", "maxLength": 1000, "description": "Optional. Identify the entry, not its history." },
+        "summary": { "type": "string", "maxLength": 1000, "description": "Legacy alias of description." },
         "body": string_schema("Markdown; graph links: [Title](mimir://graph/<id>)."),
         "tags": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
         "relations": relation_array(),
@@ -590,7 +607,8 @@ fn graph_update_properties() -> Value {
         ),
         "kind": { "type": "string", "enum": ENTITY_KINDS },
         "title": { "type": "string" },
-        "summary": { "type": "string", "maxLength": 1000 },
+        "description": { "type": "string", "maxLength": 1000, "description": "Optional. Identify the entry, not its history." },
+        "summary": { "type": "string", "maxLength": 1000, "description": "Legacy alias of description." },
         "body": string_schema("Markdown; graph links: [Title](mimir://graph/<id>)."),
         "tags": string_array("Replaces all tags."),
         "relations": merge(relation_array(), json!({

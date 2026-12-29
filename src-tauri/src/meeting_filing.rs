@@ -90,7 +90,7 @@ pub fn meetings_file_to_graph(
             id: Some(graph_id),
             kind: "meeting".into(),
             title: source.title.trim().to_string(),
-            summary: retrieval_summary(&source.summary),
+            description: retrieval_summary(&source.summary),
             body: source.summary,
             tags: Vec::new(),
             relations,

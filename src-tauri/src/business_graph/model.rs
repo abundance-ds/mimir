@@ -110,8 +110,8 @@ pub struct GraphNode {
     pub id: String,
     pub kind: String,
     pub title: String,
-    #[serde(default)]
-    pub summary: String,
+    #[serde(default, alias = "summary")]
+    pub description: String,
     #[serde(default)]
     pub body: String,
     #[serde(default)]
@@ -155,7 +155,7 @@ impl GraphNode {
             id: self.id.clone(),
             kind: self.kind.clone(),
             title: self.title.clone(),
-            summary: self.summary.clone(),
+            description: self.description.clone(),
             tags: self.tags.clone(),
             status: self.status().map(str::to_string),
             project_category: self
@@ -261,7 +261,8 @@ pub struct GraphNodeSummary {
     pub id: String,
     pub kind: String,
     pub title: String,
-    pub summary: String,
+    #[serde(default, alias = "summary")]
+    pub description: String,
     pub tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
@@ -550,8 +551,8 @@ pub struct GraphNodePatch {
     pub kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
+    #[serde(default, alias = "summary", skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -573,8 +574,8 @@ pub struct GraphNodeCreate {
     pub id: Option<String>,
     pub kind: String,
     pub title: String,
-    #[serde(default)]
-    pub summary: String,
+    #[serde(default, alias = "summary")]
+    pub description: String,
     #[serde(default)]
     pub body: String,
     #[serde(default)]

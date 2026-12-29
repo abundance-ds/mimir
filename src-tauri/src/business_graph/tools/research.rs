@@ -63,7 +63,7 @@ fn research_capture_evidence(
             id: optional_string(input, "evidenceId").filter(|value| !value.is_empty()),
             kind: "evidence".into(),
             title: required_string(input, "title")?.into(),
-            summary: optional_string(input, "summary").unwrap_or_default(),
+            description: optional_string(input, "summary").unwrap_or_default(),
             body: optional_string(input, "body").unwrap_or_default(),
             tags: string_vec(input.get("tags")),
             relations,

@@ -4,7 +4,7 @@ export function workSearchIndex(nodes) {
   return new Map(nodes.filter(node => node.kind === 'issue').map(issue => [
     issue.id,
     normalize([
-      issue.id, issue.title, issue.summary, issue.status, issue.priority,
+      issue.id, issue.title, issue.description ?? issue.summary, issue.status, issue.priority,
       issue.waitingFor, issue.dueDate, issue.projectId, issue.assigneeId,
       byId.get(issue.projectId)?.title, byId.get(issue.assigneeId)?.title,
       ...(issue.tags || []),

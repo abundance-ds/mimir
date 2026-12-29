@@ -11,7 +11,7 @@
       variant="quiet" :aria-label="`Status: ${project.title}, ${projectStatusLabel(project)}`"
       :data-graph-control="`project-entry-status-${project.id}`" :disabled="busy"
       @click.stop @update:model-value="$emit('status', $event)" />
-    <span class="project-summary" :title="project.summary">{{ project.summary || '—' }}</span>
+    <span class="project-summary" :title="project.description ?? project.summary">{{ (project.description ?? project.summary) || '—' }}</span>
     <button type="button" :data-graph-control="`project-entry-work-${project.id}`" class="project-work"
       :aria-label="`Open work for ${project.title}`" @click.stop="$emit('work', project)">Work</button>
   </div>

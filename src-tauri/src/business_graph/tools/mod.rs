@@ -13,6 +13,7 @@ mod support;
 #[cfg(test)]
 mod tests;
 
+use super::presentation::PRIVATE_WARNING as PRIVATE_SCOPE_WARNING;
 use super::{GraphActor, GraphActorKind, GraphNode, GraphRuntime, GraphScopeKind};
 use crate::tool_registry::{
     ToolCallContext, ToolCaller, ToolDescriptor, ToolError, ToolErrorCode, ToolOwner,
@@ -25,13 +26,12 @@ use support::internal_error;
 use tauri::{Emitter, Manager};
 
 const GRAPH_CHANGED_EVENT: &str = "mimir://graph-changed";
-const PRIVATE_SCOPE_WARNING: &str =
-    "Private scope: do not put this data in another scope unless the user asked.";
 
 #[derive(Debug)]
 struct NativeExecution {
     value: Value,
     changed_path: Option<String>,
+    markdown: Option<String>,
 }
 
 impl NativeExecution {
@@ -39,6 +39,7 @@ impl NativeExecution {
         Self {
             value,
             changed_path: None,
+            markdown: None,
         }
     }
 
@@ -46,6 +47,24 @@ impl NativeExecution {
         Self {
             value,
             changed_path: Some(changed_path),
+            markdown: None,
+        }
+    }
+
+    fn with_markdown(mut self, text: String) -> Self {
+        self.markdown = Some(text);
+        self
+    }
+
+    fn into_result(self) -> ToolResult {
+        match self.markdown {
+            Some(mut text) => {
+                if let Some(warning) = self.value.get("scopeWarning").and_then(Value::as_str) {
+                    text = format!("> {warning}\n\n{text}");
+                }
+                ToolResult::with_display_text(self.value, text)
+            }
+            None => ToolResult::new(self.value),
         }
     }
 }
@@ -95,7 +114,7 @@ pub(crate) fn register_native_tools(
                             .map_err(internal_error)?;
                         emit_changed(&app, &runtime, path.clone())?;
                     }
-                    Ok(ToolResult::new(execution.value))
+                    Ok(execution.into_result())
                 }
             },
         );
@@ -412,30 +431,18 @@ fn execute_native_tool(
 }
 
 fn add_private_scope_warning(name: &str, value: &mut Value) {
-    if !matches!(
-        name,
-        "graph.find" | "graph.get" | "graph.context" | "graph.events"
-    ) || !contains_private_scope(value)
+    if !matches!(name, "graph.find" | "graph.get" | "graph.events")
+        || !contains_private_scope(value)
     {
         return;
     }
     let Some(output) = value.as_object_mut() else {
         return;
     };
-    if name == "graph.context" {
-        let Some(markdown) = output.get("markdown").and_then(Value::as_str) else {
-            return;
-        };
-        let header = "# Business graph context\n\n";
-        let rest = markdown.strip_prefix(header).unwrap_or(markdown);
-        let markdown = format!("{header}> {PRIVATE_SCOPE_WARNING}\n\n{rest}");
-        output.insert("markdown".into(), Value::String(markdown));
-    } else {
-        output.insert(
-            "scopeWarning".into(),
-            Value::String(PRIVATE_SCOPE_WARNING.into()),
-        );
-    }
+    output.insert(
+        "scopeWarning".into(),
+        Value::String(PRIVATE_SCOPE_WARNING.into()),
+    );
 }
 
 fn contains_private_scope(value: &Value) -> bool {
