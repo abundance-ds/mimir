@@ -3,7 +3,10 @@
 pub struct PublisherRoutes {
     pub host: &'static str,
     pub article: String,
-    pub pdf: String,
+    pub doi: String,
+    /// None means the user must download in Chrome. Never navigate Chrome
+    /// to a URL obtained from a paper, redirect history, or provider JSON.
+    pub pdf: Option<String>,
 }
 
 pub fn publisher_routes(doi: &str) -> Option<PublisherRoutes> {
@@ -35,7 +38,34 @@ pub fn publisher_routes(doi: &str) -> Option<PublisherRoutes> {
         "10.1128" => "journals.asm.org",
         "10.1021" => "pubs.acs.org",
         "10.1055" => "www.thieme-connect.de",
-        _ => return None,
+        "10.1146" => "www.annualreviews.org",
+        "10.5465" => "journals.aom.org",
+        _ => {
+            // The upstream landing-page adapters need session-dependent
+            // paths. Keep those, and their signed URLs, inside Chrome.
+            let host = match prefix {
+                "10.1016" => "www.sciencedirect.com",
+                "10.1109" => "ieeexplore.ieee.org",
+                "10.1158" => "aacrjournals.org",
+                "10.1101" => "www.cshlpress.com",
+                "10.18632" => "www.oncotarget.com",
+                "10.1093" | "10.1210" | "10.4049" | "10.1164" => "academic.oup.com",
+                "10.1001" => "jamanetwork.com",
+                "10.1182" => "ashpublications.org",
+                "10.1242" => "journals.biologists.com",
+                "10.1183" => "publications.ersnet.org",
+                "10.1136" => "www.bmj.com",
+                "10.1530" => "www.bioscientifica.com",
+                "10.1097" => "www.ovid.com",
+                _ => return None,
+            };
+            return Some(PublisherRoutes {
+                host,
+                article: format!("https://{host}/"),
+                doi: doi.into(),
+                pdf: None,
+            });
+        }
     };
     let (landing, file) = match host {
         "www.nature.com" if !suffix.contains('/') => (
@@ -61,7 +91,8 @@ pub fn publisher_routes(doi: &str) -> Option<PublisherRoutes> {
     Some(PublisherRoutes {
         host,
         article: format!("https://{host}/{landing}"),
-        pdf: format!("https://{host}/{file}"),
+        doi: doi.into(),
+        pdf: Some(format!("https://{host}/{file}")),
     })
 }
 
@@ -82,7 +113,13 @@ mod tests {
             assert!(publisher_routes(invalid).is_none());
         }
         let n = publisher_routes("10.1038/nature12373").unwrap();
-        assert_eq!(n.pdf, "https://www.nature.com/articles/nature12373.pdf");
+        assert_eq!(
+            n.pdf.as_deref(),
+            Some("https://www.nature.com/articles/nature12373.pdf")
+        );
+        let oxford = publisher_routes("10.1093/some/subpath.com").unwrap();
+        assert_eq!(oxford.article, "https://academic.oup.com/");
+        assert!(oxford.pdf.is_none());
         let a = publisher_routes("10.1021/acs.orglett.1234").unwrap();
         assert_eq!(
             a.article,

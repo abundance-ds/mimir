@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::{archives, arxiv, dspace, locations};
 use crate::{
     datasets, html,
     http::{public_url, Attempt, Response, MIB},
@@ -12,18 +13,25 @@ use std::collections::HashSet;
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum PdfMode {
+pub enum FetchMode {
     #[default]
     Fallback,
     Always,
     Never,
 }
 
+impl FetchMode {
+    fn wanted(self, missing: bool) -> bool {
+        self == Self::Always || (missing && self == Self::Fallback)
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Request {
     pub identifier: String,
-    pub pdf: PdfMode,
+    pub pdf: FetchMode,
+    pub latex: FetchMode,
     pub supplementary: bool,
     pub datasets: bool,
     pub figures: bool,
@@ -69,7 +77,11 @@ pub struct Download {
 }
 
 impl Download {
-    fn new(mut origin: Candidate, response: Response, verification: &'static str) -> Self {
+    pub(crate) fn new(
+        mut origin: Candidate,
+        response: Response,
+        verification: &'static str,
+    ) -> Self {
         origin.url = public_url(&response.url);
         for field in [&mut origin.label, &mut origin.version, &mut origin.license] {
             if field
@@ -113,18 +125,23 @@ where
     run(&mut Session::new()?, request, library).await
 }
 
+#[derive(Default)]
 struct Search {
     record: Record,
     candidates: Vec<Candidate>,
-    tried: HashSet<String>,
+    tried: HashSet<(Kind, String)>,
+    expanded: bool,
+    preprint: Option<crate::structured::Preprint>,
+    pmc_version: Option<String>,
     structured: Option<(Download, Document)>,
-    pdf: Option<Download>,
-    pdf_mode: PdfMode,
+    pending_pdf: Option<(usize, Candidate, Response)>,
+    pdf_mode: FetchMode,
 }
 
 impl Search {
     fn offer(&mut self, links: Vec<Candidate>) {
-        for link in links {
+        for mut link in links {
+            arxiv::label_location(&mut link);
             if self.candidates.len() >= 256 {
                 break;
             }
@@ -141,7 +158,7 @@ impl Search {
     fn next(&mut self, kind: Kind) -> Option<Candidate> {
         self.candidates
             .iter()
-            .find(|c| c.kind == kind && self.tried.insert(c.url.clone()))
+            .find(|c| c.kind == kind && self.tried.insert((kind, c.url.clone())))
             .cloned()
     }
 
@@ -155,7 +172,9 @@ impl Search {
     /// A valid HTML page can itself advertise the preferable XML copy.
     async fn markup(&mut self, http: &mut Session) {
         for _ in 0..14 {
-            if http.exhausted() || self.has_xml() {
+            // A long list of repository mirrors must leave budget for a
+            // source or PDF, especially after repeated redirects.
+            if http.exhausted() || self.has_xml() || http.attempts.len() >= 40 {
                 break;
             }
             let Some(mut c) = self.next(Kind::Xml).or_else(|| {
@@ -176,14 +195,21 @@ impl Search {
                 continue;
             };
             let base = &response.url;
+            if !arxiv::check_redirect(&mut c, base, &self.record) {
+                http.outcome("Mismatched arXiv location");
+                continue;
+            }
             if response.bytes.starts_with(b"%PDF-") {
                 // A repository landing link can point straight to a PDF. Do
                 // not let this pre-empt the remaining structured sources.
                 c.kind = Kind::Pdf;
-                if self.pdf_mode == PdfMode::Never {
+                if self.pdf_mode == FetchMode::Never {
                     http.outcome("Ignored PDF at a markup URL");
                 } else {
-                    self.consider_pdf(http, c, response);
+                    self.tried.insert((Kind::Pdf, c.url.clone()));
+                    self.tried.insert((Kind::Pdf, base.clone()));
+                    self.pending_pdf
+                        .get_or_insert((http.attempts.len() - 1, c, response));
                 }
                 continue;
             }
@@ -198,6 +224,16 @@ impl Search {
                     && !prefix.contains("<?xml"))
             {
                 c.kind = Kind::Html;
+                // A handle resolver can redirect to a repository item that
+                // exposes its original files only through the DSpace API.
+                if base != &c.url {
+                    let landing = public_url(base);
+                    if !landing.is_empty() && self.tried.insert((Kind::Html, landing.clone())) {
+                        let mut redirect = c.clone();
+                        redirect.url = landing;
+                        self.offer(vec![redirect]);
+                    }
+                }
                 let mut links = Vec::new();
                 let doc = html::page(&response.bytes, &self.record, base, &mut links);
                 self.offer(links);
@@ -225,42 +261,185 @@ impl Search {
         }
     }
 
-    fn verified_pdf(&self) -> bool {
-        self.pdf
-            .as_ref()
-            .is_some_and(|file| file.verification == "verified")
+    fn offer_preprint(&mut self) {
+        if let Some(id) = arxiv::identifier(&self.record, &self.candidates) {
+            self.offer(arxiv::links(&id));
+        }
     }
 
-    fn consider_pdf(&mut self, http: &mut Session, c: Candidate, response: Response) {
-        match pdf::verify(&response.bytes, &self.record) {
-            Ok(true) => {
-                http.outcome("verified PDF");
-                self.pdf = Some(Download::new(c, response, "verified"));
+    async fn more(&mut self, http: &mut Session) {
+        if self.expanded || http.exhausted() {
+            return;
+        }
+        self.expanded = true;
+        self.offer(resolve::more(http, &self.record).await);
+        self.offer_preprint();
+    }
+
+    async fn find_text(&mut self, http: &mut Session, request: &Request) {
+        self.offer(publisher::direct(&self.record));
+        self.offer_preprint();
+        if let Some(mut item) = crate::structured::preprint(http, &self.record).await {
+            self.offer(std::mem::take(&mut item.links));
+            self.preprint = Some(item);
+        }
+        self.markup(http).await;
+        if !self.has_xml() {
+            if let Some(id) = &self.record.pmcid {
+                self.offer(crate::structured::europe_pmc(http, id).await);
+                self.markup(http).await;
             }
-            Ok(false) => {
-                http.outcome("PDF identity unverified");
-                if self.pdf.is_none() {
-                    self.pdf = Some(Download::new(c, response, "unverified"));
+        }
+        if !self.has_xml()
+            || request.supplementary
+            || request.figures
+            || request.pdf == FetchMode::Always
+        {
+            self.pmc_version = supplements::pmc_version(http, &self.record).await;
+            if let (Some(pmcid), Some(version)) = (&self.record.pmcid, &self.pmc_version) {
+                // Prefer a versioned archive object to a PDF viewer or a preprint.
+                self.candidates
+                    .splice(..0, supplements::renditions(pmcid, version));
+                self.markup(http).await;
+            }
+        }
+        if self.structured.is_none()
+            || (request.latex == FetchMode::Always
+                && arxiv::identifier(&self.record, &self.candidates).is_none())
+        {
+            self.more(http).await;
+            self.markup(http).await;
+        }
+    }
+
+    fn emit_text(&mut self, downloads: &mut Vec<Download>, datasets: bool) -> (usize, usize) {
+        let Some((original, doc)) = self.structured.take() else {
+            return (0, 0);
+        };
+        if self.record.title.is_none() {
+            self.record.title = doc.title;
+        }
+        self.offer(doc.links);
+        if datasets {
+            self.offer(crate::pages::deposits_in_text(&doc.markdown));
+        }
+        let mut origin = original.origin.clone();
+        origin.kind = Kind::Markdown;
+        let converted = Response {
+            bytes: doc.markdown.into_bytes(),
+            content_type: "text/markdown".into(),
+            url: origin.url.clone(),
+        };
+        downloads.push(original);
+        downloads.push(Download::new(origin, converted, "derived"));
+        (doc.tables, doc.figures)
+    }
+
+    async fn optional_files(
+        &mut self,
+        http: &mut Session,
+        request: &Request,
+        downloads: &mut Vec<Download>,
+        warnings: &mut Vec<String>,
+    ) {
+        let media = request.supplementary || request.figures;
+        if !media && !request.datasets {
+            return;
+        }
+        // XML can omit publisher-only supplementary files (e.g. Nature ESM).
+        if let Some(doi) = &self.record.doi {
+            let url = format!("https://doi.org/{doi}");
+            if self.tried.insert((Kind::Html, url.clone())) {
+                if let Ok(page) = http.get("publisher", &url, "text/html", 6 * MIB).await {
+                    self.offer(publisher::discover(&page.bytes, &page.url, &self.record));
                 }
             }
-            Err(reason) => http.outcome(reason),
+        }
+        let mut files = if media {
+            supplements::discover(
+                http,
+                &self.record,
+                &self.candidates,
+                self.pmc_version.as_deref(),
+                self.preprint.as_ref(),
+            )
+            .await
+        } else {
+            Vec::new()
+        };
+        if request.supplementary {
+            supplements::listings(http, &self.record, &self.candidates, &mut files).await;
+            extras(http, Kind::Supplement, &files, downloads, warnings).await;
+        }
+        if request.datasets {
+            let links = datasets::discover(http, &self.record, &self.candidates).await;
+            extras(http, Kind::Dataset, &links, downloads, warnings).await;
+        }
+        if request.figures {
+            supplements::pmc_figures(http, &self.record, &self.candidates, &mut files).await;
+            extras(http, Kind::Figure, &files, downloads, warnings).await;
         }
     }
 
-    async fn find_pdf(&mut self, http: &mut Session) {
-        for _ in 0..12 {
-            if http.exhausted() || self.verified_pdf() {
+    async fn public_pdf(&mut self, http: &mut Session, ocr: bool) -> Option<PreparedPdf> {
+        let mut fallback = None;
+        // Exhaust the current candidates before querying the next provider.
+        enum Tier {
+            Known,
+            Secondary,
+            Core,
+            Archive,
+        }
+        for tier in [Tier::Known, Tier::Secondary, Tier::Core, Tier::Archive] {
+            match tier {
+                Tier::Known => (),
+                Tier::Secondary if self.expanded => continue,
+                Tier::Secondary => self.more(http).await,
+                Tier::Core => self.offer(locations::core(http, &self.record).await),
+                Tier::Archive => self.offer(archives::papers(http, &self.record).await),
+            }
+            for _ in 0..12 {
+                let (index, link, reply) = if let Some(found) = self.pending_pdf.take() {
+                    found
+                } else {
+                    if http.exhausted() {
+                        break;
+                    }
+                    let Some(c) = self.next(Kind::Pdf) else {
+                        break;
+                    };
+                    let Ok(response) = http
+                        .get(&c.source, &c.url, "application/pdf", 48 * MIB)
+                        .await
+                    else {
+                        continue;
+                    };
+                    (http.attempts.len() - 1, c, response)
+                };
+                let strict = matches!(
+                    link.source.as_str(),
+                    "core" | "ia_scholar" | "dspace_files" | "repository" | "osf" | "ssrn"
+                );
+                let attempt = &mut http.attempts[index];
+                match prepare_pdf(link, reply, &self.record, ocr).await {
+                    Ok(paper) if paper.verified() => {
+                        attempt.outcome = "verified PDF".into();
+                        return Some(paper);
+                    }
+                    Ok(paper) => {
+                        attempt.outcome = "PDF identity unverified".into();
+                        if !strict {
+                            fallback.get_or_insert(paper);
+                        }
+                    }
+                    Err(reason) => attempt.outcome = reason,
+                }
+            }
+            if http.exhausted() {
                 break;
             }
-            let Some(c) = self.next(Kind::Pdf) else { break };
-            let Ok(response) = http
-                .get(&c.source, &c.url, "application/pdf", 48 * MIB)
-                .await
-            else {
-                continue;
-            };
-            self.consider_pdf(http, c, response);
         }
+        fallback
     }
 }
 
@@ -287,90 +466,66 @@ where
     } else {
         None
     };
-    let (candidates, crossref) = resolve::resolve(http, &mut record).await;
-    let direct = publisher::direct(&record);
+    let (mut candidates, crossref) = resolve::resolve(http, &mut record).await;
+    crate::structured::elife(http, &record, &mut candidates).await;
     let mut search = Search {
         record,
-        candidates,
-        tried: HashSet::new(),
-        structured: None,
-        pdf: None,
         pdf_mode: request.pdf,
+        ..Default::default()
     };
-    search.offer(direct);
-    let mut preprint = crate::structured::preprint(http, &search.record).await;
-    if let Some(preprint) = &mut preprint {
-        search.offer(std::mem::take(&mut preprint.links));
-    }
-    search.markup(http).await;
-    let want_media = request.supplementary || request.figures;
-    let mut pmc_version = None;
-    if !search.has_xml() {
-        if let Some(pmcid) = &search.record.pmcid {
-            let links = crate::structured::europe_pmc(http, pmcid).await;
-            if !links.is_empty() {
-                search.offer(links);
-                search.markup(http).await;
-            }
-        }
-    }
-    if !search.has_xml() || want_media || request.pdf == PdfMode::Always {
-        pmc_version = supplements::pmc_version(http, &search.record).await;
-        if let (Some(pmcid), Some(version)) = (&search.record.pmcid, &pmc_version) {
-            // Prefer a versioned archive object to a PDF viewer or a preprint.
-            let mut archive = supplements::renditions(pmcid, version);
-            archive.append(&mut search.candidates);
-            search.candidates = archive;
-            search.markup(http).await;
-        }
-    }
-    let need_more = search.structured.is_none();
-    if need_more && !http.exhausted() {
-        let more = resolve::more(http, &search.record).await;
-        search.offer(more);
-        search.markup(http).await;
-    }
+    search.offer(candidates);
+    search.find_text(http, request).await;
     let mut downloads = Vec::new();
     let mut warnings = Vec::new();
-    let mut tables = 0;
-    let mut figures_referenced = 0;
-    if let Some((original, doc)) = search.structured.take() {
-        tables = doc.tables;
-        figures_referenced = doc.figures;
-        if search.record.title.is_none() {
-            search.record.title = doc.title;
+    let (tables, figures_referenced) = search.emit_text(&mut downloads, request.datasets);
+    if request.latex.wanted(downloads.is_empty()) {
+        if let Some(id) = arxiv::identifier(&search.record, &search.candidates) {
+            if let Some(file) = arxiv::source(http, &id).await {
+                downloads.push(file);
+                warnings.push("arXiv submission source, not a publisher copy. Do not execute or compile downloaded code.".into());
+            } else {
+                warnings.push("No usable LaTeX source for this arXiv submission.".into());
+            }
+        } else if request.latex == FetchMode::Always {
+            warnings.push("No unambiguous arXiv identifier found for this paper.".into());
         }
-        search.offer(doc.links);
-        if request.datasets {
-            search.offer(crate::pages::deposits_in_text(&doc.markdown));
-        }
-        let mut origin = original.origin.clone();
-        origin.kind = Kind::Markdown;
-        let converted = Response {
-            bytes: doc.markdown.into_bytes(),
-            content_type: "text/markdown".into(),
-            url: origin.url.clone(),
-        };
-        downloads.push(original);
-        downloads.push(Download::new(origin, converted, "derived"));
     }
-    if request.pdf == PdfMode::Always || (downloads.is_empty() && request.pdf == PdfMode::Fallback)
-    {
-        search.find_pdf(http).await;
-        if !need_more && !search.verified_pdf() && !http.exhausted() {
-            search.offer(resolve::more(http, &search.record).await);
-            search.find_pdf(http).await;
-        }
-        let mut paper = match search.pdf.take() {
-            Some(file) => prepare_pdf(file, &search.record, request.ocr, &mut warnings).await,
-            None => None,
-        };
+    let want_pdf = request.pdf.wanted(downloads.is_empty());
+    if want_pdf || request.supplementary {
+        search.offer(
+            dspace::discover(
+                http,
+                &search.record,
+                &search.candidates,
+                want_pdf,
+                request.supplementary,
+            )
+            .await,
+        );
+    }
+    if want_pdf || request.supplementary || request.datasets {
+        search.offer(
+            datasets::own_files(
+                http,
+                &search.record,
+                want_pdf,
+                request.datasets,
+                request.supplementary,
+            )
+            .await,
+        );
+    }
+    if want_pdf {
+        let mut paper = search.public_pdf(http, request.ocr).await;
         // Browser access is separate from the public crawler and opt-in per call.
         // Never hand the browser a link from provider metadata or a document.
         if let Some(route) =
             route.filter(|_| paper.as_ref().is_none_or(|p| !p.published_or_accepted()))
         {
-            let url = route.pdf.clone();
+            let url = route
+                .pdf
+                .clone()
+                .unwrap_or_else(|| format!("https://doi.org/{}", route.doi));
             let candidate = match library(route).await {
                 Ok(bytes) => {
                     library_copy(bytes, &url, &search.record, request.ocr, &mut warnings).await
@@ -394,7 +549,7 @@ where
         }
         if let Some(paper) = paper {
             if request.datasets && paper.file.verification == "verified" {
-                if let Some(pages) = &paper.pages {
+                if let Ok(pages) = &paper.pages {
                     search.offer(crate::pages::deposits(pages));
                 }
             }
@@ -412,48 +567,9 @@ where
         crossref.as_ref(),
         &mut warnings,
     );
-    // Landing-page-only material (notably Nature ESM) must still be discoverable
-    // when an archive already supplied the XML and no HTML was needed.
-    if want_media || request.datasets {
-        if let Some(doi) = &search.record.doi {
-            let url = format!("https://doi.org/{doi}");
-            if search.tried.insert(url.clone()) {
-                if let Ok(page) = http.get("publisher", &url, "text/html", 6 * MIB).await {
-                    search.offer(publisher::discover(&page.bytes, &page.url, &search.record));
-                }
-            }
-        }
-    }
-    let mut media = if want_media {
-        supplements::discover(
-            http,
-            &search.record,
-            &search.candidates,
-            pmc_version.as_deref(),
-            preprint.as_ref(),
-        )
-        .await
-    } else {
-        Vec::new()
-    };
-    if request.supplementary {
-        supplements::related(http, &search.record, &mut media).await;
-        extras(
-            http,
-            Kind::Supplement,
-            &media,
-            &mut downloads,
-            &mut warnings,
-        )
+    search
+        .optional_files(http, request, &mut downloads, &mut warnings)
         .await;
-    }
-    if request.datasets {
-        let links = datasets::discover(http, &search.record, &search.candidates).await;
-        extras(http, Kind::Dataset, &links, &mut downloads, &mut warnings).await;
-    }
-    if request.figures {
-        extras(http, Kind::Figure, &media, &mut downloads, &mut warnings).await;
-    }
     if http.exhausted() {
         warnings.push("Request, time or transfer limit reached. Results may be incomplete.".into());
     }
@@ -538,12 +654,16 @@ fn derived_json(
 
 struct PreparedPdf {
     file: Download,
-    pages: Option<crate::Pages>,
+    pages: Result<crate::Pages, String>,
 }
 
 impl PreparedPdf {
-    fn published_or_accepted(&self) -> bool {
+    fn verified(&self) -> bool {
         self.file.verification == "verified"
+    }
+
+    fn published_or_accepted(&self) -> bool {
+        self.verified()
             && !matches!(
                 self.file.origin.version.as_deref(),
                 Some("submittedVersion" | "sm")
@@ -564,46 +684,45 @@ impl PreparedPdf {
         }
         let mut origin = self.file.origin.clone();
         downloads.push(self.file);
-        if let Some(pages) = self.pages {
-            pages.describe(warnings);
-            origin.kind = Kind::Pages;
-            if let Some(file) = derived_json(origin, &pages, warnings) {
-                downloads.push(file);
+        let pages = match self.pages {
+            Ok(pages) => pages,
+            Err(reason) => {
+                warnings.push(reason);
+                return;
             }
+        };
+        pages.describe(warnings);
+        origin.kind = Kind::Pages;
+        if let Some(file) = derived_json(origin, &pages, warnings) {
+            downloads.push(file);
         }
     }
 }
 
 async fn prepare_pdf(
-    mut file: Download,
+    mut origin: Candidate,
+    response: Response,
     record: &Record,
     ocr: bool,
-    warnings: &mut Vec<String>,
-) -> Option<PreparedPdf> {
-    let pages = match crate::pages::read(&file.bytes, ocr).await {
-        Ok(pages) => Some(pages),
-        Err(reason) => {
-            warnings.push(reason);
-            None
-        }
-    };
-    // A native first-page read can recover ligatures and encoded fonts.
-    // OCR is never an identity signal.
-    if let Some(first) = pages
-        .as_ref()
-        .and_then(|p| p.pages.first())
-        .filter(|p| !p.ocr)
-    {
-        match pdf::check_front(&first.text, "", record) {
-            Ok(true) => file.verification = "verified",
-            Ok(false) => (),
-            Err(reason) => {
-                warnings.push(reason);
-                return None;
-            }
-        }
+) -> Result<PreparedPdf, String> {
+    if !arxiv::check_redirect(&mut origin, &response.url, record) {
+        return Err("Mismatched arXiv location".into());
     }
-    Some(PreparedPdf { file, pages })
+    pdf::integrity(&response.bytes, record)?;
+    let pages = crate::pages::read(&response.bytes, ocr).await;
+    // PDF content streams are often encoded or out of reading order. Prefer
+    // the actual first page. Never use OCR to confirm or reject an identity.
+    let verified = match &pages {
+        Ok(p) => pdf::check_pages(p, record)?,
+        Err(_) => false,
+    };
+    let verified = verified || pdf::quick_identity(&response.bytes, record)?;
+    let file = Download::new(
+        origin,
+        response,
+        if verified { "verified" } else { "unverified" },
+    );
+    Ok(PreparedPdf { file, pages })
 }
 
 async fn library_copy(
@@ -613,23 +732,16 @@ async fn library_copy(
     ocr: bool,
     warnings: &mut Vec<String>,
 ) -> Option<PreparedPdf> {
-    let origin = Candidate::new(Kind::Pdf, "institution", url);
     if bytes.len() <= 48 * MIB {
-        if let Ok(verified) = pdf::verify(&bytes, record) {
-            let response = Response {
-                bytes,
-                url: url.into(),
-                content_type: "application/pdf".into(),
-            };
-            let file = Download::new(
-                origin,
-                response,
-                if verified { "verified" } else { "unverified" },
-            );
-            if let Some(paper) = prepare_pdf(file, record, ocr, warnings).await {
-                if paper.file.verification == "verified" {
-                    return Some(paper);
-                }
+        let origin = Candidate::new(Kind::Pdf, "institution", url);
+        let response = Response {
+            bytes,
+            url: url.into(),
+            content_type: "application/pdf".into(),
+        };
+        if let Ok(paper) = prepare_pdf(origin, response, record, ocr).await {
+            if paper.verified() {
+                return Some(paper);
             }
         }
     }
@@ -667,7 +779,9 @@ async fn extras(
             failed.insert(key);
             continue;
         };
-        if !supplements::acceptable(&response.bytes, &response.content_type) {
+        if !supplements::acceptable(&response.bytes, &response.content_type)
+            || (kind == Kind::Figure && !supplements::image(&response.bytes))
+        {
             http.outcome("Not a usable file");
             failed.insert(key);
             continue;

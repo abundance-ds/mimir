@@ -458,10 +458,14 @@ async fn cli_discovers_and_calls_paper_fetch() {
         "paper.fetch",
         "paper_fetch",
         "Fetch a paper.",
-        json!({"type":"object", "required":["identifier"], "properties":{"identifier":{"type":"string"}}}),
+        json!({"type":"object","required":["identifier"],"properties":{
+            "identifier":{"type":"string"},"latex":{"enum":["fallback","always","never"]},"part":{"type":"string"}
+        }}),
         ToolSource::Native,
         |_context: ToolCallContext, input: Value| async move {
             assert_eq!(input["identifier"], "10.1234/traffic");
+            assert_eq!(input["latex"], "always");
+            assert_eq!(input["part"], "outline");
             Ok(ToolResult::new(json!({"status":"available","primaryPath":"/cache/paper.md"})))
         },
     ).unwrap();
@@ -474,7 +478,11 @@ async fn cli_discovers_and_calls_paper_fetch() {
     assert!(stdout_of(&listing).contains("paper_fetch identifier"));
     let call = run_mimir(
         &server.mcp_url(),
-        &["call", "paper_fetch", r#"{"identifier":"10.1234/traffic"}"#],
+        &[
+            "call",
+            "paper_fetch",
+            r#"{"identifier":"10.1234/traffic","latex":"always","part":"outline"}"#,
+        ],
     )
     .await
     .unwrap();

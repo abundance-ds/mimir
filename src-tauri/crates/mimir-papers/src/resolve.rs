@@ -1,3 +1,4 @@
+use dom_query::Document as HtmlDocument;
 use serde_json::Value;
 use url::Url;
 
@@ -6,7 +7,11 @@ use crate::http::Session;
 
 const EPMC: &str = "https://www.ebi.ac.uk/europepmc/webservices/rest";
 const IDCONV: &str = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/";
+const NCBI_EFETCH: &str = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi";
+const PUBMED: &str = "https://pubmed.ncbi.nlm.nih.gov";
 const MAX_CANDIDATES: usize = 128;
+const MAX_PUBMED_XML: usize = 4 * 1024 * 1024;
+const MAX_PUBMED_HTML: usize = 2 * 1024 * 1024;
 const MAX_URL: usize = 4096;
 const MAX_TITLE: usize = 4096;
 const MAX_METADATA: usize = 1024;
@@ -208,6 +213,14 @@ pub(crate) async fn resolve(
         }
     }
 
+    // Do not request a second abstract or publisher page when both
+    // bibliographic identity and the PMC article are already known.
+    if record.pmcid.is_none() || record.doi.is_none() {
+        if let Some(pmid) = record.pmid.clone() {
+            resolve_pubmed(http, record, &pmid, &mut candidates).await;
+        }
+    }
+
     if let Some(pmcid) = record.pmcid.as_deref() {
         let numeric = pmcid.trim_start_matches("PMC");
         add_candidate(
@@ -257,6 +270,9 @@ pub(crate) async fn resolve(
             if let Some(work) = payload.get("message").filter(|v| matches_doi(v, &doi)) {
                 merge_crossref(record, work);
                 add_crossref_links(&mut candidates, work);
+                if doi.starts_with("10.1016/") {
+                    candidates.extend(crate::locations::elsevier(work));
+                }
                 crossref = Some(payload["message"].take());
             }
         }
@@ -303,7 +319,7 @@ pub(crate) async fn resolve(
 }
 
 pub(crate) async fn more(http: &mut Session, record: &Record) -> Vec<Candidate> {
-    let mut out = Vec::new();
+    let mut out = crate::locations::unpaywall(http, record).await;
     let Some(doi) = record.doi.as_deref() else {
         return out;
     };
@@ -324,6 +340,9 @@ pub(crate) async fn more(http: &mut Session, record: &Record) -> Vec<Candidate> 
                 .and_then(Value::as_str)
                 .is_some_and(|value| matches_doi_string(value, doi))
         {
+            if let Some(id)=payload.pointer("/externalIds/ArXiv").and_then(Value::as_str).filter(|s|crate::arxiv::valid_id(s)) {
+                add_candidate(&mut out,Candidate::new(Kind::Pdf,"semantic-scholar",format!("https://arxiv.org/pdf/{id}")));
+            }
             if let Some(url) = payload.pointer("/openAccessPdf/url").and_then(Value::as_str) {
                 add_candidate(&mut out, Candidate::new(Kind::Pdf, "semantic-scholar", url));
             }
@@ -368,6 +387,326 @@ pub(crate) async fn more(http: &mut Session, record: &Record) -> Vec<Candidate> 
     order_candidates(out)
 }
 
+async fn resolve_pubmed(
+    http: &mut Session,
+    record: &mut Record,
+    pmid: &str,
+    candidates: &mut Vec<Candidate>,
+) {
+    let efetch_url = format!(
+        "{NCBI_EFETCH}?db=pubmed&id={}&retmode=xml",
+        crate::encode(pmid)
+    );
+    if let Ok(response) = http
+        .get(
+            "ncbi-pubmed",
+            &efetch_url,
+            "application/xml,text/xml;q=0.9,*/*;q=0.1",
+            MAX_PUBMED_XML,
+        )
+        .await
+    {
+        if let Some(identity) = pubmed_identity(&response.bytes, pmid) {
+            let doi_matches = record.doi.as_deref().is_none_or(|doi| {
+                identity.dois.iter().any(|candidate| candidate == doi) || identity.dois.is_empty()
+            });
+            if doi_matches {
+                merge_pubmed(record, identity);
+            }
+        }
+    }
+
+    let page_url = format!("{PUBMED}/{pmid}/");
+    if let Ok(response) = http
+        .get(
+            "pubmed",
+            &page_url,
+            "text/html,application/xhtml+xml",
+            MAX_PUBMED_HTML,
+        )
+        .await
+    {
+        add_pubmed_links(candidates, &response.bytes, &page_url, record, pmid);
+    }
+}
+
+#[derive(Default)]
+struct PubmedIdentity {
+    dois: Vec<String>,
+    pmcids: Vec<String>,
+    title: Option<String>,
+    year: Option<String>,
+}
+
+fn pubmed_identity(bytes: &[u8], requested_pmid: &str) -> Option<PubmedIdentity> {
+    if bytes.is_empty() || bytes.len() > MAX_PUBMED_XML {
+        return None;
+    }
+    let doc = crate::jats::read_xml(bytes).ok()?;
+    // A reference can also have a PMID and an ArticleIdList. Only accept
+    // direct children in the record whose primary PMID matches the request.
+    let (article, citation) = doc
+        .root_element()
+        .children()
+        .filter(|n| matches!(n.tag_name().name(), "PubmedArticle" | "PubmedBookArticle"))
+        .find_map(|article| {
+            let citation = article
+                .children()
+                .find(|n| matches!(n.tag_name().name(), "MedlineCitation" | "BookDocument"))?;
+            citation
+                .children()
+                .any(|n| n.has_tag_name("PMID") && n.text().map(str::trim) == Some(requested_pmid))
+                .then_some((article, citation))
+        })?;
+    let mut identity = PubmedIdentity::default();
+    let ids = article
+        .children()
+        .filter(|n| matches!(n.tag_name().name(), "PubmedData" | "PubmedBookData"))
+        .flat_map(|n| n.children())
+        .filter(|n| n.has_tag_name("ArticleIdList"))
+        .flat_map(|n| n.children())
+        .filter(|n| n.has_tag_name("ArticleId"));
+    for id in ids {
+        let Some(value) = id.text().map(str::trim) else {
+            continue;
+        };
+        match id
+            .attribute("IdType")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "doi" => {
+                if let Some(doi) = canonical_doi(value) {
+                    push_unique(&mut identity.dois, doi);
+                }
+            }
+            "pmc" | "pmcid" => {
+                if let Some(pmcid) = pmcid_record(value).ok().and_then(|r| r.pmcid) {
+                    push_unique(&mut identity.pmcids, pmcid);
+                }
+            }
+            _ => (),
+        }
+    }
+    let body = citation
+        .children()
+        .find(|n| n.has_tag_name("Article"))
+        .unwrap_or(citation);
+    for id in body.children().filter(|n| {
+        n.has_tag_name("ELocationID")
+            && n.attribute("EIdType")
+                .is_some_and(|s| s.eq_ignore_ascii_case("doi"))
+            && !n
+                .attribute("ValidYN")
+                .is_some_and(|s| s.eq_ignore_ascii_case("N"))
+    }) {
+        if let Some(doi) = id.text().and_then(canonical_doi) {
+            push_unique(&mut identity.dois, doi);
+        }
+    }
+    if let Some(title) = body.children().find(|n| n.has_tag_name("ArticleTitle")) {
+        let title = title
+            .descendants()
+            .filter(|n| n.is_text())
+            .filter_map(|n| n.text())
+            .collect::<String>();
+        identity.title = bounded_text(&title, MAX_TITLE);
+    }
+    identity.year = body
+        .descendants()
+        .find(|n| n.has_tag_name("Year"))
+        .and_then(|n| n.text())
+        .and_then(|s| bounded_text(s, MAX_METADATA));
+    Some(identity)
+}
+
+fn merge_pubmed(record: &mut Record, identity: PubmedIdentity) {
+    if let [doi] = identity.dois.as_slice() {
+        record.doi.get_or_insert_with(|| doi.clone());
+    }
+    if let [pmcid] = identity.pmcids.as_slice() {
+        record.pmcid.get_or_insert_with(|| pmcid.clone());
+    }
+    if record.title.is_none() {
+        record.title = identity.title;
+    }
+    if record.year.is_none() {
+        record.year = identity.year;
+    }
+}
+
+fn add_pubmed_links(
+    out: &mut Vec<Candidate>,
+    bytes: &[u8],
+    base: &str,
+    record: &mut Record,
+    requested_pmid: &str,
+) {
+    if bytes.is_empty() || bytes.len() > MAX_PUBMED_HTML {
+        return;
+    }
+    let source = String::from_utf8_lossy(bytes);
+    let dom = HtmlDocument::from(source.as_ref());
+    let mut page_pmid = None;
+    let mut page_doi = None;
+    let mut pdf_urls = Vec::new();
+    for node in dom.select("meta").nodes() {
+        let Some(name) = node.attr("name").or_else(|| node.attr("property")) else {
+            continue;
+        };
+        let Some(content) = node.attr("content") else {
+            continue;
+        };
+        match name.to_string().to_ascii_lowercase().as_str() {
+            "citation_pmid" => page_pmid = Some(content.to_string()),
+            "citation_doi" => page_doi = canonical_doi(content.as_ref()),
+            "citation_pdf_url" => pdf_urls.extend(join_public_url(base, &content)),
+            _ => {}
+        }
+    }
+    if page_pmid.as_deref() != Some(requested_pmid)
+        || page_doi.as_deref().is_some_and(|doi| {
+            record
+                .doi
+                .as_deref()
+                .is_some_and(|expected| doi != expected)
+        })
+    {
+        return;
+    }
+    if record.doi.is_none() {
+        record.doi = page_doi;
+    }
+    for url in pdf_urls {
+        let mut candidate = Candidate::new(Kind::Pdf, "pubmed", url);
+        candidate.label = Some("PubMed full text".into());
+        add_candidate(out, candidate);
+    }
+    for node in dom.select("a").nodes() {
+        let Some(raw) = node.attr("href") else {
+            continue;
+        };
+        let Some(url) = join_public_url(base, raw.as_ref()) else {
+            continue;
+        };
+        let context = pubmed_node_context(node);
+        if context.contains("reference") || context.contains("citation") {
+            continue;
+        }
+        if is_escholarship_item(&url) {
+            add_escholarship_candidates(out, &url);
+        } else if pubmed_outbound_url(&url, &context) {
+            let mut candidate = Candidate::new(kind_for_url(&url), "pubmed-outbound", url);
+            candidate.label = Some("PubMed outbound link".into());
+            add_candidate(out, candidate);
+        }
+    }
+}
+
+fn join_public_url(base: &str, raw: &str) -> Option<String> {
+    let url = Url::parse(raw.trim())
+        .ok()
+        .or_else(|| Url::parse(base).ok()?.join(raw.trim()).ok())?;
+    public_input(url.as_str()).map(Into::into)
+}
+
+fn pubmed_node_context(node: &dom_query::NodeRef<'_>) -> String {
+    let mut context = node.text().to_string().to_ascii_lowercase();
+    for key in ["id", "class", "aria-label", "title", "rel"] {
+        if let Some(value) = node.attr(key) {
+            context.push(' ');
+            context.push_str(&value.to_string().to_ascii_lowercase());
+        }
+    }
+    for ancestor in node.ancestors(Some(6)) {
+        for key in ["id", "class"] {
+            if let Some(value) = ancestor.attr(key) {
+                context.push(' ');
+                context.push_str(&value.to_string().to_ascii_lowercase());
+            }
+        }
+    }
+    context
+}
+
+fn is_escholarship_item(url: &str) -> bool {
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    parsed
+        .domain()
+        .is_some_and(|host| host.eq_ignore_ascii_case("escholarship.org"))
+        && parsed.path().starts_with("/uc/item/")
+        && parsed.path().strip_prefix("/uc/item/").is_some_and(|id| {
+            !id.is_empty() && id.chars().all(|value| value.is_ascii_alphanumeric())
+        })
+}
+
+fn add_escholarship_candidates(out: &mut Vec<Candidate>, item_url: &str) {
+    let Ok(parsed) = Url::parse(item_url) else {
+        return;
+    };
+    let Some(item_id) = parsed.path().strip_prefix("/uc/item/") else {
+        return;
+    };
+    add_candidate(out, Candidate::new(Kind::Html, "escholarship", item_url));
+    add_candidate(
+        out,
+        Candidate::new(
+            Kind::Pdf,
+            "escholarship",
+            format!("https://escholarship.org/content/qt{item_id}/qt{item_id}.pdf"),
+        ),
+    );
+}
+
+fn pubmed_outbound_url(url: &str, context: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if context.contains("reference") || context.contains("citation") {
+        return false;
+    }
+    let host = Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.domain().map(str::to_owned));
+    let known_provider = [
+        "springer.com",
+        "wiley.com",
+        "tandfonline.com",
+        "sagepub.com",
+        "sciencedirect.com",
+        "nature.com",
+        "oup.com",
+        "plos.org",
+        "frontiersin.org",
+        "mdpi.com",
+        "bmj.com",
+        "jamanetwork.com",
+        "liebertpub.com",
+        "acs.org",
+        "cambridge.org",
+        "elsevier.com",
+    ]
+    .iter()
+    .any(|provider| {
+        host.as_deref()
+            .is_some_and(|value| value == *provider || value.ends_with(&format!(".{provider}")))
+    });
+    known_provider
+        || context.contains("full text")
+        || context.contains("fulltext")
+        || context.contains("pdf")
+        || lower.contains("/doi/full")
+        || lower.contains("/doi/pdf")
+        || lower.ends_with(".pdf")
+}
+
+fn push_unique(values: &mut Vec<String>, value: String) {
+    if !values.iter().any(|existing| existing == &value) {
+        values.push(value);
+    }
+}
+
 fn first_epmc_result<'a>(payload: &'a Value, record: &Record) -> Option<&'a Value> {
     payload
         .pointer("/resultList/result")
@@ -394,9 +733,16 @@ fn matches_epmc_record(value: &Value, record: &Record) -> bool {
             .and_then(Value::as_str)
             .is_some_and(|candidate| candidate.eq_ignore_ascii_case(pmcid))
     });
+    let source_matches = record.pmid.as_deref().is_none_or(|_| {
+        value
+            .get("source")
+            .and_then(Value::as_str)
+            .is_none_or(|source| source.eq_ignore_ascii_case("MED"))
+    });
     doi_matches
         && pmid_matches
         && pmcid_matches
+        && source_matches
         && (record.doi.is_some() || record.pmid.is_some() || record.pmcid.is_some())
 }
 
@@ -667,7 +1013,7 @@ fn canonical_doi(value: &str) -> Option<String> {
     }
 }
 
-fn matches_doi(value: &Value, doi: &str) -> bool {
+pub(super) fn matches_doi(value: &Value, doi: &str) -> bool {
     item_doi(value).is_some_and(|candidate| matches_doi_string(candidate, doi))
 }
 
@@ -678,25 +1024,19 @@ fn matches_doi_string(candidate: &str, requested: &str) -> bool {
 }
 
 fn same_idconv_record(value: &Value, record: &Record) -> bool {
-    let requested = value.get("requested-id").and_then(value_string);
-    // The echoed request is useful only when the corresponding field
-    // is absent. Never let it override an explicitly conflicting identity.
     if let Some(doi) = &record.doi {
-        value
+        return value
             .get("doi")
             .and_then(Value::as_str)
-            .or(requested.as_deref())
-            .is_some_and(|candidate| matches_doi_string(candidate, doi))
-    } else if let Some(pmid) = &record.pmid {
-        value
+            .is_some_and(|candidate| matches_doi_string(candidate, doi));
+    }
+    if let Some(pmid) = &record.pmid {
+        return value
             .get("pmid")
             .and_then(value_string)
-            .or(requested)
-            .as_ref()
-            == Some(pmid)
-    } else {
-        false
+            .is_some_and(|candidate| candidate == *pmid);
     }
+    false
 }
 
 fn is_datacite_doi(doi: &str) -> bool {
@@ -714,7 +1054,7 @@ fn is_datacite_doi(doi: &str) -> bool {
     .any(|prefix| doi.starts_with(prefix))
 }
 
-fn kind_for_url(url: &str) -> Kind {
+pub(super) fn kind_for_url(url: &str) -> Kind {
     let lower = url.to_ascii_lowercase();
     if lower.contains(".xml") || lower.contains("fulltextxml") || lower.contains("efetch") {
         Kind::Xml
@@ -725,7 +1065,7 @@ fn kind_for_url(url: &str) -> Kind {
     }
 }
 
-fn normalize_url(raw: &str) -> Option<String> {
+pub(super) fn public_input(raw: &str) -> Option<Url> {
     if raw.len() > MAX_URL || raw.chars().any(char::is_control) {
         return None;
     }
@@ -743,36 +1083,39 @@ fn normalize_url(raw: &str) -> Option<String> {
     }
     url.set_fragment(None);
     crate::http::check(&url).ok()?;
-    let normalized = url.to_string();
-    (normalized.len() <= MAX_URL).then_some(normalized)
+    (!url.query_pairs().any(|(key, _)| {
+        matches!(
+            key.to_ascii_lowercase().as_str(),
+            "key" | "api_key" | "apikey" | "access_token" | "token"
+        )
+    }))
+    .then_some(url)
 }
 
-fn add_candidate(out: &mut Vec<Candidate>, mut candidate: Candidate) {
-    let Some(url) = normalize_url(&candidate.url) else {
+pub(super) fn add_candidate(out: &mut Vec<Candidate>, mut candidate: Candidate) {
+    let Some(url) = public_input(&candidate.url) else {
         return;
     };
-    candidate.url = url;
+    candidate.url = url.into();
     if candidate.source.len() > MAX_METADATA {
         return;
     }
-    candidate.version = candidate
-        .version
-        .as_deref()
-        .and_then(|value| bounded_text(value, MAX_METADATA));
-    candidate.license = candidate
-        .license
-        .as_deref()
-        .and_then(|value| bounded_text(value, MAX_METADATA));
-    candidate.label = candidate
-        .label
-        .as_deref()
-        .and_then(|value| bounded_text(value, MAX_METADATA));
+    for value in [
+        &mut candidate.version,
+        &mut candidate.license,
+        &mut candidate.label,
+    ] {
+        *value = value.as_deref().and_then(|s| bounded_text(s, MAX_METADATA));
+    }
     if let Some(previous) = out.iter_mut().find(|item| item.url == candidate.url) {
         if previous.version.is_none() {
             previous.version = candidate.version;
         }
         if previous.license.is_none() {
             previous.license = candidate.license;
+        }
+        if previous.label.is_none() {
+            previous.label = candidate.label;
         }
     } else if out.len() < MAX_CANDIDATES {
         out.push(candidate);
@@ -799,17 +1142,23 @@ fn order_candidates(mut values: Vec<Candidate>) -> Vec<Candidate> {
 }
 
 fn add_crossref_links(out: &mut Vec<Candidate>, value: &Value) {
-    let license = value
+    if let Some(url) = value
+        .pointer("/resource/primary/URL")
+        .and_then(Value::as_str)
+    {
+        let mut candidate = Candidate::new(Kind::Html, "crossref", url);
+        candidate.label = Some("Crossref primary landing page".into());
+        add_candidate(out, candidate);
+    }
+    let licenses = value
         .get("license")
         .and_then(Value::as_array)
-        .and_then(|items| items.first())
-        .and_then(|item| item.get("URL"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let license_status = license.as_deref().unwrap_or_default().to_ascii_lowercase();
-    let license_is_closed = ["subscription", "restricted", "closed", "paywall"]
-        .iter()
-        .any(|word| license_status.contains(word));
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item.get("URL").and_then(Value::as_str))
+        .collect::<Vec<_>>();
+    let license = licenses.first().map(|value| (*value).to_owned());
+    let license_is_closed = licenses.iter().any(|value| is_closed_status(value));
     for link in value
         .get("link")
         .and_then(Value::as_array)
@@ -825,11 +1174,7 @@ fn add_crossref_links(out: &mut Vec<Candidate>, value: &Value) {
             .collect::<Vec<_>>()
             .join(" ")
             .to_ascii_lowercase();
-        if license_is_closed
-            || ["subscription", "restricted", "closed", "paywall"]
-                .iter()
-                .any(|word| status.contains(word))
-        {
+        if license_is_closed || is_closed_status(&status) {
             continue;
         }
         let mut candidate = Candidate::new(
@@ -845,6 +1190,13 @@ fn add_crossref_links(out: &mut Vec<Candidate>, value: &Value) {
             .and_then(Value::as_str)
             .map(str::to_owned);
         candidate.license = license.clone();
+        if candidate
+            .version
+            .as_deref()
+            .is_some_and(is_preprint_version)
+        {
+            candidate.label = Some("Preprint".into());
+        }
         add_candidate(out, candidate);
     }
 }
@@ -864,43 +1216,72 @@ fn add_openalex_links(out: &mut Vec<Candidate>, value: &Value) {
     let work_is_oa = value
         .pointer("/open_access/is_oa")
         .and_then(Value::as_bool)
-        .unwrap_or(true);
-    if !work_is_oa {
-        return;
+        .unwrap_or(false);
+    let mut locations = Vec::new();
+    if let Some(location) = value.get("primary_location") {
+        locations.push((location, work_is_oa));
     }
-    for location in value
-        .get("locations")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    if let Some(location) = value.get("best_oa_location") {
+        locations.push((location, true));
+    }
+    if let Some(items) = value.get("locations").and_then(Value::as_array) {
+        locations.extend(items.iter().map(|location| (location, false)));
+    }
+    for (location, inferred_oa) in locations {
         if !location
             .get("is_oa")
             .and_then(Value::as_bool)
-            .unwrap_or(false)
+            .unwrap_or(inferred_oa)
         {
             continue;
         }
-        let mut urls = Vec::new();
-        if let Some(url) = location.get("pdf_url").and_then(Value::as_str) {
-            urls.push((Kind::Pdf, url));
+        if location
+            .get("license")
+            .and_then(Value::as_str)
+            .is_some_and(is_closed_status)
+        {
+            continue;
         }
-        if let Some(url) = location.get("landing_page_url").and_then(Value::as_str) {
-            urls.push((Kind::Html, url));
-        }
-        for (kind, url) in urls {
+        let version = location
+            .get("version")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let license = location
+            .get("license")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let label = version
+            .as_deref()
+            .filter(|value| is_preprint_version(value))
+            .map(|_| "Preprint".into());
+        for (kind, url) in [
+            (
+                Kind::Html,
+                location.get("landing_page_url").and_then(Value::as_str),
+            ),
+            (Kind::Pdf, location.get("pdf_url").and_then(Value::as_str)),
+        ] {
+            let Some(url) = url else { continue };
             let mut candidate = Candidate::new(kind, "openalex", url);
-            candidate.version = location
-                .get("version")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            candidate.license = location
-                .get("license")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
+            candidate.version = version.clone();
+            candidate.license = license.clone();
+            candidate.label = label.clone();
             add_candidate(out, candidate);
         }
     }
+}
+
+fn is_closed_status(value: &str) -> bool {
+    ["closed", "restricted", "subscription", "paywall"]
+        .iter()
+        .any(|word| value.to_ascii_lowercase().contains(word))
+}
+
+fn is_preprint_version(value: &str) -> bool {
+    matches!(
+        value.to_ascii_lowercase().as_str(),
+        "submittedversion" | "sm" | "preprint"
+    )
 }
 
 #[cfg(test)]
@@ -1011,6 +1392,95 @@ mod tests {
         let record = parse_identifier("10.1234/abc").unwrap();
         let reply = serde_json::json!({"requested-id":"10.1234/abc","doi":"10.1234/other","pmcid":"PMC1000"});
         assert!(!same_idconv_record(&reply, &record));
+    }
+
+    #[test]
+    fn pubmed_identity_is_exact_and_ignores_reference_dois() {
+        let xml = br#"<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123</PMID><Article><ArticleTitle>Clinical &amp; report</ArticleTitle><ELocationID EIdType="doi">10.1000/actual</ELocationID></Article></MedlineCitation><PubmedData><ArticleIdList><ArticleId IdType="doi">10.1000/actual</ArticleId><ArticleId IdType="pmc">PMC1234</ArticleId></ArticleIdList><ReferenceList><Reference><ArticleIdList><ArticleId IdType="doi">10.1000/cited</ArticleId></ArticleIdList></Reference></ReferenceList></PubmedData></PubmedArticle></PubmedArticleSet>"#;
+        let identity = pubmed_identity(xml, "123").unwrap();
+        assert_eq!(identity.dois, vec!["10.1000/actual"]);
+        assert_eq!(identity.pmcids, vec!["PMC1234"]);
+        assert!(pubmed_identity(xml, "999").is_none());
+        let dtd = br#"<!DOCTYPE PubmedArticleSet SYSTEM "https://example.org/never-read.dtd">"#;
+        assert!(pubmed_identity(&[dtd.as_slice(), xml].concat(), "123").is_some());
+        let cited=br#"<PubmedArticleSet><PubmedArticle><MedlineCitation><Other><PMID>123</PMID></Other></MedlineCitation></PubmedArticle></PubmedArticleSet>"#;
+        assert!(pubmed_identity(cited, "123").is_none());
+    }
+
+    #[test]
+    fn pubmed_page_extracts_entity_decoded_own_and_escholarship_links() {
+        let html = br#"<html><head>
+            <meta name="citation_pmid" content="123">
+            <meta name="citation_doi" content="10.1000/actual">
+            <meta name="citation_pdf_url" content="https://publisher.example/paper.pdf?a=1&amp;b=2">
+        </head><body>
+            <a href="https://escholarship.org/uc/item/ab12cd">full text</a>
+            <div class="references"><a href="https://cited.example/cited.pdf">cited PDF</a></div>
+        </body></html>"#;
+        let mut record = parse_identifier("PMID:123").unwrap();
+        let mut candidates = Vec::new();
+        add_pubmed_links(
+            &mut candidates,
+            html,
+            "https://pubmed.ncbi.nlm.nih.gov/123/",
+            &mut record,
+            "123",
+        );
+        assert_eq!(record.doi.as_deref(), Some("10.1000/actual"));
+        assert!(candidates
+            .iter()
+            .any(|candidate| candidate.url == "https://publisher.example/paper.pdf?a=1&b=2"));
+        assert!(candidates
+            .iter()
+            .any(|candidate| candidate.url
+                == "https://escholarship.org/content/qtab12cd/qtab12cd.pdf"));
+        assert!(!candidates
+            .iter()
+            .any(|candidate| candidate.url.contains("cited")));
+    }
+
+    #[test]
+    fn openalex_primary_and_oa_alternatives_are_ordered_and_safe() {
+        let payload = serde_json::json!({
+            "open_access": {"is_oa": true},
+            "primary_location": {"landing_page_url": "https://repo.example/published", "pdf_url": "https://repo.example/published.pdf", "version": "publishedVersion", "is_oa": true},
+            "locations": [
+                {"landing_page_url": "https://repo.example/preprint", "pdf_url": "https://repo.example/preprint.pdf", "version": "submittedVersion", "is_oa": true},
+                {"landing_page_url": "https://closed.example/article", "pdf_url": "https://api.openalex.org/file.pdf?api_key=secret", "is_oa": false}
+            ]
+        });
+        let mut candidates = Vec::new();
+        add_openalex_links(&mut candidates, &payload);
+        let candidates = order_candidates(candidates);
+        assert_eq!(candidates[0].url, "https://repo.example/published");
+        assert_eq!(candidates[1].url, "https://repo.example/preprint");
+        assert_eq!(candidates[1].label.as_deref(), Some("Preprint"));
+        assert!(!candidates
+            .iter()
+            .any(|candidate| candidate.url.contains("secret")));
+        assert!(!candidates
+            .iter()
+            .any(|candidate| candidate.url.contains("closed.example")));
+    }
+
+    #[test]
+    fn crossref_primary_landing_is_kept_but_closed_links_are_not() {
+        let mut candidates = Vec::new();
+        add_crossref_links(
+            &mut candidates,
+            &serde_json::json!({
+                "resource": {"primary": {"URL": "https://publisher.example/article"}},
+                "link": [
+                    {"URL": "https://publisher.example/article.pdf", "content-type": "application/pdf", "availability": "closed"},
+                    {"URL": "https://repo.example/preprint.pdf", "content-type": "application/pdf", "content-version": "submittedVersion"}
+                ]
+            }),
+        );
+        assert_eq!(candidates[0].url, "https://publisher.example/article");
+        assert_eq!(candidates[1].label.as_deref(), Some("Preprint"));
+        assert!(!candidates
+            .iter()
+            .any(|candidate| candidate.url.contains("closed")));
     }
 
     #[tokio::test]

@@ -170,6 +170,7 @@ mimir tools research
 mimir tool paper_fetch
 mimir call paper_fetch '{"identifier":"10.1038/nature12373","part":"outline"}'
 mimir call paper_fetch '{"identifier":"10.1038/nature12373","part":"reference:3"}'
+mimir call paper_fetch '{"identifier":"10.48550/arXiv.1706.03762","latex":"always"}'
 mimir call paper_fetch '{"identifier":["PMC1817752","10.1038/nature12373"],"pdf":"always","supplementary":true,"datasets":true,"figures":true}'
 ```
 
@@ -179,13 +180,24 @@ input order. The tool rejects invalid or duplicate identifiers before it
 contacts a provider. A batch can include a `failed` result for one paper.
 
 The Rust engine prefers JATS, TEI, or Elsevier XML, then HTML. It saves the
-source and converts it to Markdown. The default `pdf: "fallback"` requests a
-PDF only if there is no structured text. Use `always` to request a separate
-PDF or `never` to exclude it. The tool does not generate PDFs or write to Graph.
+original and converts it to Markdown. Two independent options control the
+next steps. Both default to `fallback`.
+
+| Option | `fallback` | `always` | `never` |
+|---|---|---|---|
+| `latex` | Request arXiv source if Markdown is missing. | Also request source when Markdown is available. | Skip source. |
+| `pdf` | Request a PDF if both Markdown and source are missing. | Request a separate PDF. | Skip PDF retrieval. |
+
+Source retrieval requires an arXiv DOI or an unambiguous arXiv location
+from a matching record. `sourcePath` points to the original TeX file or
+archive. `source_format` confirms the file format, not a match with the
+published article. The tool does not compile source, generate PDFs, or
+write to Graph.
 
 Without `part`, the result contains metadata and paths, not the paper text.
-Read `record`, `outline`, and `warnings` first. `primaryPath` points to Markdown
-if available, otherwise to a PDF. Check each file's version before citation.
+Read `record`, `outline`, and `warnings` first. The order for `primaryPath`
+is Markdown, verified PDF, source, then unverified PDF. Check each file's
+version before citation.
 For example, the XML can be an accepted manuscript and the PDF a preprint.
 For `unverified`, check the PDF identity. For `unavailable`, there is no full
 text, but there can be other files.
@@ -230,12 +242,18 @@ request separate files. The collection can be incomplete. Sources include
 publisher and PMC files, Zenodo, Figshare, Dryad, OSF, Harvard Dataverse,
 Mendeley Data, PANGAEA, and 4TU.ResearchData. The engine checks links in
 article text and repository records. An index citation alone does not
-establish that a dataset belongs to the paper.
+establish that a dataset belongs to the paper. A deposit can include code
+or documentation. Check filenames and provenance before analysis. A PMC
+rendering of a figure can differ from the original deposited image.
+
+The engine can use Unpaywall if the operator sets `MIMIR_UNPAYWALL_EMAIL`
+in the Mimir process environment. The tool does not accept a contact address.
 
 The public client allows 85 seconds, 60 requests, and 128 MiB per paper.
 It reserves 25 seconds of that time for institutional requests. File limits
-are 10 MiB for XML or HTML, 48 MiB for a PDF, and 40 MiB each for up to
-16 files of each optional type. These limits do not control Chrome transfers.
+are 10 MiB for XML or HTML, 48 MiB for a PDF, and 40 MiB for source or an
+optional file. The tool saves up to 16 files per optional type. These limits
+do not control Chrome transfers.
 
 `files` lists paths, source URLs, sizes, SHA-256 hashes, checks, versions,
 and licenses where known. Read `provenancePath` for the request and attempts.
@@ -252,16 +270,18 @@ publisher DOI, get the user's approval before starting a browser session.
 Do not ask for passwords, cookies, or verification codes.
 
 1. Call `paper_fetch` with only the DOI and `access: "signin"`.
-2. Ask the user to sign in through their institution in the new Google
-   Chrome profile on macOS. Wait for confirmation. Keep the
-   window open. The sign-in result does not confirm access.
-3. Repeat the DOI with `access: "institutional"`, `pdf: "always"`, and
-   `refresh: true`. The engine tries public sources first. If necessary,
-   it opens the publisher PDF link in the same browser session.
-4. Check the browser if no PDF arrives. The subscription can exclude the
-   paper, or the publisher can require a new sign-in. Repeat step 1 after
-   four hours. To end access, sign out on the publisher site and close
-   the separate browser.
+2. Ask the user to sign in through their institution in the separate Google
+   Chrome profile on macOS. Keep the window open. The result does not confirm access.
+3. If `manualDownload` is true, ask the user to find the DOI in that window.
+   The user must download only that PDF to the profile's default folder.
+   This applies to sites without a fixed PDF address, such as ScienceDirect,
+   IEEE Xplore, and Oxford Academic.
+4. Wait for confirmation. Repeat the DOI with `access: "institutional"`,
+   `pdf: "always"`, and `refresh: true`. The engine tries public sources first.
+   If necessary, it opens a fixed publisher PDF link or checks the manual download.
+5. If no PDF arrives, check the browser for expired access or a subscription limit.
+   Repeat step 1 after four hours or after a manual import. To end access,
+   sign out on the publisher site and close the separate browser.
 
 The tool imports only a new PDF that passes the identity check. Chrome can
 retain downloaded files in the private inbox even when the import fails.

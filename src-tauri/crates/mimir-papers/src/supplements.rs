@@ -8,7 +8,23 @@ use crate::http::Session;
 use crate::{Candidate, Kind, Record};
 
 mod related;
-pub(crate) use related::related;
+pub(crate) async fn listings(
+    http: &mut Session,
+    record: &Record,
+    links: &[Candidate],
+    media: &mut Vec<Candidate>,
+) {
+    let individual =
+        |link: &Candidate| link.kind == Kind::Supplement && link.source != "europepmc_supplements";
+    if !media.iter().any(individual) {
+        media.extend(crate::archives::publisher_files(http, record, links).await);
+    }
+    related::related(http, record, media).await;
+    if !media.iter().any(individual) {
+        media.extend(crate::archives::supplements(http, record, links).await);
+    }
+    media.sort_by_key(|file| file.source == "europepmc_supplements");
+}
 
 const EPMC_SUPPLEMENTS: &str =
     "https://www.ebi.ac.uk/europepmc/webservices/rest/{}/supplementaryFiles?includeInlineImage=no";
@@ -83,6 +99,11 @@ pub(crate) async fn discover(
 // PLOS identifies the same supplement by a DOI query on the journal site
 // and by its basename in the PMC mirror. Keep both routes for failover.
 pub(crate) fn asset_key(file: &Candidate) -> String {
+    if file.kind == Kind::Figure && (file.source == "pmc_s3" || file.source == "pmc-blob") {
+        if let Some(key) = name_keys(&file.url).pop() {
+            return format!("pmc:{key}");
+        }
+    }
     if file.kind == Kind::Supplement {
         let name = match file.source.as_str() {
             "pmc_s3" => Some(basename(&file.url)),
@@ -193,6 +214,78 @@ async fn discover_pmc_s3(
     }
 }
 
+/// Resolve extensionless JATS graphic hrefs against the article page when
+/// individual S3 objects are missing. Never take table snapshots, thumbnails
+/// from citations, or a blob belonging to another PMCID.
+pub(crate) async fn pmc_figures(
+    http: &mut Session,
+    record: &Record,
+    links: &[Candidate],
+    media: &mut Vec<Candidate>,
+) {
+    let Some(number) = record.pmcid.as_deref().and_then(pmc_number) else {
+        return;
+    };
+    let served = declared_assets(media);
+    let unresolved = links
+        .iter()
+        .filter(|l| l.kind == Kind::Figure && declared_kind(&served, &l.url).is_none())
+        .collect::<Vec<_>>();
+    let declared = links.iter().any(|l| l.kind == Kind::Figure);
+    if unresolved.is_empty() && (declared || media.iter().any(|l| l.kind == Kind::Figure)) {
+        return;
+    }
+    let page = format!("https://pmc.ncbi.nlm.nih.gov/articles/PMC{number}/");
+    let Ok(reply) = http
+        .get("pmc-figures", &page, "text/html", 10 * crate::http::MIB)
+        .await
+    else {
+        return;
+    };
+    if crate::http::public_url(&reply.url) != page {
+        return;
+    }
+    let dom = dom_query::Document::from(String::from_utf8_lossy(&reply.bytes).as_ref());
+    let mut seen = HashSet::new();
+    for img in dom
+        .select(if declared {
+            "img[src]"
+        } else {
+            "figure img[src]"
+        })
+        .nodes()
+    {
+        let Some(src) = img.attr("src") else {
+            continue;
+        };
+        let Ok(url) = Url::parse(&src) else {
+            continue;
+        };
+        if url.host_str() != Some("cdn.ncbi.nlm.nih.gov")
+            || url.query().is_some()
+            || !url.path().starts_with("/pmc/blobs/")
+            || url.path_segments().and_then(|mut p| p.nth(3)) != Some(&number)
+            || !image_name(&basename(&src))
+        {
+            continue;
+        }
+        let key = name_keys(&src).pop().unwrap_or_default();
+        if (declared && !unresolved.iter().any(|l| name_keys(&l.url).contains(&key)))
+            || !seen.insert(key)
+        {
+            continue;
+        }
+        if crate::http::check(&url).is_ok() {
+            let mut image = Candidate::new(Kind::Figure, "pmc-blob", url);
+            image.label = Some("PMC rendered figure".into());
+            media.push(image);
+        }
+        if seen.len() >= MAX_S3_FILES {
+            break;
+        }
+    }
+}
+
 async fn discover_elsevier(
     http: &mut Session,
     doi: &str,
@@ -291,7 +384,7 @@ async fn discover_elsevier(
     }
 }
 
-fn elsevier_pii(value: &str) -> Option<String> {
+pub(super) fn elsevier_pii(value: &str) -> Option<String> {
     let lower = value.to_ascii_lowercase();
     for marker in ["/pii/", "pii:", "1-s2.0-"] {
         let Some(start) = lower.find(marker) else {
@@ -305,7 +398,8 @@ fn elsevier_pii(value: &str) -> Option<String> {
             .unwrap_or_default();
         if token.len() == 17
             && token.as_bytes()[0].eq_ignore_ascii_case(&b'S')
-            && token[1..].bytes().all(|byte| byte.is_ascii_digit())
+            && token.as_bytes()[1..16].iter().all(u8::is_ascii_digit)
+            && token.as_bytes()[16].is_ascii_alphanumeric()
         {
             return Some(token.to_ascii_uppercase());
         }
@@ -395,7 +489,7 @@ async fn discover_apa(
     }
 }
 
-fn hrefs(bytes: &[u8]) -> Vec<String> {
+pub(super) fn hrefs(bytes: &[u8]) -> Vec<String> {
     static HREF: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"(?is)(?:href|src)\s*=\s*[\"']([^\"']+)"#).unwrap()
     });
@@ -811,27 +905,36 @@ fn structured_error(bytes: &[u8], mime: &str) -> bool {
     false
 }
 
-fn recognised_magic(bytes: &[u8]) -> bool {
+pub(super) fn image(bytes: &[u8]) -> bool {
     [
-        b"%PDF-".as_slice(),
-        b"PK\x03\x04".as_slice(),
-        b"\x1f\x8b".as_slice(),
         b"\x89PNG".as_slice(),
-        b"\xff\xd8\xff".as_slice(),
-        b"GIF8".as_slice(),
-        b"II*\0".as_slice(),
-        b"MM\0*".as_slice(),
-        b"PAR1".as_slice(),
-        b"\x89HDF".as_slice(),
-        b"$FL2".as_slice(),
-        b"<stata_dta>".as_slice(),
-        b"BM".as_slice(),
-        b"Rar!".as_slice(),
-        b"7z\xbc\xaf\x27\x1c".as_slice(),
-        b"\xd0\xcf\x11\xe0".as_slice(),
+        b"\xff\xd8\xff",
+        b"GIF8",
+        b"II*\0",
+        b"MM\0*",
+        b"BM",
     ]
     .iter()
     .any(|magic| bytes.starts_with(magic))
+        || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+}
+
+fn recognised_magic(bytes: &[u8]) -> bool {
+    image(bytes)
+        || [
+            b"%PDF-".as_slice(),
+            b"PK\x03\x04",
+            b"\x1f\x8b",
+            b"PAR1",
+            b"\x89HDF",
+            b"$FL2",
+            b"<stata_dta>",
+            b"Rar!",
+            b"7z\xbc\xaf\x27\x1c",
+            b"\xd0\xcf\x11\xe0",
+        ]
+        .iter()
+        .any(|magic| bytes.starts_with(magic))
 }
 
 #[cfg(test)]
@@ -861,6 +964,29 @@ mod tests {
             "application/xml",
             br#"<ListBucketResult><Contents><Key>PMC1817752.2/paper.s001.csv</Key><Size>12</Size></Contents></ListBucketResult>"#,
         )
+    }
+
+    #[tokio::test]
+    async fn pmc_blob_filenames_follow_graphics_and_article_identity() {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|_| {
+            (200,"text/html",br#"<article>
+          <figure><img src="https://cdn.ncbi.nlm.nih.gov/pmc/blobs/0b7c/1817752/abc/pone.0000308.g001.jpg"></figure>
+          <figure><img src="https://cdn.ncbi.nlm.nih.gov/pmc/blobs/0b7c/888/def/pone.0000308.g002.jpg"></figure>
+          <img src="https://cdn.ncbi.nlm.nih.gov/pmc/blobs/0b7c/1817752/abc/pone.0000308.t001.jpg">
+          </article>"#)
+        });
+        let record = crate::parse_identifier("PMC1817752").unwrap();
+        let wanted = |s| Candidate::new(Kind::Figure, "jats", s);
+        for links in [
+            vec![],
+            vec![wanted("pone.0000308.g001.tif"), wanted("pone.0000308.g002")],
+        ] {
+            let mut media = vec![];
+            pmc_figures(&mut http, &record, &links, &mut media).await;
+            assert_eq!(media.len(), 1);
+            assert!(media[0].url.ends_with("g001.jpg"));
+        }
     }
 
     #[tokio::test]

@@ -179,14 +179,23 @@ impl View {
         })
     }
 
+    pub fn file_kind(&self) -> Option<Kind> {
+        match self.name.split(':').next()? {
+            "section" | "table" => Some(Kind::Markdown),
+            "page" => Some(Kind::Pages),
+            "reference" | "references" => Some(Kind::References),
+            _ => None,
+        }
+    }
+
     pub fn requires_pdf(&self) -> bool {
-        self.name.starts_with("page:")
+        self.file_kind() == Some(Kind::Pages)
     }
 
     pub fn select(
         &self,
         outline: &Outline,
-        read: impl Fn(Kind) -> Result<Vec<u8>, String>,
+        read: impl FnOnce(Kind) -> Result<Vec<u8>, String>,
     ) -> Result<Value, String> {
         let mut result = json!({"part":self.name,"offset":self.offset,"untrusted":true,"summary":outline.summary()});
         let i = self.number.unwrap_or(1) - 1;

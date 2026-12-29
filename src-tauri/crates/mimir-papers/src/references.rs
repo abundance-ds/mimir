@@ -1,9 +1,8 @@
 use crate::{Kind, Record};
-use roxmltree::{Document as XmlDocument, Node};
+use roxmltree::Node;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
-const MAX_XML: usize = 16 * 1024 * 1024;
 const MAX_HTML: usize = 10 * 1024 * 1024;
 const MAX_REFS: usize = 2_000;
 const MAX_CITATIONS: usize = 4_000;
@@ -193,21 +192,7 @@ pub(crate) fn from_pdf(pages: &crate::Pages) -> Option<Value> {
 }
 
 fn parse_xml(bytes: &[u8]) -> Option<(Vec<RefItem>, Vec<Xref>, String)> {
-    if bytes.is_empty() || bytes.len() > MAX_XML {
-        return None;
-    }
-    let input = std::str::from_utf8(bytes).ok()?;
-    if input.contains("<!ENTITY") {
-        return None;
-    }
-    let document = XmlDocument::parse_with_options(
-        input,
-        roxmltree::ParsingOptions {
-            allow_dtd: true,
-            nodes_limit: 300_000,
-        },
-    )
-    .ok()?;
+    let document = crate::jats::read_xml(bytes).ok()?;
     let root = document.root_element();
     if matches!(local(root), "pmc-articleset" | "article-set")
         && root
@@ -552,7 +537,7 @@ fn make_citations(xrefs: Vec<Xref>, ids: &HashMap<String, String>, refs: &[RefIt
             continue;
         }
         let mut explicit_targets = xref.targets.clone();
-        let mut explicit = xref
+        let mut resolved = xref
             .targets
             .iter()
             .filter_map(|target| ids.get(target).cloned())
@@ -562,8 +547,8 @@ fn make_citations(xrefs: Vec<Xref>, ids: &HashMap<String, String>, refs: &[RefIt
             if let Some((start, end)) = range(xref, next) {
                 let lookup = |n| labels.get(&n).copied().flatten();
                 // Both endpoints must resolve to their printed labels. If
-                // any intervening label is missing, leave two explicit links.
-                if explicit.first().is_some_and(|id| Some(id) == lookup(start))
+                // any intervening label is missing, leave two resolved links.
+                if resolved.first().is_some_and(|id| Some(id) == lookup(start))
                     && lookup(end).is_some_and(|id| Some(id) == ids.get(&next.targets[0]))
                 {
                     if let Some(middle) = (start + 1..end)
@@ -571,8 +556,8 @@ fn make_citations(xrefs: Vec<Xref>, ids: &HashMap<String, String>, refs: &[RefIt
                         .collect::<Option<Vec<_>>>()
                     {
                         inferred = middle;
-                        explicit.extend(inferred.iter().cloned());
-                        explicit.push(ids[&next.targets[0]].clone());
+                        resolved.extend(inferred.iter().cloned());
+                        resolved.push(ids[&next.targets[0]].clone());
                         explicit_targets.push(next.targets[0].clone());
                         skip = true;
                     }
@@ -580,14 +565,14 @@ fn make_citations(xrefs: Vec<Xref>, ids: &HashMap<String, String>, refs: &[RefIt
             }
         }
         let mut seen = HashSet::new();
-        explicit.retain(|id| seen.insert(id.clone()));
+        resolved.retain(|id| seen.insert(id.clone()));
         let unresolved = explicit_targets
             .iter()
             .filter(|target| !ids.contains_key(*target))
             .cloned()
             .collect::<Vec<_>>();
         out.push(json!({
-            "targets": explicit,
+            "targets": resolved,
             "context": xref.context,
             "section": xref.section,
             "explicit": explicit_targets,

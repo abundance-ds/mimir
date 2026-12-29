@@ -15,7 +15,7 @@ local user account have normal operating-system authority.
 | Apps | Validated local package paths and message shapes; App JavaScript remains trusted |
 | Shell and Activities | Real user processes with exact argv; not process or filesystem sandboxes |
 | AI | `validate_url_host` allowlist (`ai_transport.rs`); Keychain credentials; providers receive submitted context by design |
-| [Research papers](agent-interface.md#research-papers) | The public client sends identifiers to external services. It checks HTTPS redirects and DNS addresses at connection time. No cookies, proxy, archive extraction, or file execution. |
+| [Research papers](agent-interface.md#research-papers) | The public client sends identifiers to external services. It checks HTTPS redirects and DNS addresses at connection time. No cookies, proxy, or file execution. The source check reads up to 64 MiB of expanded data and 2,048 archive entries in memory. It extracts no files to disk. |
 | [Institutional access](agent-interface.md#institutional-access) | Separate Chrome profile and PDF inbox per fixed publisher host. Chrome handles authentication and redirects. The paper engine receives only file bytes or a fixed error, not browser cookies or redirect URLs. |
 | Tracker | Disabled native guard, lazy permissions, no public tools or automatic context |
 | Scribe | Human-controlled capture, endpoint-bound credentials, verified owned audio paths |
@@ -26,11 +26,16 @@ local user account have normal operating-system authority.
 
 - Any local process can call the loopback MCP endpoint. Do not expose it on a
   network or describe it as authenticated.
+- Only the Unpaywall metadata request uses the optional operator contact.
+  The client omits the contact from provenance and does not follow redirects
+  for that request.
 - A paper sign-in request opens a browser. It does not authenticate the MCP
   caller or prove consent. The access window limits new browser requests,
   not access to cached papers. Mimir requests session-only cookies and
   disables password saving when it creates a publisher profile. Chrome
-  controls the actual session lifetime. The profile and inbox under
+  controls the actual session lifetime. For a manual download, Mimir checks
+  the DOI and allows one new PDF after the sign-in request. A manual import
+  consumes that approval. The profile and inbox under
   `~/.mimir/paper-browser/` are local account data, not a sandbox.
 - The file index is search policy, not an access-control boundary.
 - Embedded Apps can read/write files, make HTTP requests, call internal tools,

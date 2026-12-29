@@ -40,47 +40,16 @@ pub(crate) fn direct(record: &Record) -> Vec<Candidate> {
     };
     let lower = doi.to_ascii_lowercase();
 
-    if let Some(id) = lower.strip_prefix("10.48550/arxiv.") {
-        let id = id.trim_end_matches(['/', '.']);
-        if valid_arxiv_id(id) {
-            let mut pdf = Candidate::new(
-                Kind::Pdf,
-                "arxiv",
-                format!("https://arxiv.org/pdf/{id}.pdf"),
-            );
-            pdf.version = Some("submittedVersion".into());
-            pdf.label = Some("arXiv".into());
-            push_direct_candidate(&mut out, pdf);
-            let mut html =
-                Candidate::new(Kind::Html, "arxiv", format!("https://arxiv.org/html/{id}"));
-            html.version = Some("submittedVersion".into());
-            html.label = Some("arXiv HTML".into());
-            push_direct_candidate(&mut out, html);
-            let mut mirror = Candidate::new(
-                Kind::Html,
-                "ar5iv",
-                format!("https://ar5iv.labs.arxiv.org/html/{id}"),
-            );
-            mirror.version = Some("submittedVersion".into());
-            push_direct_candidate(&mut out, mirror);
-        }
-    }
-
     let mut add = |kind: Kind, source: &str, url: String| {
         push_direct(&mut out, kind, source, url);
     };
 
-    if let Some(id) = lower
-        .strip_prefix("10.7554/elife.")
-        .or_else(|| lower.strip_prefix("10.7554/elife/"))
-    {
-        if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
-            add(
-                Kind::Xml,
-                "elife",
-                format!("https://cdn.elifesciences.org/articles/{id}/elife-{id}-v1.xml"),
-            );
-        }
+    if let Some(id) = crate::structured::elife_id(&lower) {
+        add(
+            Kind::Html,
+            "elife",
+            format!("https://elifesciences.org/articles/{id}"),
+        );
     }
 
     if lower.starts_with("10.1016/") {
@@ -88,6 +57,56 @@ pub(crate) fn direct(record: &Record) -> Vec<Candidate> {
             Kind::Xml,
             "elsevier",
             format!("https://api.elsevier.com/content/article/doi/{doi}?httpAccept=text%2Fxml"),
+        );
+        add(
+            Kind::Pdf,
+            "elsevier",
+            format!(
+                "https://api.elsevier.com/content/article/doi/{doi}?httpAccept=application%2Fpdf"
+            ),
+        );
+    }
+
+    if lower.starts_with("10.1108/") {
+        let upper = doi.to_ascii_uppercase();
+        add(
+            Kind::Pdf,
+            "emerald",
+            format!("https://www.emerald.com/insight/content/doi/{upper}/full/pdf"),
+        );
+        add(
+            Kind::Pdf,
+            "emerald",
+            format!("https://www.emerald.com/insight/content/doi/{doi}/full/pdf"),
+        );
+        add(
+            Kind::Html,
+            "emerald",
+            format!("https://www.emerald.com/insight/content/doi/{doi}/full/html"),
+        );
+    }
+
+    if lower.starts_with("10.1162/") {
+        let mit_doi = lower
+            .replace("/imag.a.", "/imag_a_")
+            .replace("/imag.", "/imag_");
+        add(
+            Kind::Pdf,
+            "mit",
+            format!("https://direct.mit.edu/doi/pdf/{mit_doi}"),
+        );
+        add(
+            Kind::Html,
+            "mit",
+            format!("https://direct.mit.edu/doi/full/{doi}"),
+        );
+    }
+
+    if lower.starts_with("10.18388/abp") {
+        add(
+            Kind::Pdf,
+            "frontiers-partnerships",
+            format!("https://www.frontierspartnerships.org/journals/acta-biochimica-polonica/articles/{doi}/pdf"),
         );
     }
 
@@ -109,19 +128,34 @@ pub(crate) fn direct(record: &Record) -> Vec<Candidate> {
     // the publisher's declared URL instead of spending requests on guesses.
 
     if let Some(routes) = crate::publisher_routes(&doi) {
-        add(Kind::Pdf, routes.host, routes.pdf);
-        if lower.starts_with("10.1186/") {
+        if let Some(pdf) = routes.pdf {
+            add(Kind::Pdf, routes.host, pdf);
+        }
+        if routes.host == "onlinelibrary.wiley.com" {
+            add(
+                Kind::Pdf,
+                routes.host,
+                format!("https://{}/doi/pdf/{doi}", routes.host),
+            );
+            add(
+                Kind::Html,
+                routes.host,
+                format!("https://{}/doi/full/{doi}", routes.host),
+            );
+        } else if lower.starts_with("10.1186/") {
             add(Kind::Html, routes.host, routes.article);
         }
     }
-    if lower.starts_with("10.1177/") {
-        add(
-            Kind::Supplement,
-            "sage",
-            format!("https://journals.sagepub.com/doi/suppl/{doi}"),
+    if let Some(id) = psyarxiv_id(&lower) {
+        let mut html = Candidate::new(
+            Kind::Html,
+            "psyarxiv",
+            format!("https://psyarxiv.com/{id}/"),
         );
+        html.version = Some("submittedVersion".into());
+        html.label = Some("PsyArXiv preprint".into());
+        push_direct_candidate(&mut out, html);
     }
-
     out
 }
 
@@ -268,7 +302,58 @@ fn add_discovered(
     {
         return;
     }
-    out.push(candidate);
+    let rank = discovery_rank(&candidate, declared, doi, base);
+    let position = out
+        .iter()
+        .position(|existing| discovery_rank(existing, false, doi, base) > rank)
+        .unwrap_or(out.len());
+    out.insert(position, candidate);
+}
+
+fn discovery_rank(
+    candidate: &Candidate,
+    declared: bool,
+    doi: Option<&str>,
+    base: &Url,
+) -> (u8, u8) {
+    let url = Url::parse(&candidate.url).ok();
+    let band = if declared
+        || candidate
+            .label
+            .as_deref()
+            .is_some_and(|label| label.starts_with("Publisher "))
+    {
+        0
+    } else if url
+        .as_ref()
+        .is_some_and(|url| doi.is_some_and(|doi| doi_in_path(url, doi)))
+    {
+        1
+    } else if url.as_ref().is_some_and(|url| {
+        url.host_str().is_some_and(|host| {
+            base.host_str()
+                .is_some_and(|base_host| host.eq_ignore_ascii_case(base_host))
+        })
+    }) {
+        2
+    } else if url.as_ref().is_some_and(|url| {
+        let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+        repository_host(&host) || repository_path(url)
+    }) {
+        3
+    } else {
+        4
+    };
+    let kind = match candidate.kind {
+        Kind::Xml => 0,
+        Kind::Html => 1,
+        Kind::Pdf => 2,
+        Kind::Supplement => 3,
+        Kind::Dataset => 4,
+        Kind::Figure => 5,
+        _ => 6,
+    };
+    (band, kind)
 }
 
 fn classify(url: &str, source: &str, context: Option<&str>) -> Option<Candidate> {
@@ -312,6 +397,8 @@ fn classify(url: &str, source: &str, context: Option<&str>) -> Option<Candidate>
         || lower.contains("/pdf")
         || lower.contains("pdfdirect")
         || lower.contains("type=printable")
+        || lower.contains("/stamp/")
+        || lower.contains("arnumber=")
         || context.contains("application/pdf")
     {
         Kind::Pdf
@@ -342,7 +429,10 @@ fn relevant(candidate: &Candidate, declared: bool, doi: Option<&str>, base: &Url
     if declared && (file_signal || candidate.kind == Kind::Html) {
         return true;
     }
-    if host == base_host && (file_signal || html_signal(&url)) {
+    if host == base_host
+        && (file_signal || html_signal(&url))
+        && (!is_ieee_host(&host) || ieee_link_is_confirmed(base, &url))
+    {
         return true;
     }
     if doi.is_some_and(|value| doi_in_path(&url, value) && (file_signal || html_signal(&url))) {
@@ -351,7 +441,9 @@ fn relevant(candidate: &Candidate, declared: bool, doi: Option<&str>, base: &Url
     if (repository_host(&host) || repository_path(&url)) && (file_signal || html_signal(&url)) {
         return true;
     }
-    publisher_host(&host, doi) && (file_signal || html_signal(&url))
+    publisher_host(&host, doi)
+        && (file_signal || html_signal(&url))
+        && (!is_ieee_host(&host) || ieee_link_is_confirmed(base, &url))
 }
 
 fn add_epmc_direct(out: &mut Vec<Candidate>, raw_pmcid: Option<&str>) {
@@ -469,26 +561,33 @@ fn declared_doi_mismatch(dom: &HtmlDocument, expected: Option<&str>) -> bool {
 }
 
 fn source_for_url<'a>(url: &str, fallback: &'a str) -> &'a str {
-    let Some(host) = Url::parse(url)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-    else {
+    const HOSTS: &[(&str, &str)] = &[
+        ("europepmc.org", "europe-pmc"),
+        ("ebi.ac.uk", "europe-pmc"),
+        ("ncbi.nlm.nih.gov", "pmc"),
+        ("biorxiv.org", "biorxiv"),
+        ("medrxiv.org", "medrxiv"),
+        ("arxiv.org", "arxiv"),
+        ("psyarxiv.com", "psyarxiv"),
+        ("psycharchives.org", "psycharchives"),
+        ("psycharchives.de", "psycharchives"),
+        ("emerald.com", "emerald"),
+        ("mit.edu", "mit"),
+        ("frontierspartnerships.org", "frontiers-partnerships"),
+        ("ieee.org", "ieee"),
+    ];
+    let Ok(url) = Url::parse(url) else {
         return fallback;
     };
-    let host = host.to_ascii_lowercase();
-    if host == "europepmc.org" || host.ends_with(".europepmc.org") || host == "ebi.ac.uk" {
-        "europe-pmc"
-    } else if host == "pmc.ncbi.nlm.nih.gov" || host.ends_with(".ncbi.nlm.nih.gov") {
-        "pmc"
-    } else if host == "biorxiv.org" || host.ends_with(".biorxiv.org") {
-        "biorxiv"
-    } else if host == "medrxiv.org" || host.ends_with(".medrxiv.org") {
-        "medrxiv"
-    } else if host == "arxiv.org" || host.ends_with(".arxiv.org") {
-        "arxiv"
-    } else {
-        fallback
-    }
+    let host = url.host_str().unwrap_or_default();
+    HOSTS
+        .iter()
+        .find_map(|(domain, name)| {
+            host.strip_suffix(domain)
+                .filter(|prefix| prefix.is_empty() || prefix.ends_with('.'))
+                .map(|_| *name)
+        })
+        .unwrap_or(fallback)
 }
 
 fn version_name(value: &str) -> Option<String> {
@@ -520,13 +619,15 @@ fn version_from_context(context: &str) -> Option<String> {
 }
 
 fn preprint_version(source: &str) -> Option<String> {
-    matches!(source, "biorxiv" | "medrxiv").then(|| "submittedVersion".into())
+    matches!(source, "biorxiv" | "medrxiv" | "psyarxiv").then(|| "submittedVersion".into())
 }
 
 fn source_label(source: &str) -> Option<String> {
     match source {
         "biorxiv" => Some("bioRxiv preprint".into()),
         "medrxiv" => Some("medRxiv preprint".into()),
+        "psyarxiv" => Some("PsyArXiv preprint".into()),
+        "psycharchives" => Some("PsychArchives".into()),
         "europe-pmc" => Some("Europe PMC".into()),
         "pmc" => Some("PMC".into()),
         _ => None,
@@ -622,6 +723,8 @@ fn is_interesting_context(context: &str, raw: &str) -> bool {
     looks_like_file_path(&lower)
         || lower.contains("/doi/pdf")
         || lower.contains("/doi/full")
+        || lower.contains("/stamp/")
+        || lower.contains("arnumber=")
         || lower.contains("fulltextxml")
         || context_has(
             context,
@@ -707,6 +810,8 @@ fn candidate_signal(url: &Url) -> bool {
             "viewcontent.cgi",
             "/api/access/datafile",
             "efetch.fcgi",
+            "/stamp/",
+            "arnumber=",
         ]
         .iter()
         .any(|marker| value.contains(marker))
@@ -721,6 +826,8 @@ fn html_signal(url: &Url) -> bool {
         "/fulltext",
         "fulltextxmltransform",
         "?pdf=render",
+        "/en/item/",
+        "/handle/",
     ]
     .iter()
     .any(|marker| value.contains(marker))
@@ -831,6 +938,18 @@ fn publisher_host(host: &str, doi: Option<&str>) -> bool {
         ["sagepub.com"].as_slice()
     } else if doi.starts_with("10.7554/") {
         ["elifesciences.org"].as_slice()
+    } else if doi.starts_with("10.1108/") {
+        ["emerald.com"].as_slice()
+    } else if doi.starts_with("10.1162/") {
+        ["direct.mit.edu"].as_slice()
+    } else if doi.starts_with("10.18388/") {
+        ["frontierspartnerships.org"].as_slice()
+    } else if doi.starts_with("10.31234/osf.io/") {
+        ["psyarxiv.com"].as_slice()
+    } else if doi.starts_with("10.23668/") {
+        ["psycharchives.org", "psycharchives.de"].as_slice()
+    } else if doi.starts_with("10.1109/") {
+        ["ieeexplore.ieee.org"].as_slice()
     } else {
         return false;
     };
@@ -839,12 +958,33 @@ fn publisher_host(host: &str, doi: Option<&str>) -> bool {
         .any(|root| host == *root || host.ends_with(&format!(".{root}")))
 }
 
-fn valid_arxiv_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() < 80
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"./-_".contains(&b))
+fn psyarxiv_id(doi: &str) -> Option<&str> {
+    let id = doi.strip_prefix("10.31234/osf.io/")?;
+    (id.len() <= 32 && id.len() >= 4 && id.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        .then_some(id)
+}
+
+fn is_ieee_host(host: &str) -> bool {
+    host == "ieeexplore.ieee.org" || host.ends_with(".ieee.org")
+}
+
+fn ieee_document_number(url: &Url) -> Option<String> {
+    let path = url.path();
+    let marker = "/document/";
+    let start = path.find(marker)? + marker.len();
+    let number = path[start..].split('/').next()?;
+    (number.len() >= 4 && number.len() <= 12 && number.chars().all(|c| c.is_ascii_digit()))
+        .then(|| number.to_owned())
+}
+
+fn ieee_link_is_confirmed(base: &Url, candidate: &Url) -> bool {
+    let Some(number) = ieee_document_number(base) else {
+        return false;
+    };
+    ieee_document_number(candidate).as_deref() == Some(number.as_str())
+        || candidate
+            .query_pairs()
+            .any(|(key, value)| key.eq_ignore_ascii_case("arnumber") && value == number)
 }
 
 pub(crate) fn plos_slug(doi: &str) -> Option<&'static str> {
@@ -903,9 +1043,47 @@ mod tests {
     }
 
     #[test]
-    fn direct_preserves_an_explicit_supplement_kind() {
-        let candidates = direct(&record("10.1177/1234567890123456"));
-        assert!(candidates.iter().any(|c| c.kind == Kind::Supplement));
+    fn a_supplement_listing_is_not_a_file() {
+        assert!(!direct(&record("10.1177/1234567890123456"))
+            .iter()
+            .any(|c| c.kind == Kind::Supplement));
+    }
+
+    #[test]
+    fn direct_routes_public_publisher_fallbacks_without_fabricating_versions() {
+        let elife = direct(&record("10.7554/eLife.34573"));
+        assert!(elife.iter().any(|c| {
+            c.kind == Kind::Html && c.url == "https://elifesciences.org/articles/34573"
+        }));
+        assert!(!elife.iter().any(|c| c.url.contains("-v1.xml")));
+
+        let elsevier = direct(&record("10.1016/j.example.2020.01.001"));
+        assert!(elsevier
+            .iter()
+            .any(|c| { c.kind == Kind::Pdf && c.url.contains("httpAccept=application%2Fpdf") }));
+
+        let emerald = direct(&record("10.1108/example-01-2020-0001"));
+        assert!(emerald
+            .iter()
+            .any(|c| c.url.contains("emerald.com/insight")));
+
+        let mit = direct(&record("10.1162/imag.a.12345"));
+        assert!(mit
+            .iter()
+            .any(|c| c.url.ends_with("/doi/pdf/10.1162/imag_a_12345")));
+
+        let frontiers = direct(&record("10.18388/abp.2020.1234"));
+        assert!(frontiers
+            .iter()
+            .any(|c| c.url.ends_with("/10.18388/abp.2020.1234/pdf")));
+    }
+
+    #[test]
+    fn direct_adds_psyarxiv_html_but_not_an_osf_pdf_guess() {
+        let candidates = direct(&record("10.31234/osf.io/8r9p7"));
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].url, "https://psyarxiv.com/8r9p7/");
+        assert_eq!(candidates[0].version.as_deref(), Some("submittedVersion"));
     }
 
     #[test]
@@ -1027,6 +1205,37 @@ mod tests {
             &record("10.1111/all.14949"),
         );
         assert_eq!(candidates.first().map(|c| c.url.as_str()), Some(wiley_url));
+    }
+
+    #[test]
+    fn ieee_pdf_is_kept_only_when_the_landing_page_confirms_its_document_number() {
+        let html = br#"<a href="/stamp/stamp.jsp?arnumber=1234567">PDF</a>"#;
+        let found = discover(
+            html,
+            "https://ieeexplore.ieee.org/document/1234567",
+            &record("10.1109/aina.2010.102"),
+        );
+        assert!(found.iter().any(|candidate| candidate.kind == Kind::Pdf));
+
+        let wrong = discover(
+            html,
+            "https://ieeexplore.ieee.org/document/7654321",
+            &record("10.1109/aina.2010.102"),
+        );
+        assert!(wrong.is_empty());
+    }
+
+    #[test]
+    fn psycharchives_html_and_bitstream_links_are_discoverable() {
+        let html = br#"<a href="/en/item/abc">Article HTML</a>
+            <a href="https://pada.psycharchives.org/bitstream/123e4567-e89b-12d3-a456-426614174000/paper.pdf">PDF</a>"#;
+        let found = discover(
+            html,
+            "https://psycharchives.org/en/item/abc",
+            &record("10.23668/psycharchives.12345"),
+        );
+        assert!(found.iter().any(|candidate| candidate.kind == Kind::Html));
+        assert!(found.iter().any(|candidate| candidate.kind == Kind::Pdf));
     }
 
     #[test]

@@ -95,6 +95,47 @@ impl Session {
         })
     }
 
+    fn approve(&self) -> Result<(), LibraryError> {
+        // This records a user request, not the status of the login.
+        write_private_json_atomic(
+            &self.approval,
+            &json!({
+                "publisher":self.route.host, "doi":self.route.doi,
+                "openedAt":chrono::Utc::now().to_rfc3339()
+            }),
+        )
+        .map_err(|_| LibraryError::Unavailable)
+    }
+
+    /// For publishers with session-dependent URLs the user downloads the
+    /// paper between calls. Accept one new file, for this DOI, once. Older
+    /// files, ambiguous selections and signed download URLs are not inputs.
+    fn manual_pdf(&self) -> Result<Vec<u8>, LibraryError> {
+        let meta = fs::metadata(&self.approval).map_err(|_| LibraryError::SignInRequired)?;
+        let opened = meta.modified().map_err(|_| LibraryError::SignInRequired)?;
+        if meta.len() > 4096
+            || fs::read(&self.approval)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+                .is_none_or(|a| a["doi"] != self.route.doi || a["publisher"] != self.route.host)
+        {
+            return Err(LibraryError::SignInRequired);
+        }
+        let paths = pdf_paths(&self.inbox).map_err(|_| LibraryError::InvalidDownload)?;
+        let mut fresh = paths.iter().filter(|p| {
+            fs::symlink_metadata(p)
+                .and_then(|m| m.created())
+                .is_ok_and(|t| t > opened)
+        });
+        let path = fresh.next().ok_or(LibraryError::NoDownload)?;
+        if fresh.next().is_some() {
+            return Err(LibraryError::InvalidDownload);
+        }
+        let bytes = read_pdf(path).map_err(|_| LibraryError::InvalidDownload)?;
+        fs::remove_file(&self.approval).map_err(|_| LibraryError::Unavailable)?;
+        Ok(bytes)
+    }
+
     fn command(&self, login: bool) -> Result<tokio::process::Command, LibraryError> {
         if !cfg!(target_os = "macos") {
             return Err(LibraryError::Unavailable);
@@ -121,7 +162,10 @@ impl Session {
             .arg(if login {
                 &self.route.article
             } else {
-                &self.route.pdf
+                self.route
+                    .pdf
+                    .as_deref()
+                    .ok_or(LibraryError::InvalidDownload)?
             })
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -149,21 +193,27 @@ pub(super) async fn sign_in(root: &Path, doi: &str) -> Result<Value, String> {
         .map_err(|_| LibraryError::Unavailable.message())?
         .map_err(LibraryError::message)?;
     session.launch(true).map_err(LibraryError::message)?;
-    // Records only when the user requested browser access, not whether login
-    // succeeded. Expiry is enforced independently of the publisher's cookies.
-    write_private_json_atomic(
-        &session.approval,
-        &json!({"publisher":session.route.host,"openedAt":chrono::Utc::now().to_rfc3339()}),
-    )
-    .map_err(|_| LibraryError::Unavailable.message())?;
+    session.approve().map_err(LibraryError::message)?;
+    let manual = session.route.pdf.is_none();
+    let instructions = if manual {
+        "Sign in in the separate Chrome window. Find the requested DOI and download only its PDF to the default folder. Then request the same DOI with access: institutional, pdf: always and refresh: true. Never send credentials to the agent."
+    } else {
+        "Sign in through your institution in the separate Chrome window. Keep it open. Then request the paper with access: institutional, pdf: always and refresh: true. Never send credentials to the agent."
+    };
     Ok(
-        json!({"status":"sign_in_required", "publisher":session.route.host,
-        "instructions":"Sign in through your institution in the separate Chrome window. Keep it open. Then request the paper with access: institutional, pdf: always and refresh: true. Never send credentials to the agent."}),
+        json!({"status":"sign_in_required", "publisher":session.route.host, "manualDownload":manual,"instructions":instructions}),
     )
 }
 
 pub(super) async fn download(root: &Path, route: PublisherRoutes) -> Result<Vec<u8>, LibraryError> {
     let root = root.to_path_buf();
+    if route.pdf.is_none() {
+        return tokio::task::spawn_blocking(move || {
+            Session::open(&root, route, false)?.manual_pdf()
+        })
+        .await
+        .map_err(|_| LibraryError::Unavailable)?;
+    }
     let (session, before) = tokio::task::spawn_blocking(move || {
         let session = Session::open(&root, route, false)?;
         let before = pdf_paths(&session.inbox).map_err(|_| LibraryError::Unavailable)?;
@@ -246,6 +296,35 @@ fn read_pdf(path: &Path) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn manual_download_is_one_time_and_bound_to_the_approved_doi() {
+        let temp = tempfile::tempdir().unwrap();
+        let route = || publisher("10.1016/article").unwrap();
+        let session = Session::open(temp.path(), route(), true).unwrap();
+        assert!(session.command(false).is_err());
+        let inbox = session.inbox.clone();
+        fs::write(inbox.join("old.pdf"), b"%PDF-old").unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+        session.approve().unwrap();
+        drop(session);
+        assert_eq!(
+            download(temp.path(), route()).await,
+            Err(LibraryError::NoDownload)
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        fs::write(inbox.join("signed-url-secret.pdf"), b"%PDF-valid").unwrap();
+        let other = publisher("10.1016/different").unwrap();
+        assert_eq!(
+            download(temp.path(), other).await,
+            Err(LibraryError::SignInRequired)
+        );
+        assert_eq!(download(temp.path(), route()).await.unwrap(), b"%PDF-valid");
+        assert_eq!(
+            download(temp.path(), route()).await,
+            Err(LibraryError::SignInRequired)
+        );
+    }
+
     #[test]
     fn sign_in_window_is_short_lived_and_scoped_to_one_publisher() {
         let temp = tempfile::tempdir().unwrap();
@@ -302,7 +381,8 @@ mod tests {
             PublisherRoutes {
                 host: "fixture.example",
                 article: format!("{base}/login"),
-                pdf: format!("{base}/paper.pdf"),
+                doi: "10.1234/fixture".into(),
+                pdf: Some(format!("{base}/paper.pdf")),
             },
             true,
         )

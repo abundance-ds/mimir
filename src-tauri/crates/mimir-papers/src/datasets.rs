@@ -15,6 +15,89 @@ const MAX_DRYAD_PAGES: usize = 10;
 const MAX_FIGSHARE_PAGES: usize = 2;
 const MAX_MENDELEY_FOLDERS: usize = 24;
 
+pub(crate) fn supplement_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    [
+        "supplement",
+        "supporting",
+        "appendix",
+        "additional",
+        "suppl.",
+        "suppl_",
+        "_si.",
+        "-si.",
+    ]
+    .iter()
+    .any(|s| lower.contains(s))
+}
+
+async fn list_files(http: &mut Session, deposit: &Deposit) -> Vec<(String, Option<String>)> {
+    match deposit.kind {
+        Repo::Zenodo => zenodo(http, &deposit.id).await,
+        Repo::Figshare if deposit.collection => figshare_collection(http, &deposit.id).await,
+        Repo::Figshare => {
+            figshare_checked(
+                http,
+                &deposit.id,
+                deposit.version.as_deref(),
+                deposit.verify_figshare_doi.then_some(deposit.doi.as_str()),
+            )
+            .await
+        }
+        Repo::Osf => osf(http, &deposit.id).await,
+        Repo::Dryad => dryad(http, &deposit.doi).await,
+        Repo::Dataverse => dataverse(http, &deposit.doi).await,
+        Repo::Mendeley => mendeley(http, &deposit.doi).await,
+        Repo::Pangaea => pangaea(http, &deposit.doi).await,
+        Repo::FourTu => fourtu(http, &deposit.doi).await,
+    }
+}
+
+/// A repository DOI can identify the paper itself. Do not promote a PDF
+/// inside a *linked* dataset to a candidate for the citing paper.
+pub(crate) async fn own_files(
+    http: &mut Session,
+    record: &Record,
+    pdf: bool,
+    data: bool,
+    supplementary: bool,
+) -> Vec<Candidate> {
+    let Some(deposit) = record.doi.as_deref().and_then(repository_deposit) else {
+        return vec![];
+    };
+    if !data && !matches!(deposit.kind, Repo::Zenodo | Repo::Figshare | Repo::Osf) {
+        return vec![];
+    }
+    let mut out = vec![];
+    for (url, label) in list_files(http, &deposit).await {
+        if !file_url(&url) {
+            continue;
+        }
+        let name = label.as_deref().unwrap_or(&url);
+        let supplement = supplement_name(name);
+        let kind = if pdf
+            && name.to_ascii_lowercase().ends_with(".pdf")
+            && !supplement
+            && !deposit.collection
+        {
+            Kind::Pdf
+        } else if supplementary && supplement {
+            Kind::Supplement
+        } else if data {
+            Kind::Dataset
+        } else {
+            continue;
+        };
+        let mut link = Candidate::new(kind, "repository", url);
+        link.label = label;
+        if matches!(deposit.kind, Repo::Osf) && kind == Kind::Pdf {
+            link.version = Some("submittedVersion".into());
+        }
+        out.push(link);
+    }
+    out
+}
+
 /// Follow declared data files and repository deposits, not arbitrary landing pages.
 pub(crate) async fn discover(
     http: &mut Session,
@@ -30,7 +113,11 @@ pub(crate) async fn discover(
         .filter(|link| link.kind == Kind::Dataset)
         .take(MAX_LINKS)
     {
-        if let Some(deposit) = repository_deposit(&link.url) {
+        if link.source == "repository" {
+            if seen.insert(link.url.clone()) {
+                out.push(link.clone());
+            }
+        } else if let Some(deposit) = repository_deposit(&link.url) {
             deposits.push((deposit, link.source.clone()));
         } else if direct_file(&link.url) && seen.insert(link.url.clone()) {
             out.push(link.clone());
@@ -38,19 +125,21 @@ pub(crate) async fn discover(
     }
 
     if let Some(article) = record.doi.as_deref().and_then(normalize_doi) {
-        // A deposit DOI may itself be the requested identifier.
-        if let Some(deposit) = repository_deposit(&article) {
-            deposits.push((deposit, "doi".to_owned()));
-        }
         for (doi, source) in reverse_datacite(http, &article).await {
             if let Some(deposit) = repository_deposit(&doi) {
                 deposits.push((deposit, source));
             }
         }
         related::extend(http, record, &article, &mut deposits).await;
+        if out.is_empty() && deposits.is_empty() && repository_deposit(&article).is_none() {
+            out = figshare_article_data(http, &article).await;
+        }
     }
 
     let mut seen_deposits = HashSet::new();
+    if let Some(own) = record.doi.as_deref().and_then(repository_deposit) {
+        seen_deposits.insert(deposit_key(&own));
+    }
     for (deposit, source) in deposits {
         if out.len() >= MAX_FILES {
             break;
@@ -59,33 +148,7 @@ pub(crate) async fn discover(
             continue;
         }
 
-        let files = match deposit.kind {
-            Repo::Zenodo => zenodo(http, &deposit.id).await,
-            Repo::Figshare => {
-                if deposit.collection {
-                    figshare_collection(http, &deposit.id).await
-                } else if deposit.verify_figshare_doi {
-                    figshare_checked(
-                        http,
-                        &deposit.id,
-                        deposit.version.as_deref(),
-                        Some(&deposit.doi),
-                    )
-                    .await
-                } else if let Some(version) = deposit.version.as_deref() {
-                    figshare_version(http, &deposit.id, version).await
-                } else {
-                    figshare(http, &deposit.id).await
-                }
-            }
-            Repo::Osf => osf(http, &deposit.id).await,
-            Repo::Dryad => dryad(http, &deposit.doi).await,
-            Repo::Dataverse => dataverse(http, &deposit.doi).await,
-            Repo::Mendeley => mendeley(http, &deposit.doi).await,
-            Repo::Pangaea => pangaea(http, &deposit.doi).await,
-            Repo::FourTu => fourtu(http, &deposit.doi).await,
-        };
-
+        let files = list_files(http, &deposit).await;
         for (url, label) in files {
             if out.len() >= MAX_FILES || !file_url(&url) || !seen.insert(url.clone()) {
                 continue;
@@ -377,7 +440,7 @@ fn osf_id_from_doi(doi: &str) -> Option<String> {
     None
 }
 
-fn valid_osf_id(value: &str) -> bool {
+pub(super) fn valid_osf_id(value: &str) -> bool {
     value.len() == 5 && value.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
@@ -638,16 +701,67 @@ fn files_from_zenodo(files: &[Value]) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-async fn figshare(http: &mut Session, id: &str) -> Vec<(String, Option<String>)> {
-    figshare_checked(http, id, None, None).await
-}
-
-async fn figshare_version(
-    http: &mut Session,
-    id: &str,
-    version: &str,
-) -> Vec<(String, Option<String>)> {
-    figshare_checked(http, id, Some(version), None).await
+// Older journal deposits (including PLOS) use the article DOI itself.
+// A Figshare search can also return figures and table snapshots labeled
+// "dataset". Check both records and only take explicit data file types.
+async fn figshare_article_data(http: &mut Session, article: &str) -> Vec<Candidate> {
+    let url = format!(
+        "https://api.figshare.com/v2/articles?resource_doi={}",
+        crate::encode(article)
+    );
+    let Ok(items) = http.json("figshare-article", &url).await else {
+        return vec![];
+    };
+    let owned = |v: &Value| {
+        v["resource_doi"]
+            .as_str()
+            .and_then(normalize_doi)
+            .as_deref()
+            == Some(article)
+            && v["defined_type_name"] == "dataset"
+    };
+    let mut links = vec![];
+    for item in items
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|v| owned(v))
+        .filter(|v| {
+            v["doi"]
+                .as_str()
+                .and_then(normalize_doi)
+                .is_some_and(|doi| doi == article || doi.starts_with("10.6084/m9.figshare."))
+        })
+        .take(4)
+    {
+        let Some(id) = item["id"].as_u64() else {
+            continue;
+        };
+        let Ok(detail) = http
+            .json(
+                "figshare-article",
+                &format!("https://api.figshare.com/v2/articles/{id}"),
+            )
+            .await
+        else {
+            continue;
+        };
+        if !owned(&detail) || detail["id"] != id || detail["doi"] != item["doi"] {
+            continue;
+        }
+        for (url, label) in files_from_figshare(&detail) {
+            if label.as_deref().is_some_and(data_filename) {
+                let mut file = Candidate::new(Kind::Dataset, "figshare-article", url);
+                file.label = label;
+                file.license = detail
+                    .pointer("/license/name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                links.push(file);
+            }
+        }
+    }
+    links
 }
 
 async fn figshare_checked(
@@ -909,6 +1023,12 @@ async fn dryad(http: &mut Session, doi: &str) -> Vec<(String, Option<String>)> {
     let Ok(dataset) = http.json("dryad", &dataset_url).await else {
         return Vec::new();
     };
+    if dataset["identifier"]
+        .as_str()
+        .is_some_and(|id| !id.trim_start_matches("doi:").eq_ignore_ascii_case(doi))
+    {
+        return vec![];
+    }
     let Some(version) = dataset
         .pointer("/_links/stash:version/href")
         .and_then(Value::as_str)
@@ -919,6 +1039,29 @@ async fn dryad(http: &mut Session, doi: &str) -> Vec<(String, Option<String>)> {
         return Vec::new();
     };
 
+    // The API download can require a bearer token even for public data.
+    // Prefer public file links the dataset itself advertises, but only
+    // when the version listing independently names that exact file ID.
+    let landing = format!("https://datadryad.org/dataset/doi:{doi}");
+    let mut public = HashSet::new();
+    if let Ok(page) = http
+        .get("dryad-landing", &landing, "text/html", 2 * crate::http::MIB)
+        .await
+    {
+        if page.url.eq_ignore_ascii_case(&landing) {
+            let dom = dom_query::Document::from(String::from_utf8_lossy(&page.bytes).as_ref());
+            for a in dom
+                .select("a[href^='/downloads/file_stream/']")
+                .nodes()
+                .iter()
+                .take(256)
+            {
+                if let Some(href) = a.attr("href") {
+                    public.insert(href.to_string());
+                }
+            }
+        }
+    }
     let mut result = Vec::new();
     let mut next = Some(format!("{version}/files"));
     for _ in 0..MAX_DRYAD_PAGES {
@@ -952,6 +1095,14 @@ async fn dryad(http: &mut Session, doi: &str) -> Vec<(String, Option<String>)> {
                 else {
                     continue;
                 };
+                let url = path
+                    .strip_prefix("/api/v2/files/")
+                    .and_then(|s| s.strip_suffix("/download"))
+                    .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                    .map(|id| format!("/downloads/file_stream/{id}"))
+                    .filter(|p| public.contains(p))
+                    .map(|p| format!("https://datadryad.org{p}"))
+                    .unwrap_or(url);
                 result.push((
                     url,
                     file.get("path").and_then(Value::as_str).map(str::to_string),
@@ -1232,13 +1383,16 @@ pub(crate) fn direct_file(value: &str) -> bool {
     let Ok(url) = Url::parse(value) else {
         return false;
     };
-    crate::http::check(&url).is_ok()
-        && url.path().rsplit_once('.').is_some_and(|(_, ext)| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "csv" | "tsv" | "xls" | "xlsx" | "sav" | "dta" | "h5" | "parquet"
-            )
-        })
+    crate::http::check(&url).is_ok() && data_filename(url.path())
+}
+
+fn data_filename(value: &str) -> bool {
+    value.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "csv" | "tsv" | "xls" | "xlsx" | "sav" | "dta" | "h5" | "parquet" | "rds"
+        )
+    })
 }
 
 fn file_url(value: &str) -> bool {
@@ -1284,6 +1438,62 @@ mod tests {
         assert!(files[0].url.ends_with("study.csv"));
     }
     use crate::http::Session;
+
+    #[tokio::test]
+    async fn figshare_resource_lookup_excludes_table_snapshots_and_unrelated_works() {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|url| {
+            match url.path(){
+            "/v2/articles"=>(200,"application/json",br#"[{"id":152356,"defined_type_name":"dataset","doi":"10.1371/journal.pone.0000308","resource_doi":"10.1371/journal.pone.0000308"},{"id":622088,"defined_type_name":"dataset","doi":"10.1371/journal.pone.0000308.t002","resource_doi":"10.1371/journal.pone.0000308"},{"id":99,"defined_type_name":"dataset","doi":"10.1371/journal.pone.0000308","resource_doi":"10.1371/other"}]"#),
+            "/v2/articles/152356"=>(200,"application/json",br#"{"id":152356,"defined_type_name":"dataset","doi":"10.1371/journal.pone.0000308","resource_doi":"10.1371/journal.pone.0000308","files":[{"name":"Data_S1.xls","download_url":"https://ndownloader.figshare.com/files/468789"},{"name":"Text_S1.doc","download_url":"https://ndownloader.figshare.com/files/468387"}]}"#),
+            _=>panic!("not article data")
+        }
+        });
+        let links = figshare_article_data(&mut http, "10.1371/journal.pone.0000308").await;
+        assert_eq!(links.len(), 1);
+        assert!(links[0].url.ends_with("/468789"));
+    }
+
+    #[tokio::test]
+    async fn dryad_public_links_must_be_in_the_versioned_deposit() {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|url| {
+            match url.path(){
+            "/dataset/doi:10.5061/dryad.h44j0zpwg"=>(200,"text/html",br#"<a href="/downloads/file_stream/4572540">data</a><a href="/downloads/file_stream/999">other</a>"#),
+            "/api/v2/versions/421461/files"=>(200,"application/json",br#"{"_embedded":{"stash:files":[{"path":"G9_Metadata.csv","_links":{"stash:download":{"href":"/api/v2/files/4572540/download"}}}]}}"#),
+            _=>(200,"application/json",br#"{"identifier":"doi:10.5061/dryad.h44j0zpwg","_links":{"stash:version":{"href":"/api/v2/versions/421461"}}}"#),
+        }
+        });
+        let links = dryad(&mut http, "10.5061/dryad.h44j0zpwg").await;
+        assert_eq!(links.len(), 1);
+        assert!(links[0].0.ends_with("/downloads/file_stream/4572540"));
+        assert!(dryad(&mut http, "10.5061/dryad.other").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_repository_pdf_is_not_interchangeable_with_a_linked_supplement() {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|_| {
+            (200,"application/json",br#"{"files":[{"key":"supplementary.pdf","links":{"self":"https://zenodo.org/api/files/123/s.pdf"}},{"key":"paper.pdf","links":{"self":"https://zenodo.org/api/files/123/p.pdf"}},{"key":"data.csv","links":{"self":"https://zenodo.org/api/files/123/data.csv"}}]}"#)
+        });
+        let record = crate::parse_identifier("10.5281/zenodo.123").unwrap();
+        let files = own_files(&mut http, &record, true, true, true).await;
+        assert_eq!(
+            files.iter().map(|f| f.kind).collect::<Vec<_>>(),
+            [Kind::Supplement, Kind::Pdf, Kind::Dataset]
+        );
+        let linked = discover(
+            &mut http,
+            &Record::default(),
+            &[Candidate::new(
+                Kind::Dataset,
+                "jats",
+                "https://zenodo.org/records/123",
+            )],
+        )
+        .await;
+        assert!(!linked.is_empty() && linked.iter().all(|l| l.kind == Kind::Dataset));
+    }
 
     #[test]
     fn normalizes_repository_dois_and_rejects_guesses() {

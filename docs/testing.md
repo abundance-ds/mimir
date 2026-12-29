@@ -34,6 +34,14 @@ It also reads a reference from a citation range and a PDF page on macOS.
 To check Vision on an image-only fixture, run
 `cargo test --locked --manifest-path src-tauri/crates/mimir-papers/Cargo.toml native_ocr_is_opt_in_and_labeled -- --ignored`.
 
+For a broader public check, run the following command. It sends DOI, PMID,
+and PMCID examples to external services. It checks article titles, source
+archives, linked data files, and explicit reports of unavailable files.
+
+```bash
+cargo test --locked --manifest-path src-tauri/crates/mimir-papers/Cargo.toml --test providers -- --ignored --nocapture
+```
+
 To test the Chrome download with a temporary local site and a test cookie,
 run the following command on macOS. It opens a separate browser window
 and closes it after the test. It does not use a real publisher account.
@@ -49,18 +57,26 @@ Compare behavior on the same inputs, not the number of source files.
 
 | Area | Regression checks |
 |---|---|
-| Retrieval | Replay identifier, redirect, publisher, preprint, PMC revision, denial, and fallback responses. |
+| XML and HTML | Replay the PubMed and Europe PMC identity checks, preprint JATS, Elsevier, Crossref, PMC revisions, publisher links, and denial responses. |
+| Source | Check arXiv identifiers, versions, original TeX and tar files, gzip integrity, and PDF-only submissions. Check each retrieval mode. |
+| Public PDF | Check DOI ownership, preprint routes, DSpace ORIGINAL bundles, CORE hits, and Internet Archive redirects. |
 | Text | Compare the headings, table spans, notes, captions, and excluded bibliography in `src-tauri/crates/mimir-papers/tests/fixtures/article.xml` with the upstream Markdown conversion. |
-| Attachments | Check publisher ownership, alternate mirrors, dataset relations, file types, and limits. |
-| Identity | Check conflicting DOIs, short previews, missing text, and unverified PDFs. |
-| Institutional access | Simulate separate publisher sessions, expiry, partial files, wrong PDFs, and sensitive filenames. These tests do not prove a real subscription works. |
+| Attachments | Check publisher ownership, PMC image names, Atypon listings, Wayback captures, deposit versions, file types, and limits. |
+| Identity | Replay upstream front-page decisions from `tests/fixtures/fetchpdf-identity.json` in the crate. Mimir also rejects a supplement that matches the article title. Check conflicting DOIs, previews, covers, and scans. |
+| Institutional access | Test separate profiles, approval expiry, manual DOI binding, partial files, wrong PDFs, and sensitive filenames. The local test does not prove a real subscription works. |
 | Mimir additions | Check private caching, bounded part reads, citations, Crossref matches, PDF pages, and OCR separately. |
 
-The tests do not establish full upstream parity. The port does not import
-browser cookies, use paid API keys, fetch LaTeX source archives, automate
-publisher pages, extract archives, generate PDFs, or run the upstream AI
-agent. Provider coverage and the upstream regression suite are partial.
-Use [the tool contract](agent-interface.md#research-papers) for supported inputs.
+For a real subscription test, use a supported DOI with no public publisher
+copy. Follow [institutional access](agent-interface.md#institutional-access).
+Check for a verified PDF with source `institution`. A public PDF, an open
+browser window, or a cache hit does not prove institutional access. Check
+that the result and manifest contain no browser credentials or redirect URLs.
+
+The tests do not establish full upstream parity. Mimir uses the extraction
+order, not the flat-text screening mode. It does not import browser cookies,
+use paid API keys, automate login forms, unpack archives to disk, generate
+PDFs, or run the upstream AI agent. The tests cover selected upstream cases,
+not all publishers or all upstream tests. See [the tool contract](agent-interface.md#research-papers).
 
 ## Important limits
 

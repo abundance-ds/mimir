@@ -16,6 +16,58 @@ fn version(value: &Value) -> Option<u32> {
     (v.fract() == 0.0 && (1.0..=999.0).contains(&v)).then_some(v as u32)
 }
 
+/// Crossref can still point at an earlier eLife revision. Prefer the XML
+/// and PDF named by the article API. Probe upstream's four known CDN
+/// patterns only after the declared copies; never call a probe "current".
+pub(crate) async fn elife(http: &mut Session, record: &Record, links: &mut Vec<Candidate>) {
+    let Some(doi) = record.doi.as_deref() else {
+        return;
+    };
+    let Some(id) = elife_id(doi) else {
+        return;
+    };
+    let file = |rev: u32, kind, ext: &str| {
+        let mut link = Candidate::new(
+            kind,
+            "elife",
+            format!("https://cdn.elifesciences.org/articles/{id}/elife-{id}-v{rev}.{ext}"),
+        );
+        link.label = Some(format!("eLife v{rev}"));
+        link
+    };
+    let api = format!("https://api.elifesciences.org/articles/{id}");
+    if let Ok(item) = http.json("elife-api", &api).await {
+        if item["id"] == id && crate::resolve::matches_doi(&item, doi) {
+            if let Some(rev) = version(&item["version"]) {
+                for (kind, ext) in [(Kind::Pdf, "pdf"), (Kind::Xml, "xml")] {
+                    let mut link = file(rev, kind, ext);
+                    if item[ext] == link.url {
+                        if let Some(i) = links
+                            .iter()
+                            .position(|c| c.kind == kind && c.url == link.url)
+                        {
+                            // Keep the license and publication stage of this
+                            // exact rendition, not those of an older version.
+                            let prior = links.remove(i);
+                            link.license = prior.license;
+                            link.version = prior.version;
+                        }
+                        links.insert(0, link);
+                    }
+                }
+            }
+        }
+    }
+    links.extend((1..=4).map(|rev| file(rev, Kind::Xml, "xml")));
+}
+
+pub(super) fn elife_id(doi: &str) -> Option<&str> {
+    let id = doi
+        .strip_prefix("10.7554/elife.")
+        .or_else(|| doi.strip_prefix("10.7554/elife/"))?;
+    (!id.is_empty() && id.len() <= 10 && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
 pub(crate) async fn preprint(http: &mut Session, record: &Record) -> Option<Preprint> {
     let doi = record
         .doi
@@ -130,6 +182,39 @@ pub(crate) async fn europe_pmc(http: &mut Session, pmcid: &str) -> Vec<Candidate
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn elife_prefers_the_declared_revision_not_an_old_crossref_copy() {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|_| {
+            (200,"application/json",br#"{"id":"32822","doi":"10.7554/eLife.32822","xml":"https://cdn.elifesciences.org/articles/32822/elife-32822-v3.xml","version":3,"pdf":"https://cdn.elifesciences.org/articles/32822/elife-32822-v3.pdf"}"#)
+        });
+        let record = crate::parse_identifier("10.7554/eLife.32822").unwrap();
+        let mut links = vec![Candidate::new(
+            Kind::Xml,
+            "crossref",
+            "https://cdn.elifesciences.org/articles/32822/elife-32822-v1.xml",
+        )];
+        elife(&mut http, &record, &mut links).await;
+        assert!(links[0].url.ends_with("-v3.xml"));
+        assert!(links[1].url.ends_with("-v3.pdf"));
+        links[0].license = Some("cc-by".into());
+        links[0].version = Some("vor".into());
+        elife(&mut http, &record, &mut links).await;
+        assert_eq!(links[0].license.as_deref(), Some("cc-by"));
+        assert_eq!(links[0].version.as_deref(), Some("vor"));
+        let mut other = vec![];
+        elife(
+            &mut http,
+            &crate::parse_identifier("10.7554/elife.1234").unwrap(),
+            &mut other,
+        )
+        .await;
+        assert!(other
+            .iter()
+            .all(|l| l.url.contains("/1234/") && l.kind == Kind::Xml));
+        assert!(elife_id("10.7554/elife.32822.suppl").is_none());
+    }
 
     #[tokio::test]
     async fn uses_the_latest_matching_preprint_on_the_correct_server() {

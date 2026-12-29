@@ -24,7 +24,7 @@ const TOTAL_BYTES: usize = 128 * MIB;
 pub struct Attempt {
     source: String,
     url: String,
-    status: Option<u16>,
+    pub(crate) status: Option<u16>,
     pub outcome: String,
 }
 
@@ -123,10 +123,23 @@ pub(crate) fn public_url(raw: &str) -> String {
 // A batch shares the same quota as every concurrent call, not one quota per DOI.
 static NEXT: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
 async fn throttle(host: &str, backoff: Duration) -> Result<(), String> {
-    let interval = if host.ends_with(".ncbi.nlm.nih.gov") {
-        350
-    } else {
-        150
+    // Match the source ladder's per-host service budgets. In particular
+    // arXiv and public archive services are much slower than PMC.
+    let interval = match host {
+        "web.archive.org" => 8000,
+        "export.arxiv.org" | "arxiv.org" => 3000,
+        "ar5iv.labs.arxiv.org" => 2000,
+        "api.semanticscholar.org"
+        | "www.nature.com"
+        | "link.springer.com"
+        | "www.biorxiv.org"
+        | "www.medrxiv.org"
+        | "supp.apa.org"
+        | "academic.oup.com" => 1000,
+        "api.crossref.org" | "pmc-oa-opendata.s3.amazonaws.com" => 100,
+        "www.ebi.ac.uk" | "api.openalex.org" | "api.unpaywall.org" | "doi.org" => 200,
+        host if host.ends_with(".ncbi.nlm.nih.gov") => 350,
+        _ => 500,
     };
     let slot = {
         let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
@@ -134,12 +147,12 @@ async fn throttle(host: &str, backoff: Duration) -> Result<(), String> {
         next.retain(|_, t| *t > now);
         let at = next.entry(host.to_owned()).or_insert(now);
         let slot = (*at).max(now + backoff);
+        if slot > now + Duration::from_secs(10) {
+            return Err("Provider rate limit; retry later".into());
+        }
         *at = slot + Duration::from_millis(interval);
         slot
     };
-    if slot > Instant::now() + Duration::from_secs(3) {
-        return Err("Provider rate limit; retry later".into());
-    }
     sleep_until(slot).await;
     Ok(())
 }
@@ -205,7 +218,11 @@ impl Session {
     }
 
     pub async fn json(&mut self, source: &str, url: &str) -> Result<serde_json::Value, String> {
-        let response = self.get(source, url, "application/json", 4 * MIB).await?;
+        // eLife and other providers serve vendor-specific +json types
+        // and can reject a strict application/json Accept with HTTP 406.
+        let response = self
+            .get(source, url, "application/json, */*;q=0.1", 4 * MIB)
+            .await?;
         serde_json::from_slice(&response.bytes).map_err(|_| {
             self.outcome("Invalid metadata JSON");
             "Invalid metadata JSON".into()
@@ -219,13 +236,40 @@ impl Session {
         accept: &str,
         limit: usize,
     ) -> Result<Response, String> {
+        self.request(source, raw, accept, limit, true).await
+    }
+
+    /// Some metadata endpoints return a URL in Location rather than JSON.
+    /// Inspect that response without contacting the destination. A 404 can
+    /// contain a machine-readable distinction between missing work and file.
+    pub(crate) async fn lookup(
+        &mut self,
+        source: &str,
+        url: &str,
+        limit: usize,
+    ) -> Result<Response, String> {
+        self.request(source, url, "application/json", limit, false)
+            .await
+    }
+
+    async fn request(
+        &mut self,
+        source: &str,
+        raw: &str,
+        accept: &str,
+        limit: usize,
+        follow: bool,
+    ) -> Result<Response, String> {
         if self.exhausted() {
             return Err("Paper request budget exhausted".into());
         }
         let start = self.attempts.len();
-        let result = timeout_at(self.until, self.transfer(source, raw, accept, limit))
-            .await
-            .unwrap_or_else(|_| Err("Paper deadline reached".into()));
+        let result = timeout_at(
+            self.until,
+            self.transfer(source, raw, accept, limit, follow),
+        )
+        .await
+        .unwrap_or_else(|_| Err("Paper deadline reached".into()));
         if let Err(message) = &result {
             if self.attempts.len() > start {
                 self.outcome(message.clone());
@@ -240,6 +284,7 @@ impl Session {
         raw: &str,
         accept: &str,
         limit: usize,
+        follow: bool,
     ) -> Result<Response, String> {
         let mut url = Url::parse(raw).map_err(|_| "Malformed provider URL")?;
         let mut retry = None;
@@ -261,11 +306,14 @@ impl Session {
             if let Some(replay) = self.replay {
                 let (status, mime, body) = replay(&url);
                 attempt.status = Some(status);
-                if status == 302 {
+                if matches!(status, 301 | 302 | 303 | 307 | 308) {
                     url = url.join(mime).map_err(|_| "Invalid redirect")?;
+                    if !follow {
+                        return redirect_target(url);
+                    }
                     continue;
                 }
-                if status != 200 {
+                if status != 200 && (follow || status != 404) {
                     return Err(format!("HTTP {status}"));
                 }
                 if body.len() > limit {
@@ -302,6 +350,9 @@ impl Session {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|location| url.join(location).ok())
                     .ok_or("Invalid redirect")?;
+                if !follow {
+                    return redirect_target(url);
+                }
                 continue;
             }
             if matches!(status.as_u16(), 429 | 502..=504) && retry.is_none() {
@@ -316,7 +367,7 @@ impl Session {
                 attempt.outcome = "retry".into();
                 continue;
             }
-            if status.as_u16() != 200 {
+            if status.as_u16() != 200 && (follow || status.as_u16() != 404) {
                 return Err(format!("HTTP {}", status.as_u16()));
             }
             let length = response.content_length();
@@ -354,9 +405,43 @@ impl Session {
     }
 }
 
+fn redirect_target(url: Url) -> Result<Response, String> {
+    check(&url)?;
+    Ok(Response {
+        url: url.into(),
+        bytes: Vec::new(),
+        content_type: String::new(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn contact_lookup_does_not_follow_redirects_or_record_the_contact() {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|u| {
+            assert_eq!(u.host_str(), Some("api.unpaywall.org"));
+            (
+                302,
+                "https://other.example/?email=contact%40example.org",
+                b"",
+            )
+        });
+        http.lookup(
+            "unpaywall-metadata",
+            "https://api.unpaywall.org/v2/10.1234/example?email=contact%40example.org",
+            1024,
+        )
+        .await
+        .unwrap();
+        assert_eq!(http.attempts.len(), 1);
+        let log = serde_json::to_string(&http.attempts).unwrap();
+        assert!(
+            !log.contains("contact") && !log.contains("email") && !log.contains("other.example")
+        );
+    }
 
     #[test]
     fn filters_addresses_at_connect_time() {

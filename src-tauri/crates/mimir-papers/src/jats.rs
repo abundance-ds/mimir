@@ -9,10 +9,27 @@ const MAX_DEPTH: usize = 48;
 const MAX_INLINE_DEPTH: usize = 32;
 const XLINK: &str = "http://www.w3.org/1999/xlink";
 
-pub(crate) fn parse(bytes: &[u8], record: &Record, base: &str) -> Result<Document, String> {
+pub(super) fn read_xml(bytes: &[u8]) -> Result<XmlDocument<'_>, String> {
     if bytes.is_empty() || bytes.len() > MAX_XML {
         return Err("XML is empty or too large".into());
     }
+    let source = std::str::from_utf8(bytes).map_err(|_| "XML is not UTF-8")?;
+    // JATS and PubMed declare external DTDs. roxmltree never loads them.
+    // Reject internal entity declarations instead of expanding article input.
+    if source.contains("<!ENTITY") {
+        return Err("XML entity declarations are not supported".into());
+    }
+    XmlDocument::parse_with_options(
+        source,
+        roxmltree::ParsingOptions {
+            allow_dtd: true,
+            nodes_limit: MAX_NODES as u32,
+        },
+    )
+    .map_err(|_| "Invalid or oversized article XML".into())
+}
+
+pub(crate) fn parse(bytes: &[u8], record: &Record, base: &str) -> Result<Document, String> {
     let lower = String::from_utf8_lossy(&bytes[..bytes.len().min(8192)]).to_ascii_lowercase();
     for marker in [
         "does not allow downloading of the full text",
@@ -26,20 +43,7 @@ pub(crate) fn parse(bytes: &[u8], record: &Record, base: &str) -> Result<Documen
         }
     }
 
-    let source = std::str::from_utf8(bytes).map_err(|_| "XML is not UTF-8")?;
-    // JATS frequently declares an external DTD. roxmltree never loads it.
-    // Reject internal entity declarations instead of expanding article input.
-    if source.contains("<!ENTITY") {
-        return Err("XML entity declarations are not supported".into());
-    }
-    let xml = XmlDocument::parse_with_options(
-        source,
-        roxmltree::ParsingOptions {
-            allow_dtd: true,
-            nodes_limit: MAX_NODES as u32,
-        },
-    )
-    .map_err(|_| "Invalid or oversized article XML")?;
+    let xml = read_xml(bytes)?;
     let mut root = xml.root_element();
     // EFetch wraps even a single result. Never pick an arbitrary article
     // from a multi-record response or a nested citation.

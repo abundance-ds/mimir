@@ -1,0 +1,48 @@
+{
+  "reference": "fetchpdf 0.1.13 test_pdf_identity.py: verify_pdf_identity(text_pdf(first.splitlines() + PROSE), doi, title). The supplement is an intentional stricter rejection in Mimir.",
+  "prose": "Mothers were enrolled during the second trimester and offspring outcomes were ascertained at age four by parental report and physician diagnosis across the full cohort.",
+  "cases": [
+    {
+      "doi": "10.1111/all.14949",
+      "title": "The maternal diet index in pregnancy is associated with offspring allergic diseases: the Healthy Start study",
+      "first": "The maternal diet index in pregnancy is associated with offspring allergic diseases: the Healthy Start study",
+      "expected": "verified"
+    },
+    {
+      "doi": "10.1111/all.14949",
+      "title": "The maternal diet index in pregnancy is associated with offspring allergic diseases: the Healthy Start study",
+      "first": "A different paper with a different title",
+      "expected": "wrong_article"
+    },
+    {
+      "doi": "10.1111/all.14949",
+      "title": "The maternal diet index in pregnancy is associated with offspring allergic diseases: the Healthy Start study",
+      "first": "SUPPLEMENTARY INFORMATION\nThe maternal diet index in pregnancy is associated with offspring allergic diseases: the Healthy Start study",
+      "expected": "verified"
+    },
+    {
+      "doi": "10.1111/all.14949",
+      "title": "The maternal diet index in pregnancy is associated with offspring allergic diseases: the Healthy Start study",
+      "first": "The maternal diet index in pregnancy is associated with offspring allergic diseases: the Healthy Start study\nhttps://doi.org/10.1111/\nall.14949",
+      "expected": "verified"
+    },
+    {
+      "doi": "10.1103/physrevlett.63.16",
+      "title": "Observation of <mml:math xmlns:mml=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\"><mml:mrow><mml:mmultiscripts><mml:mrow><mml:mi mathvariant=\"normal\">B</mml:mi></mml:mrow><mml:mprescripts/><mml:none/><mml:mrow><mml:mn>8</mml:mn></mml:mrow></mml:mmultiscripts></mml:mrow></mml:math> solar neutrinos in the Kamiokande-II detector",
+      "first": "Observation of 8B solar neutrinos in the Kamiokande-II detector",
+      "expected": "verified"
+    },
+    {
+      "doi": "10.1103/physrevlett.63.16",
+      "title": "Observation of <mml:math xmlns:mml=\"http://www.w3.org/1998/Math/MathML\" display=\"inline\"><mml:mrow><mml:mmultiscripts><mml:mrow><mml:mi mathvariant=\"normal\">B</mml:mi></mml:mrow><mml:mprescripts/><mml:none/><mml:mrow><mml:mn>8</mml:mn></mml:mrow></mml:mmultiscripts></mml:mrow></mml:math> solar neutrinos in the Kamiokande-II detector",
+      "first": "Search for proton decay into charged leptons",
+      "expected": "wrong_article"
+    },
+    {
+      "doi": "10.1177/absent",
+      "title": "Moving citizens online: Using salience &amp; message framing to motivate behavior change",
+      "first": "Moving citizens online: Using salience & message framing to motivate behavior change",
+      "expected": "verified"
+    }
+  ]
+}

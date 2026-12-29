@@ -3,12 +3,16 @@
 
 use serde::{Deserialize, Serialize};
 
+mod archives;
+mod arxiv;
 mod datasets;
+mod dspace;
 mod elsevier;
 mod engine;
 mod html;
 mod http;
 mod jats;
+mod locations;
 mod pages;
 mod pdf;
 mod publisher;
@@ -18,12 +22,13 @@ mod routes;
 mod structured;
 mod supplements;
 
-pub use engine::{fetch, fetch_with_library, Download, LibraryError, PdfMode, Report, Request};
+pub use engine::{fetch, fetch_with_library, Download, FetchMode, LibraryError, Report, Request};
 pub use http::Attempt;
 use http::Session;
 pub use pages::{Page, Pages};
 pub use resolve::parse_identifier;
 pub use routes::{publisher_routes, PublisherRoutes};
+pub use FetchMode as PdfMode;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -37,11 +42,12 @@ pub struct Record {
     pub pages: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Xml,
     Html,
+    Latex,
     Pdf,
     Supplement,
     Dataset,

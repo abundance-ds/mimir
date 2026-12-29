@@ -25,7 +25,8 @@ pub(crate) fn register(registry: &ToolRegistry) -> Result<(), String> {
                 "items": {"type":"string", "minLength":1, "maxLength":550},
                 "minItems":1, "maxItems":4, "uniqueItems":true
             },
-            "pdf": {"enum":["fallback","always","never"], "default":"fallback", "description":"Prefer XML then HTML with Markdown. Request a separate PDF always, never, or when structured full text is missing."},
+            "pdf": {"enum":["fallback","always","never"], "default":"fallback", "description":"Prefer XML then HTML with Markdown, then arXiv source. Request a PDF always, never, or when none of these are available."},
+            "latex":{"enum":["fallback","always","never"],"default":"fallback","description":"Original arXiv source when Markdown is missing, always, or never. Do not execute or compile it."},
             "supplementary": {"type":"boolean", "description":"Also fetch supplementary files or archives. Do not unpack them."},
             "datasets": {"type":"boolean", "description":"Also fetch linked research data. Files can be large."},
             "figures": {"type":"boolean", "description":"Also download referenced figure images."},
@@ -267,15 +268,28 @@ mod tests {
         let tool = registry.descriptor("paper.fetch").unwrap();
         assert_eq!(tool.source, ToolSource::Native);
         assert_eq!(tool.mcp_alias, "paper_fetch");
+        let fields = &tool.input_schema["properties"];
+        assert_eq!(
+            fields["latex"]["enum"],
+            json!(["fallback", "always", "never"])
+        );
+        assert_eq!(fields["access"]["default"], "public");
+        assert!(fields.get("part").is_some());
+        for hidden in ["cookies", "token", "email", "url", "institutional"] {
+            assert!(fields.get(hidden).is_none());
+        }
         for input in [
             json!({}),
             json!({"identifier":[]}),
             json!({"identifier":"1234","refresh":"yes"}),
             json!({"identifier":"file:///etc/hosts"}),
             json!({"identifier":"10.1234/ok", "cookies":"browser"}),
+            json!({"identifier":"10.1016/example","access":"signin","email":"agent-secret"}),
+            json!({"identifier":"10.1093/example","access":"institutional","url":"https://other.example/agent-secret"}),
             json!({"identifier":["1","2","3","4","5"]}),
             json!({"identifier":["10.1234/ok","doi:10.1234/OK"]}),
             json!({"identifier":"12345", "pdf":"render"}),
+            json!({"identifier":"12345","latex":"compile"}),
             json!({"identifier":"12345","access":"signin"}),
             json!({"identifier":"10.1038/nature12373","access":"signin","pdf":"always"}),
             json!({"identifier":"10.1038/nature12373","access":"signin","cookies":"secret"}),
@@ -293,6 +307,7 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(error.code, ToolErrorCode::InvalidInput);
+            assert!(!error.message.contains("agent-secret"));
         }
     }
 }

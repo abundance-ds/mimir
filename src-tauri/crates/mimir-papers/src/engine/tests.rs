@@ -1,4 +1,5 @@
 use super::*;
+use crate::PdfMode;
 use url::Url;
 
 const ARTICLE: &[u8] = include_bytes!("../../tests/fixtures/article.xml");
@@ -210,6 +211,89 @@ async fn plos_mirrors_are_fallbacks_not_duplicate_transfers() {
 }
 
 #[tokio::test]
+async fn source_is_below_structured_text_and_above_pdf_and_can_be_disabled() {
+    const TEX: &[u8] = br"\documentclass{article}\begin{document}Title\end{document}";
+    fn stored(url: &Url) -> Reply {
+        match (url.domain(),url.path()) {
+            (Some("api.openalex.org"),_)=>(200,"application/json",br#"{"doi":"10.1234/traffic","locations":[{"is_oa":true,"pdf_url":"https://arxiv.org/pdf/1706.03762","version":"publishedVersion"}]}"#),
+            (_,"/e-print/1706.03762")=>(200,"application/x-tex",TEX),
+            (_,"/pdf/1706.03762")=>(200,"application/pdf",PDF),
+            _=>fixture(url)
+        }
+    }
+    for (use_xml, mode, primary, source) in [
+        (true, FetchMode::Fallback, Kind::Xml, false),
+        (true, FetchMode::Always, Kind::Xml, true),
+        (false, FetchMode::Fallback, Kind::Latex, true),
+        (false, FetchMode::Never, Kind::Pdf, false),
+    ] {
+        let mut http = Session::new().unwrap();
+        http.replay = if use_xml {
+            Some(stored)
+        } else {
+            Some(|url| {
+                if url.path().ends_with("/search") {
+                    (404, "text/plain", b"")
+                } else {
+                    stored(url)
+                }
+            })
+        };
+        let report = retrieve(
+            &mut http,
+            &Request {
+                latex: mode,
+                ..request()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            report.downloads[0].origin.kind, primary,
+            "{:?}",
+            report.attempts
+        );
+        let file = report
+            .downloads
+            .iter()
+            .find(|f| f.origin.kind == Kind::Latex);
+        assert_eq!(file.is_some(), source);
+        assert_eq!(
+            serde_json::to_string(&report.attempts)
+                .unwrap()
+                .contains("/e-print/"),
+            source
+        );
+        if let Some(file) = file {
+            assert_eq!(file.bytes, TEX);
+            assert_eq!(file.origin.version.as_deref(), Some("submittedVersion"));
+            assert!(report.downloads.iter().all(|d| d.origin.kind != Kind::Pdf));
+        }
+    }
+}
+
+#[tokio::test]
+async fn fall_through_a_wrong_core_copy_to_a_verified_archive() {
+    let mut http = Session::new().unwrap();
+    http.replay = Some(|url| {
+        match url.domain(){
+        Some("api.core.ac.uk")=>(200,"application/json",br#"{"results":[{"doi":"10.1234/traffic","downloadUrl":"https://other.example/other.pdf"}]}"#),
+        Some("other.example")=>(200,"application/pdf",b"%PDF-1.6\npreview"),
+        Some("scholar.archive.org")=>(302,"https://web.archive.org/web/20200101120000if_/https://repo.example/work.pdf",b""),
+        Some("web.archive.org")=>{
+            assert!(url.path().contains("120000id_/"));
+            (200,"application/pdf",PDF)
+        }
+        _=>(404,"text/plain",b"missing")
+    }
+    });
+    let report = retrieve(&mut http, &request()).await.unwrap();
+    let file = &report.downloads[0];
+    assert_eq!(file.verification, "verified");
+    assert_eq!(file.origin.source, "ia_scholar");
+}
+
+#[tokio::test]
 async fn library_runs_only_after_public_retrieval_and_never_uses_discovered_urls() {
     fn replay(url: &Url) -> Reply {
         if url.domain() == Some("doi.org") {
@@ -246,7 +330,10 @@ async fn library_runs_only_after_public_retrieval_and_never_uses_discovered_urls
         bytes
     });
     let report = run(&mut session, &req, |route| async move {
-        assert_eq!(route.pdf, "https://www.nature.com/articles/traffic.pdf");
+        assert_eq!(
+            route.pdf.as_deref(),
+            Some("https://www.nature.com/articles/traffic.pdf")
+        );
         Ok(MATCHING.clone())
     })
     .await
@@ -291,6 +378,8 @@ async fn library_runs_only_after_public_retrieval_and_never_uses_discovered_urls
 async fn live_nature_example() {
     let report = fetch(&Request {
         identifier: "10.1038/nature12373".into(),
+        figures: true,
+        supplementary: true,
         ..Default::default()
     })
     .await

@@ -31,6 +31,16 @@ impl Entry {
             Kind::Xml => ("paper", "xml"),
             Kind::Html => ("paper", "html"),
             Kind::Pdf => ("paper", "pdf"),
+            Kind::Latex => (
+                "source",
+                match self.content_type.as_str() {
+                    "application/x-tar+gzip" => "tar.gz",
+                    "application/x-tar" => "tar",
+                    "application/x-tex+gzip" => "tex.gz",
+                    "application/x-tex" => "tex",
+                    _ => "bin",
+                },
+            ),
             Kind::Pages => ("pages", "json"),
             Kind::References => ("references", "json"),
             Kind::Supplement => ("supplement", self.extension()),
@@ -144,7 +154,7 @@ impl Cache {
     fn new(root: &Path, request: &Request) -> Result<Self, String> {
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(3, request)).map_err(|e| e.to_string())?)
+            Sha256::digest(serde_json::to_vec(&(4, request)).map_err(|e| e.to_string())?)
         );
         Ok(Self {
             root: root.into(),
@@ -173,9 +183,12 @@ impl Cache {
         else {
             return Ok(None);
         };
-        if receipt.key != self.key || receipt.files.is_empty() || receipt.files.len() > 53 {
+        if receipt.key != self.key || receipt.files.is_empty() || receipt.files.len() > 54 {
             return Ok(None);
         }
+        // Keep only the selected artifact as we check all file hashes.
+        // The view must use the exact bytes that passed validation.
+        let mut part = None;
         for entry in &receipt.files {
             if entry.sha256.len() != 64
                 || !entry.sha256.bytes().all(|b| b.is_ascii_hexdigit())
@@ -188,15 +201,19 @@ impl Cache {
                 return Ok(None);
             }
             let bytes = fs::read(file).map_err(|e| e.to_string())?;
-            if format!("{:x}", Sha256::digest(bytes)) != entry.sha256 {
+            if format!("{:x}", Sha256::digest(&bytes)) != entry.sha256 {
                 return Ok(None);
             }
+            if self.view.as_ref().and_then(View::file_kind) == Some(entry.origin.kind) {
+                part = Some(bytes);
+            }
         }
-        self.result(receipt, path, true).map(Some)
+        self.result(receipt, path, true, part).map(Some)
     }
     fn store(&self, request: &Request, report: Report) -> Result<Value, String> {
         let mut files = Vec::new();
         let mut outline = Outline::default();
+        let mut part = None;
         for Download {
             origin,
             bytes,
@@ -216,6 +233,9 @@ impl Cache {
             };
             write_private_bytes_atomic(self.path(&entry.name())?, &bytes)
                 .map_err(|e| e.to_string())?;
+            if self.view.as_ref().and_then(View::file_kind) == Some(entry.origin.kind) {
+                part = Some(bytes);
+            }
             files.push(entry);
         }
         let receipt = Receipt {
@@ -231,7 +251,8 @@ impl Cache {
         };
         // A failed refresh must not replace the last usable retrieval.
         let usable = receipt.files.iter().any(|e| {
-            matches!(e.origin.kind, Kind::Markdown | Kind::Pdf) && e.verification != "unverified"
+            matches!(e.origin.kind, Kind::Markdown | Kind::Pdf | Kind::Latex)
+                && e.verification != "unverified"
         });
         let path = self.path(if usable {
             "provenance.json"
@@ -242,23 +263,20 @@ impl Cache {
         manifest["request"] = json!(request);
         manifest["attempts"] = json!(report.attempts);
         write_private_json_atomic(&path, &manifest).map_err(|e| e.to_string())?;
-        self.result(receipt, path, false)
+        self.result(receipt, path, false, part)
     }
-    fn result(&self, receipt: Receipt, path: PathBuf, cached: bool) -> Result<Value, String> {
+    fn result(
+        &self,
+        receipt: Receipt,
+        path: PathBuf,
+        cached: bool,
+        part: Option<Vec<u8>>,
+    ) -> Result<Value, String> {
         let mut value = if let Some(view) = &self.view {
             let mut selected = view.select(&receipt.outline, |kind| {
-                let file = receipt
-                    .files
-                    .iter()
-                    .find(|f| f.origin.kind == kind)
-                    .ok_or_else(|| {
-                        format!("{kind:?} not available. Check the paper and retrieval options.")
-                    })?;
-                let data = fs::read(self.path(&file.name())?).map_err(|e| e.to_string())?;
-                if format!("{:x}", Sha256::digest(&data)) != file.sha256 {
-                    return Err("Paper changed on disk".into());
-                }
-                Ok(data)
+                part.ok_or_else(|| {
+                    format!("{kind:?} not available. Check the paper and retrieval options.")
+                })
             })?;
             selected["identifier"] = json!(receipt.identifier);
             selected["figuresReferenced"] = json!(receipt.figures_referenced);
@@ -270,6 +288,7 @@ impl Cache {
             result
         };
         let mut primary = None;
+        let mut priority = 0;
         let mut status = "unavailable";
         for (index, file) in receipt.files.iter().enumerate() {
             let local = self.path(&file.name())?;
@@ -284,13 +303,20 @@ impl Cache {
                     value["pdfVersion"] = json!(file.origin.version);
                     value["pdfVerification"] = json!(file.verification);
                 }
+                Kind::Latex => value["sourcePath"] = json!(local),
                 Kind::Pages => value["pagesPath"] = json!(local),
                 Kind::References => value["referencesPath"] = json!(local),
                 _ => (),
             }
-            if file.origin.kind == Kind::Markdown
-                || (file.origin.kind == Kind::Pdf && primary.is_none())
-            {
+            let rank = match file.origin.kind {
+                Kind::Markdown => 4,
+                Kind::Pdf if file.verification == "verified" => 3,
+                Kind::Latex => 2,
+                Kind::Pdf => 1,
+                _ => 0,
+            };
+            if rank > priority {
+                priority = rank;
                 primary = Some(local);
                 status = if file.verification == "unverified" {
                     "unverified"
@@ -328,6 +354,34 @@ mod tests {
             figures_referenced: 0,
             warnings: vec![],
         }
+    }
+
+    #[test]
+    fn original_source_has_a_fixed_extension_and_does_not_replace_markdown() {
+        let tmp = tempfile::tempdir().unwrap();
+        let request = Request {
+            identifier: "10.48550/arxiv.1706.03762".into(),
+            ..Default::default()
+        };
+        let cache = Cache::new(tmp.path(), &request).unwrap();
+        let mut source = sample();
+        let file = &mut source.downloads[0];
+        file.origin.kind = Kind::Latex;
+        file.content_type = "application/x-tar+gzip".into();
+        file.verification = "source_format";
+        let result = cache.store(&request, source).unwrap();
+        assert_eq!(result["status"], "available");
+        assert!(result["primaryPath"].as_str().unwrap().ends_with(".tar.gz"));
+        let hit = cache.load().unwrap().unwrap();
+        assert_eq!(hit["sourcePath"], result["primaryPath"]);
+        let mut both = sample();
+        let mut file = sample().downloads.pop().unwrap();
+        file.origin.kind = Kind::Latex;
+        file.content_type = "application/x-tex".into();
+        both.downloads.push(file);
+        let result = cache.store(&request, both).unwrap();
+        assert!(result["sourcePath"].as_str().unwrap().ends_with(".tex"));
+        assert!(result["primaryPath"].as_str().unwrap().ends_with(".md"));
     }
 
     #[test]
