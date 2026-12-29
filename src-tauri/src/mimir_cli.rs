@@ -13,6 +13,7 @@ const MIMIR_AGENTS_SOURCE: &str = include_str!("../../bin/mimir-agents.mjs");
 const MIMIR_SCOPES_SOURCE: &str = include_str!("../../bin/mimir-scopes.mjs");
 const MIMIR_PACKAGES_SOURCE: &str = include_str!("../../bin/mimir-packages.mjs");
 const PI_EXTENSION_SOURCE: &str = include_str!("../../bin/pi-mimir-extension.ts");
+const PI_INCLUDES_SOURCE: &str = include_str!("../../bin/pi-mimir-includes.mjs");
 const PI_GRAPH_SOURCE: &str = include_str!("../../bin/pi-mimir-graph.mjs");
 const PI_GRAPH_EDITOR_SOURCE: &str = include_str!("../../bin/pi-mimir-graph-editor.mjs");
 const PI_FILES_SOURCE: &str = include_str!("../../bin/pi-mimir-files.mjs");
@@ -316,6 +317,10 @@ fn install_pi_extension_at(path: &Path) -> Result<(), String> {
         .ok_or_else(|| "The Pi extension needs a parent directory.".to_string())?;
     // Publish dependencies before the entry point that imports them.
     write_if_changed(
+        &directory.join("pi-mimir-includes.mjs"),
+        PI_INCLUDES_SOURCE.as_bytes(),
+    )?;
+    write_if_changed(
         &directory.join("pi-mimir-graph.mjs"),
         PI_GRAPH_SOURCE.as_bytes(),
     )?;
@@ -332,7 +337,7 @@ fn install_pi_extension_at(path: &Path) -> Result<(), String> {
 
 /// Atomically write `contents` to `path`, skipping the write (and its fsyncs)
 /// when the file already holds exactly those bytes. Install runs on every app
-/// start before the window shows, so the common case must not pay for four
+/// start before the window shows, so the common case must not pay for extra
 /// fsyncs. Any read failure falls through to the normal atomic write.
 fn write_if_changed(path: &Path, contents: &[u8]) -> Result<(), String> {
     if matches!(fs::read(path), Ok(existing) if existing == contents) {
@@ -596,6 +601,7 @@ mod tests {
         );
         for source in [
             PI_EXTENSION_SOURCE,
+            PI_INCLUDES_SOURCE,
             PI_GRAPH_SOURCE,
             PI_GRAPH_EDITOR_SOURCE,
             PI_FILES_SOURCE,

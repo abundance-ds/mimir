@@ -3,13 +3,14 @@ import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
 import {
   createGraphAutocompleteProvider, graphMentionAt, graphMentions, graphReferenceIds, registerGraphReferences,
-  alwaysOnGraphReferenceIds, registerInstructionGraphReferences,
+  alwaysOnGraphReferenceIds,
 } from './pi-mimir-graph.mjs'
+import { registerFileReferences } from './pi-mimir-files.mjs'
 
 const link = (id, title = id) => `[${title}](mimir://graph/${id})`
 const node = (id = 'pricing', overrides = {}) => ({
   id, title: 'Pricing policy', kind: 'decision', scopeId: 'team:main',
-  sourcePath: `/team/graph/${id}.md`, sourceRevision: 'revision-2', ...overrides,
+  sourcePath: `/team/graph/${id}.md`, sourceRevision: 'revision-2', redacted: false, ...overrides,
 })
 const context = (id, overrides = {}) => ({
   nodes: [node(id)], markdown: `# ${id}\n\nCurrent saved content.`,
@@ -60,7 +61,7 @@ function harness({ tool, entries = [], mode = 'tui' } = {}) {
 }
 
 function attachment(text) {
-  return JSON.parse(text.split('\n\n<mimir_graph_context>\n')[1].split('\n</mimir_graph_context>')[0])
+  return text.split('\n\n<mimir_graph_context>\n')[1].split('\n</mimir_graph_context>')[0]
 }
 
 test('recognizes Graph queries at the cursor without taking file or command completion', () => {
@@ -109,14 +110,14 @@ test('uses native Graph search with cancellation and title, kind, and scope sugg
   const h = harness({ tool: async () => ({ items: [
     node('pricing', { title: 'Price [A] & B\n\u001b[31m', kind: 'decision' }),
     node('private-note', { kind: 'note', scopeId: 'private:main' }),
-    node('workspace-note', { scopeId: 'project:one' }),
+    node('workspace-note', { scopeId: 'project:one', description: 'Local policy' }),
   ] }) })
   const result = await h.state.provider.getSuggestions(['Use @g:price'], 0, 12, options())
   assert.deepEqual(h.calls[0].args, { query: 'price', limit: 12 })
   assert.equal(h.calls[0].name, 'graph_find')
   assert.ok(h.calls[0].signal instanceof AbortSignal)
   assert.deepEqual(result.items.filter(item => item.mimirGraph).map(item => item.description), [
-    'decision · Team', 'note · Private', 'decision · Workspace',
+    'decision · Team', 'note · Private', 'decision · Workspace · Local policy',
   ])
   assert.equal(result.items[0].label.includes('\u001b'), false)
   assert.match(result.items[0].value, /Price \\\[A\\\] &amp; B/)
@@ -227,7 +228,9 @@ test('injects fresh, deduplicated, bounded native context and preserves images',
   assert.equal(result.action, 'transform')
   assert.equal(result.images, images)
   assert.ok(result.text.startsWith(prompt))
-  const records = attachment(result.text).records
+  assert.match(attachment(result.text), /# pricing\n\nCurrent saved content\.\n\n# other/)
+  assert.doesNotMatch(result.text, /sourceRevision|graphRevision|\/team\/graph|revision-2/)
+  const records = h.entries.at(-1).data
   assert.deepEqual(records.map(record => record.id), ['pricing', 'other'])
   assert.equal(records[0].sourceRevision, 'revision-2')
   assert.equal(records[0].graphRevision, 12)
@@ -244,7 +247,8 @@ test('does not expand links inside attached record contents or unselected search
     : context(args.focusId, { markdown: `Selected content mentions ${link('neighbor')}.` }) })
   const completed = await h.complete()
   const result = await h.input(completed.lines[0])
-  assert.deepEqual(attachment(result.text).records.map(record => record.id), ['pricing'])
+  assert.match(attachment(result.text), /Selected content mentions/)
+  assert.deepEqual(h.entries.at(-1).data.map(record => record.id), ['pricing'])
   assert.deepEqual(h.calls.map(call => call.name), ['graph_find', 'graph_context'])
 })
 
@@ -274,19 +278,33 @@ test('retains native sensitive-record redaction and reports shortened excerpts',
     nodes: [node('pricing', { redacted: true })],
     markdown: 'Sensitive record metadata and contents were redacted.',
   }) })
-  const redacted = attachment((await h.input(link('pricing'))).text).records[0]
-  assert.equal(redacted.redacted, true)
-  assert.match(redacted.excerpt, /redacted/)
+  const redacted = attachment((await h.input(link('pricing'))).text)
+  assert.equal(h.entries.at(-1).data[0].redacted, true)
+  assert.match(redacted, /redacted/)
   assert.match(h.notices[0].text, /redacted/)
-  const long = harness({ tool: async () => context('pricing', { markdown: '😀'.repeat(4000) }) })
-  const shortened = attachment((await long.input(link('pricing'))).text).records[0]
-  assert.equal(shortened.truncated, true)
-  assert.equal(Array.from(shortened.excerpt).length, 3500)
+  const long = harness({ tool: async () => context('pricing', { markdown: '😀'.repeat(50_000) }) })
+  const full = attachment((await long.input(link('pricing'))).text)
+  assert.ok(full.includes('😀'.repeat(50_000)))
+  assert.doesNotMatch(full, /Truncated/)
   const nativeTruncated = harness({ tool: async () => context('pricing', { truncatedBodies: 1 }) })
-  assert.equal(attachment((await nativeTruncated.input(link('pricing'))).text).records[0].truncated, true)
+  assert.match(attachment((await nativeTruncated.input(link('pricing'))).text), /Truncated/)
 })
 
-test('stops incomplete queries, too many references, and excessive context before sending', async () => {
+test('short entries survive and longer entries share the remaining characters in proportion', async () => {
+  const bodies = { a: '😀'.repeat(5000), b: 'B'.repeat(35_000), c: 'C'.repeat(70_000) }
+  const h = harness({ tool: async (_, { focusId }) => context(focusId, { markdown: bodies[focusId] }) })
+  const prompt = ['c', 'b', 'a', 'c'].map(id => link(id)).join(' ')
+  const result = await h.input(prompt)
+  const text = attachment(result.text)
+  assert.ok(Array.from(result.text.slice(prompt.length)).length <= 72_000)
+  assert.ok(text.includes(bodies.a))
+  assert.equal(text.match(/Truncated/g).length, 2)
+  assert.ok(text.match(/B+/g).some(match => match.length > 22_000))
+  assert.ok(text.match(/C+/g).some(match => match.length > 44_000))
+  assert.equal(h.calls.length, 3)
+})
+
+test('stops incomplete queries and too many references without budgeting hidden paths', async () => {
   const h = harness()
   assert.equal((await h.input('Use @g:pricing')).action, 'handled')
   assert.match(h.notices.at(-1).text, /Choose a Graph result/)
@@ -297,8 +315,7 @@ test('stops incomplete queries, too many references, and excessive context befor
   const huge = harness({ tool: async () => context('pricing', {
     nodes: [node('pricing', { sourcePath: 'x'.repeat(40_000) })],
   }) })
-  assert.equal((await huge.input(link('pricing'))).action, 'handled')
-  assert.match(huge.notices.at(-1).text, /too large/)
+  assert.equal((await huge.input(link('pricing'))).action, 'transform')
 })
 
 test('does not send partial context on missing records, invalid responses, or network errors', async () => {
@@ -347,7 +364,7 @@ test('resubmission replaces generated context with a fresh snapshot', async () =
   const first = await h.input(`Use ${link('pricing')}`)
   const second = await h.input(first.text)
   assert.equal(second.text.split('<mimir_graph_context>').length, 2)
-  assert.equal(attachment(second.text).records[0].sourceRevision, 'revision-2')
+  assert.equal(h.entries.at(-1).data[0].sourceRevision, 'revision-2')
   assert.equal(h.calls.length, 2)
 })
 
@@ -403,7 +420,7 @@ function instructionHarness(tool = async (_name, args) => context(args.focusId, 
 })) {
   const handlers = new Map(), calls = [], notices = []
   const ctx = { hasUI: true, ui: { notify(text) { notices.push(text) } } }
-  registerInstructionGraphReferences({ on(name, handler) { handlers.set(name, handler) } }, async (name, args, signal) => {
+  registerFileReferences({ getAllTools: () => [], on(name, handler) { handlers.set(name, handler) } }, async (name, args, signal) => {
     calls.push({ name, args, signal })
     return tool(name, args, signal)
   })
@@ -413,7 +430,7 @@ function instructionHarness(tool = async (_name, args) => context(args.focusId, 
     async run(contextFiles, sections = {}) {
       const event = { systemPromptOptions: { contextFiles, sections } }
       await handlers.get('before_agent_start')(event, ctx)
-      return sections.mimir_instruction_graph_context ? JSON.parse(sections.mimir_instruction_graph_context) : null
+      return sections.mimir_instruction_graph_context || null
     },
   }
 }
@@ -448,7 +465,7 @@ test('project and organisation context load directly without an extra wrapper he
     '## Mimir', link('on-demand'),
     '## Custom instructions', link('conditional'),
   ].join('\n'))])
-  assert.deepEqual(result.records.map(record => record.id), ['project', 'company'])
+  assert.match(result, /# project[\s\S]*# company/)
   assert.deepEqual(alwaysOnGraphReferenceIds([instructions([
     '## PROJECT CONTEXT ##', link('project'),
     '## Organizational context', link('company'),
@@ -475,8 +492,8 @@ test('automatic instruction context reads each id directly with safe native cont
     { name: 'graph_context', args: { focusId: 'one', maxNodes: 1 } },
     { name: 'graph_context', args: { focusId: 'two', maxNodes: 1 } },
   ])
-  assert.deepEqual(result.records.map(record => record.id), ['one', 'two'])
-  assert.equal(result.records[0].sourceRevision, 'revision-2')
+  assert.match(result, /# one[\s\S]*# two/)
+  assert.doesNotMatch(result, /revision-2|sourcePath|graphRevision|later/)
 })
 
 test('automatic instruction context drops sensitive entries entirely, even with unsafe fixture content', async () => {
@@ -501,7 +518,7 @@ test('unavailable, malformed, deleted, and unmounted references do not block oth
     return context(args.focusId, { nodes: [node(args.focusId, { redacted: false })] })
   })
   const result = await h.run([instructions(alwaysOn('missing', 'malformed', 'deleted', 'unmounted', 'valid'))])
-  assert.deepEqual(result.records.map(record => record.id), ['valid'])
+  assert.match(result, /# valid/)
   assert.equal(h.notices.length, 4)
   assert.ok(h.notices.every(text => text.includes('session can continue')))
 })
@@ -509,15 +526,15 @@ test('unavailable, malformed, deleted, and unmounted references do not block oth
 test('automatic instruction context refreshes each run and clears removed references', async () => {
   let revision = 0
   const h = instructionHarness(async (_name, args) => context(args.focusId, {
-    nodes: [node(args.focusId, { redacted: false, sourceRevision: `revision-${++revision}` })],
+    markdown: `Updated content ${++revision}`,
   }))
   const sections = {}
   const files = [instructions(alwaysOn('one'))]
-  assert.equal((await h.run(files, sections)).records[0].sourceRevision, 'revision-1')
-  assert.equal((await h.run(files, sections)).records[0].sourceRevision, 'revision-2')
+  assert.match(await h.run(files, sections), /Updated content 1/)
+  assert.match(await h.run(files, sections), /Updated content 2/)
   h.handlers.get('session_shutdown')({}, h.ctx)
   h.handlers.get('session_start')({}, h.ctx)
-  assert.equal((await h.run(files, sections)).records[0].sourceRevision, 'revision-3')
+  assert.match(await h.run(files, sections), /Updated content 3/)
   assert.equal(await h.run([instructions(link('conditional'))], sections), null)
   assert.deepEqual(sections, {})
 })
@@ -528,15 +545,24 @@ test('automatic instruction context bounds references, excerpts, and total size 
   }))
   const result = await h.run([instructions(alwaysOn(...Array.from({ length: 10 }, (_, i) => `entry-${i}`)))])
   assert.equal(h.calls.length, 8)
-  assert.ok(result.records.length > 0 && result.records.length < 8)
-  assert.ok(JSON.stringify(result).length <= 32_000)
-  assert.ok(result.records.every(record => record.truncated && Array.from(record.excerpt).length === 3500))
+  assert.equal(Array.from(result).filter(c => c === '😀').length, 32_000)
   assert.ok(h.notices.some(text => text.includes('first eight')))
   const huge = instructionHarness(async (_name, args) => context(args.focusId, {
-    nodes: [node(args.focusId, { redacted: false, sourcePath: 'x'.repeat(40_000) })],
+    markdown: 'α'.repeat(95_000),
   }))
-  assert.equal(await huge.run([instructions(alwaysOn('huge'))]), null)
-  assert.ok(huge.notices[0].includes('context limit'))
+  const large = await huge.run([instructions(alwaysOn('huge'))])
+  assert.ok(Array.from(large).length <= 72_000)
+  assert.match(large, /Truncated/)
+})
+
+test('a prompt snapshot replaces the same always-on entry without expanding its links', async () => {
+  const h = instructionHarness()
+  const event = {
+    prompt: (await harness().input(link('one'))).text,
+    systemPromptOptions: { contextFiles: [instructions(alwaysOn('one', 'two'))], sections: {} },
+  }
+  await h.handlers.get('before_agent_start')(event, h.ctx)
+  assert.deepEqual(h.calls.map(call => call.args.focusId), ['two'])
 })
 
 test('session replacement cancels automatic context and cannot change the new session', async () => {

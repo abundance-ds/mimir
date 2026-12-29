@@ -18,13 +18,13 @@ async function fixture(t, entries = {}) {
 }
 const source = (root, content, name = 'AGENTS.md') => ({ path: path.join(root, name), content })
 
-function harness(cwd) {
+function harness(cwd, graphTool) {
   const handlers = new Map()
   const state = { reader: 'builtin:read' }
   registerFileReferences({
     on(name, handler) { handlers.set(name, handler) },
     getAllTools() { return [{ name: 'read', sourceInfo: { path: state.reader } }] },
-  })
+  }, graphTool)
   const ctx = { cwd }
   handlers.get('session_start')({}, ctx)
   return {
@@ -108,42 +108,69 @@ test('missing files, directories, invalid UTF-8, and binary files do not prevent
   assert.match(result.notices.join('\n'), /not a regular file/)
 })
 
-test('caps each file at 2000 lines, reports truncation, and does not expand omitted references', async t => {
+test('keeps imports over 2000 lines intact and never expands an omitted reference', async t => {
+  const full = 'line\n'.repeat(5000)
   const root = await fixture(t, {
-    'large.md': `${'line\n'.repeat(FILE_IMPORT_LIMITS.fileLines)}@omitted.md\n`,
-    'omitted.md': 'Not included', 'exact.md': 'line\n'.repeat(FILE_IMPORT_LIMITS.fileLines),
+    'large.md': `${'line\n'.repeat(30_000)}@omitted.md\n`,
+    'omitted.md': 'Not included', 'exact.md': full,
   })
   const result = await expandFileReferences([source(root, '@large.md\n@exact.md')], { cwd: root })
   assert.equal(result.files.length, 2)
-  assert.equal(result.files[0].lines, 2000)
   assert.equal(result.files[0].truncated, true)
+  assert.equal(result.files[1].content, full)
   assert.equal(result.files[1].truncated, false)
   assert.match(formatFileReferences(result), /Import truncated.*Use read/)
+  assert.ok(formatFileReferences(result).length <= 72_000)
 })
 
-test('caps total lines and unique import attempts', async t => {
+test('shares the character budget and caps unique import attempts', async t => {
   const entries = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`file-${i}.md`, 'line\n'.repeat(2000)]))
   const root = await fixture(t, entries)
   const result = await expandFileReferences([source(root, Object.keys(entries).map(name => `@${name}`).join('\n'))], { cwd: root })
-  assert.equal(result.files.reduce((sum, file) => sum + file.lines, 0), 8000)
+  assert.equal(result.files.length, FILE_IMPORT_LIMITS.files)
+  assert.ok(result.files.every(file => file.truncated && file.content.length > 1500))
+  assert.ok(formatFileReferences(result).length <= 72_000)
   assert.match(result.notices.join('\n'), /budget reached/)
   const missing = await expandFileReferences([source(root, Array.from({ length: 40 }, (_, i) => `@missing-${i}.md`).join('\n'))], { cwd: root })
   assert.equal(missing.notices.length, FILE_IMPORT_LIMITS.files + 1)
   assert.match(missing.notices.at(-1), /budget reached/)
 })
 
-test('caps bytes even for huge single lines and preserves complete UTF-8', async t => {
+test('keeps Unicode intact on huge single lines and shares the budget with nested files', async t => {
   const root = await fixture(t, {
-    'wide.md': `first\n${'😀'.repeat(FILE_IMPORT_LIMITS.bytes)}\n@hidden.md`, 'hidden.md': 'No',
-    'multibyte.md': `${'é'.repeat(FILE_IMPORT_LIMITS.bytes / 2 - 1)}x😀`,
+    'wide.md': `@nested.md\n${'😀'.repeat(120_000)}\n@hidden.md`, 'hidden.md': 'No',
+    'nested.md': 'é'.repeat(12_000),
   })
-  const result = await expandFileReferences([source(root, '@wide.md\n@multibyte.md')], { cwd: root })
+  const result = await expandFileReferences([source(root, '@wide.md')], { cwd: root })
   assert.equal(result.files.length, 2)
-  assert.ok(result.files.every(file => file.truncated))
-  assert.equal(result.files[0].content, 'first')
-  assert.equal(result.files[1].content, '')
-  assert.ok(result.files.reduce((sum, file) => sum + Buffer.byteLength(file.content), 0) <= FILE_IMPORT_LIMITS.bytes)
+  assert.equal(result.files[0].truncated, true)
+  assert.ok(result.files[0].content.endsWith('😀'))
+  assert.equal(result.files[1].content, 'é'.repeat(12_000))
+  assert.ok(Array.from(formatFileReferences(result)).length <= 72_000)
   assert.deepEqual(result.notices, [])
+})
+
+test('a later sibling cannot expose a nested file outside the final parent excerpt', async t => {
+  const root = await fixture(t, {
+    'a.md': `${'a'.repeat(45_000)}\n@hidden.md\n`, 'hidden.md': 'Not included',
+    'b.md': 'b'.repeat(60_000),
+  })
+  const result = await expandFileReferences([source(root, '@a.md\n@b.md')], { cwd: root })
+  assert.equal(result.files.length, 2)
+  assert.doesNotMatch(formatFileReferences(result), /hidden\.md|Not included/)
+})
+
+test('AGENTS.md graph entries and imported files share one startup budget', async t => {
+  const root = await fixture(t, { 'a.md': 'a'.repeat(52_000), 'b.md': 'complete small file' })
+  const h = harness(root, async () => ({
+    nodes: [{ id: 'one', kind: 'note', scopeId: 'team:main', sourcePath: '/one.md', sourceRevision: 'v1', redacted: false }],
+    graphRevision: 1, markdown: 'b'.repeat(54_000),
+  }))
+  const sections = await h.run([source(root, '@a.md\n@b.md\n## Project context\n[One](mimir://graph/one)')])
+  assert.match(sections.mimir_file_context, /Import truncated/)
+  assert.match(sections.mimir_file_context, /complete small file/)
+  assert.match(sections.mimir_instruction_graph_context, /Truncated/)
+  assert.ok(Object.values(sections).join('').length <= 72_000)
 })
 
 test('caps recursion at four hops with a notice', async t => {

@@ -104,6 +104,17 @@ headless `--print` routines (which have no TUI status line), or runs where
 conversation to resume. CLI flags are defined by `agy --help`; see the
 [Antigravity CLI guide](https://antigravity.google/docs/cli-using).
 
+## Inclusion budget
+
+Each expansion has 72,000 Unicode characters, including headings and notices.
+One prompt's Graph selections share a budget. Startup Graph references and
+local imports share another. Each read-result expansion and each native
+Graph context request has its own budget. Nested files use the parent
+expansion's budget. Direct reads and original instruction text do not count.
+Include full entries when possible. On overflow, keep short items intact,
+share the remainder proportionally among larger items, prefer paragraph
+boundaries and mark omissions. There is no separate per-item text limit.
+
 ## Pi Graph references
 
 The Pi extension accepts `@g:`, `@g:<query>`, and `@g: <multiword query>` in the
@@ -115,7 +126,7 @@ links do not start Graph completion.
 Search uses `graph_find` across mounted scopes; an empty query lists recent
 entries. Native summaries supply source path, scope, and revision. Incompatible
 results produce a visible diagnostic rather than an empty list. The menu
-shows title, kind, and scope, with explicit searching, no-match, and unavailable
+shows title, kind, scope and optional description, with searching, no-match and unavailable
 states. Enter and Tab select a record without sending the prompt. **Use as
 text** inserts a literal code span without attaching Graph data; Escape closes
 the menu. An unresolved query remains editable instead of producing repeated
@@ -136,14 +147,13 @@ reference. Selection inserts a standard `mimir://graph/` Markdown link. No Pi
 installation or global keybinding is modified. Pi has one custom-editor slot;
 competing editor-replacement extensions cannot share it with this adapter.
 
-On submission, Graph links outside literal code receive fresh native
-`graph_context` excerpts, one node per link. The prompt carries the snapshot,
-source path, scope, and revision, so steering and queued follow-ups keep their
-own context. References are deduplicated; linked neighbors are not loaded.
-Native context redaction still applies to sensitive records. Excerpts can be
-shortened; full content remains available through `graph_get`.
+On submission, Graph links outside literal code receive fresh Markdown
+from `graph_context`, one node per distinct link. Steering and queued follow-ups
+keep the snapshot in their own prompt. Source identity and revisions stay in
+branch-local session entries, outside model text. Neighbors are not expanded.
+Native redaction applies. See [Inclusion budget](#inclusion-budget).
 
-A prompt accepts at most eight references and 32,000 context characters.
+A prompt accepts at most eight references.
 An unavailable selected record, source mismatch, or failed context request
 blocks submission and restores the text draft if the editor is empty. A newer
 draft is never replaced; the failed prompt remains in Pi's input history.
@@ -182,8 +192,8 @@ conditional references outside these sections. For example:
 ```
 
 Before each agent run, Pi refreshes up to eight unique references from these
-sections through `graph_context` with `maxNodes: 1`. It injects bounded
-excerpts, with source identity and truncation status. Literal code and comments
+sections through `graph_context` with `maxNodes: 1`. An explicit prompt
+selection takes precedence over the same automatic entry. Literal code and comments
 are excluded. `AGENT.md` and `SKILL.md` do not opt into this automatic policy.
 Conditional links remain available for direct reads by the agent.
 
@@ -213,8 +223,8 @@ working directory. Inline references also work. Escape spaces with a backslash,
 for example `@docs/My\ File.md`; quoted paths do not import. Code spans,
 fenced and indented code, HTML comments, emails, and Graph mentions are excluded.
 
-Each expansion permits 2,000 lines per imported file, 8,000 lines and 256 KiB
-of file content in total, 32 distinct path attempts, and four import levels.
+Each expansion permits 32 distinct path attempts and four import levels
+within the [inclusion budget](#inclusion-budget).
 Canonical paths prevent duplicate and cyclic imports. Truncated content and
 skipped imports carry notices; the agent can read omitted content explicitly.
 Only the included portion of an imported file can select further imports.
@@ -239,8 +249,9 @@ Import sets and budgets are local to each expansion; there is no session-wide
 cache that could survive a file edit, compaction, or branch switch.
 
 `bin/pi-mimir-files.mjs` owns parsing, bounded reads, and injection. It shares
-the literal-text mask with the Graph reference parser. The native installer
-publishes the module before `~/.mimir/pi/mimir-tools.ts`; no global Pi package
+the literal-text mask with the Graph reference parser and the allocator in
+`bin/pi-mimir-includes.mjs` with Graph injection. The native installer
+publishes these modules before `~/.mimir/pi/mimir-tools.ts`; no global Pi package
 or user configuration is changed.
 
 ## Project instructions

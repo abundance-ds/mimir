@@ -1,6 +1,7 @@
 // Called by the Rust test server. No synthetic Graph responses and no model calls.
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -24,6 +25,21 @@ async function rpc(method, params, signal, notification = false) {
 }
 await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'pi-graph-contract', version: '1' } })
 await rpc('notifications/initialized', {}, undefined, true)
+for (const [name, args, expected] of [
+  ['graph_find', { query: 'Project Alpha' }, /\[Project Alpha\]\(mimir:\/\/graph\/project-alpha\)/],
+  ['graph_get', { id: 'project-alpha' }, /# Project Alpha/],
+  ['graph_context', { focusId: 'project-alpha' }, /## Related/],
+]) {
+  const result = await rpc('tools/call', { name, arguments: args })
+  assert.match(result.content[0].text, expected)
+  assert.doesNotMatch(result.content[0].text, /sourceRevision|sourcePath|graphRevision/)
+  assert.ok(result.structuredContent)
+}
+const cliGet = (...flags) => execFileSync(process.execPath, [
+  fileURLToPath(new URL('../bin/mimir.mjs', import.meta.url)), 'call', 'graph_get', '{"id":"project-alpha"}', ...flags,
+], { encoding: 'utf8' })
+assert.match(cliGet(), /^# Project Alpha/)
+assert.ok(JSON.parse(cliGet('--json')).provenance.sourceRevision)
 const calls = []
 async function callTool(name, args, signal) {
   calls.push({ name, args })
@@ -53,9 +69,9 @@ for (const text of ['@g:', '@g:Project', '@g: Project Al']) {
   const completed = provider.applyCompletion([text], 0, text.length, item, result.prefix)
   const injected = await handlers.get('input')({ source: 'interactive', text: completed.lines[0] }, ctx)
   assert.equal(injected.action, 'transform')
-  assert.match(injected.text, /Business graph context/)
+  assert.match(injected.text, /# Project Alpha · project · Workspace/)
   assert.match(injected.text, /Project Alpha/)
-  assert.match(injected.text, /sourceRevision/)
+  assert.doesNotMatch(injected.text, /sourceRevision|sourcePath|graphRevision/)
   assert.equal(injected.text.includes('## person'), false, 'do not attach neighbors')
 }
 for (const text of ['@g:woeifn', '@g: weoifn']) {
@@ -119,7 +135,8 @@ if (process.env.MIMIR_PI_PACKAGE_DIR) for (const mode of ['regular', 'fullscreen
       const prompt = (await captured()).at(-1).text
       assert.match(prompt, /\[Project Alpha\]\(mimir:\/\/graph\/project-alpha\)/)
       assert.match(prompt, /<mimir_graph_context>/)
-      assert.match(prompt, /"scopeId": "project:test"/)
+      assert.match(prompt, /# Project Alpha · project · Workspace/)
+      assert.doesNotMatch(prompt, /sourceRevision|sourcePath/)
       assert.equal(output.includes('Prompt not sent'), false)
       if (!index) {
         output = ''

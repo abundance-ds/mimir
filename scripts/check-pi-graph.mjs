@@ -47,10 +47,10 @@ const server = createServer(async (request, response) => {
       if (failDiscovery) throw new Error('Synthetic discovery failure.')
       result = { tools: [{
         name: 'mimir_state', description: 'Synthetic state.', inputSchema: { type: 'object', properties: {} },
-      }, ...(rpc.params.includeAll ? [
+      },
         { name: 'graph_get', description: 'Read a graph record by id.', inputSchema: graphGetSchema },
         { name: 'graph_find', description: 'Search Graph.', inputSchema: { type: 'object' } },
-      ] : [])] }
+      ] }
     }
     else if (rpc.params.name === 'graph_find') {
       if (searchDelay) await delay(searchDelay)
@@ -59,6 +59,7 @@ const server = createServer(async (request, response) => {
       result = { structuredContent: { items: searchFixtures.filter(node => terms.every(term => node.title.toLowerCase().includes(term))) } }
     }
     else if (rpc.params.name === 'graph_get') result = {
+      content: [{ type: 'text', text: '# Pricing policy\n\nFull record from an explicit direct read.' }],
       structuredContent: { id: rpc.params.arguments.id, body: 'Full record from an explicit direct read.' },
     }
     else if (rpc.params.name === 'graph_context') {
@@ -72,7 +73,7 @@ const server = createServer(async (request, response) => {
           }],
           graphRevision: 17, truncatedBodies: 0,
           markdown: id === 'pricing'
-            ? '# Pricing policy\n\nOnly this selected record reaches the model.'
+            ? `# Pricing policy\n\nOnly this selected record reaches the model.${contextRevision === 'new-revision' ? ' Updated body.' : ''}`
             : 'Sensitive fixture text must never reach the automatic context.',
         } }
     }
@@ -105,6 +106,7 @@ try {
   process.env.MIMIR_MCP_URL = `http://127.0.0.1:${server.address().port}/mcp`
   const entry = path.join(directory, 'mimir-tools.ts')
   await copyFile('bin/pi-mimir-extension.ts', entry)
+  await copyFile('bin/pi-mimir-includes.mjs', path.join(directory, 'pi-mimir-includes.mjs'))
   await copyFile('bin/pi-mimir-graph.mjs', path.join(directory, 'pi-mimir-graph.mjs'))
   await copyFile('bin/pi-mimir-graph-editor.mjs', path.join(directory, 'pi-mimir-graph-editor.mjs'))
   await copyFile('bin/pi-mimir-files.mjs', path.join(directory, 'pi-mimir-files.mjs'))
@@ -152,7 +154,9 @@ try {
   const graphGet = extension.tools.get('mimir_graph_get').definition
   assert.deepEqual(graphGet.parameters, graphGetSchema)
   const beforeGet = requests.length
-  assert.equal((await graphGet.execute('direct-call', { id: 'conditional' })).details.id, 'conditional')
+  const direct = await graphGet.execute('direct-call', { id: 'conditional' })
+  assert.equal(direct.details.id, 'conditional')
+  assert.match(direct.content[0].text, /^# Pricing policy/)
   assert.deepEqual(requests.slice(beforeGet).map(rpc => ({ method: rpc.method, params: rpc.params })), [{
     method: 'tools/call', params: { name: 'graph_get', arguments: { id: 'conditional' } },
   }])
@@ -180,7 +184,8 @@ try {
   const injected = await emit('input', { type: 'input', source: 'interactive', text: prompt })
   assert.equal(injected.action, 'transform')
   assert.match(injected.text, /Only this selected record reaches the model/)
-  assert.match(injected.text, /saved-revision/)
+  assert.doesNotMatch(injected.text, /saved-revision|sourceRevision/)
+  assert.equal(entries.at(-1).data[0].sourceRevision, 'saved-revision')
   assert.equal(injected.text.includes('pricing-note'), false)
   assert.deepEqual(requests.find(rpc => rpc.params?.name === 'graph_context').params.arguments, {
     focusId: 'pricing', maxNodes: 1, scopeIds: [fixtures[0].scopeId],
@@ -368,8 +373,9 @@ try {
   assert.match(patchedRead.content[1].text, /# Synthetic project/)
   assert.match(effectivePrompt, /Read mimir:\/\/graph\/<id> links directly with mimir_graph_get/)
   assert.equal(effectivePrompt.includes('Sensitive fixture text'), false)
-  const automaticRecords = JSON.parse(prepared.systemPromptOptions.sections.mimir_instruction_graph_context).records
-  assert.deepEqual(automaticRecords.map(record => record.id), ['pricing'])
+  const automatic = prepared.systemPromptOptions.sections.mimir_instruction_graph_context
+  assert.match(automatic, /# Pricing policy/)
+  assert.doesNotMatch(automatic, /sourceRevision|saved-revision/)
   assert.ok(requests.slice(startupRequests).every(rpc => rpc.params.name === 'graph_context'))
   assert.equal(requests.slice(startupRequests).some(rpc => rpc.params.arguments.focusId === 'conditional'), false)
   assert.ok(notices.some(notice => /unavailable.*session can continue/.test(notice.text)))
@@ -378,7 +384,8 @@ try {
   const refreshed = await runner.emitBeforeAgentStart({ messageType: 'user', prompt: 'Try again.' }, {
     cwd: directory, contextFiles,
   })
-  assert.match(buildSystemPrompt(refreshed.systemPromptOptions), /new-revision/)
+  assert.match(buildSystemPrompt(refreshed.systemPromptOptions), /Updated body/)
+  assert.doesNotMatch(buildSystemPrompt(refreshed.systemPromptOptions), /new-revision/)
   assert.match(buildSystemPrompt(refreshed.systemPromptOptions), /# Updated synthetic project/)
   assert.ok(!buildSystemPrompt(refreshed.systemPromptOptions).includes('# Synthetic project'))
   assert.deepEqual(errors, [])

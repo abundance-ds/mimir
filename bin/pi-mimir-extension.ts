@@ -1,7 +1,7 @@
 import { CustomEditor, type ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { Editor, SelectList, getKeybindings, truncateToWidth } from "@mariozechner/pi-tui";
 import { Type } from "@sinclair/typebox";
-import { registerGraphReferences, registerInstructionGraphReferences } from "./pi-mimir-graph.mjs";
+import { registerGraphReferences } from "./pi-mimir-graph.mjs";
 import { createGraphEditorClass } from "./pi-mimir-graph-editor.mjs";
 import { registerFileReferences } from "./pi-mimir-files.mjs";
 
@@ -70,8 +70,7 @@ export default function mimirTools(pi: ExtensionAPI) {
     });
     return editor;
   });
-  registerInstructionGraphReferences(pi, callGraphTool);
-  registerFileReferences(pi);
+  registerFileReferences(pi, callGraphTool);
 
   pi.on("before_agent_start", async (event) => {
     if (Array.isArray(event.systemPromptOptions?.promptGuidelines)) {
