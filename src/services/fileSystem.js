@@ -79,6 +79,11 @@ export async function readFile(path, snapshot, knownStamp) {
   return result.content
 }
 
+// Editor files, unlike Files sidebar entries, can be outside the workspace.
+export function revealFile(path) {
+  return invoke('reveal_in_finder', { path })
+}
+
 export async function openHtmlInBrowser(path) {
   if (!isTauri()) {
     throw new Error('Open in browser is available in the desktop app.')

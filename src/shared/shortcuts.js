@@ -14,7 +14,7 @@ export const SHORTCUTS = [
   { id: 'zoom-in', scope: 'global', label: 'Zoom interface in', key: '+', aliases: ['='], codes: ['Equal', 'NumpadAdd'], shift: null },
   { id: 'zoom-out', scope: 'global', label: 'Zoom interface out', key: '-', aliases: ['_'], codes: ['Minus', 'NumpadSubtract'], shift: null },
   { id: 'zoom-reset', scope: 'global', label: 'Reset interface zoom', key: '0', codes: ['Digit0', 'Numpad0'], shift: null },
-  { id: 'close', scope: 'panel', label: 'Close tab in focused panel', key: 'w' },
+  { id: 'close', scope: 'panel', label: 'Close tab or selected Editor tabs', key: 'w' },
   { id: 'cycle-previous', scope: 'panel', label: 'Previous tab in focused panel', key: 'ArrowLeft', alt: true, direction: -1 },
   { id: 'cycle-next', scope: 'panel', label: 'Next tab in focused panel', key: 'ArrowRight', alt: true, direction: 1 },
   { id: 'inline-ai', scope: 'editor', label: 'Inline AI', key: 'k' },
@@ -44,6 +44,19 @@ export const SHORTCUTS = [
   })),
   { id: 'go-to-terminal', scope: 'quick-open', label: 'New terminal', key: '0', launcherKind: 'terminal' },
 ]
+
+// Tab-local gestures belong in Settings, not in the app-wide command matcher.
+export function editorTabGestures() {
+  const mac = platformKind() === 'macos'
+  const shift = mac ? '⇧' : 'Shift'
+  return [
+    { id: 'tab-range', label: 'Select a range of tabs', keys: [shift, 'Click'] },
+    { id: 'tab-toggle', label: 'Select or deselect a tab', keys: [mac ? '⌘' : 'Ctrl', 'Click'] },
+    { id: 'tab-clear', label: 'Clear the tab selection', keys: ['Esc'] },
+    { id: 'tab-menu', label: 'Open the tab menu', keys: ['Right-click'] },
+    { id: 'tab-keyboard-menu', label: 'Open the menu for the focused tab', keys: [shift, 'F10'] },
+  ]
+}
 
 export function matchShortcut({ key = '', code = '', primary = false, alt = false, shift = false }, scopes = ['global', 'panel', 'editor']) {
   if (!primary) return null

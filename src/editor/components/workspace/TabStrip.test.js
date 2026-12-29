@@ -174,52 +174,62 @@ describe('TabStrip', () => {
     expect(closeButton.attributes('title')).toBe('Close')
   })
 
-  it('offers close and Move to Trash actions in a named-file tab menu', async () => {
+  it('offers file and close actions for the clicked tab without activating it', async () => {
     const w = mountStrip({
-      tabs: [{
-        id: 'trash-tab',
-        name: 'temp-note.md',
-        path: '/work/temp-note.md',
-        dirty: true,
-        lifecycleAction: 'trash',
-      }],
+      tabs: [twoDocs[0], { ...twoDocs[1], path: '/work/sub/notes.md', relativePath: 'sub/notes.md' }],
     }, {
       attachTo: document.body,
       global: { stubs: { Teleport: true, Transition: false } },
     })
 
-    await fileTabs(w)[0].trigger('contextmenu', { clientX: 40, clientY: 20 })
+    await fileTabs(w)[1].trigger('contextmenu', { clientX: 40, clientY: 20 })
     await w.vm.$nextTick()
     const menu = w.get('[role="menu"][aria-label="Tab actions"]')
-    expect(menu.findAll('[role="menuitem"]').map(item => item.text())).toEqual([
-      expect.stringContaining('Close tab'),
-      'Move to Trash…',
+    const items = menu.findAll('[role="menuitem"]')
+    expect(items.map(item => item.get('span').text())).toEqual([
+      'Copy Path', 'Copy Relative Path', 'Reveal in Finder', 'Close', 'Close Others', 'Close All',
     ])
-    expect(document.activeElement).toBe(menu.get('[data-tab-menu-action="close"]').element)
+    expect(document.activeElement).toBe(items[0].element)
 
     await menu.trigger('keydown', { key: 'ArrowDown' })
-    expect(document.activeElement).toBe(menu.get('[data-tab-menu-action="discard"]').element)
+    expect(document.activeElement).toBe(items[1].element)
     await menu.trigger('keydown', { key: 'Escape' })
     await w.vm.$nextTick()
-    expect(document.activeElement).toBe(fileTabs(w)[0].element)
+    expect(document.activeElement).toBe(fileTabs(w)[1].element)
 
-    await fileTabs(w)[0].trigger('contextmenu', { clientX: 40, clientY: 20 })
-    await w.get('[data-tab-menu-action="discard"]').trigger('click')
-    expect(w.emitted('discard-tab')).toEqual([[0]])
+    await fileTabs(w)[1].trigger('keydown', { key: 'F10', shiftKey: true })
+    await w.findAll('[role="menuitem"]')[1].trigger('click')
+    expect(w.emitted('tab-action')).toEqual([[{ action: 'copy-relative-path', id: 'tab-2' }]])
+    expect(w.emitted('select-tab')).toBeUndefined()
     w.unmount()
   })
 
-  it('uses draft language in the tab menu and hides lifecycle actions when unavailable', async () => {
-    const w = mountStrip({
-      tabs: [{ id: 'draft-tab', name: 'Untitled.md', dirty: true, lifecycleAction: 'draft' }],
-    }, { global: { stubs: { Teleport: true, Transition: false } } })
+  it('omits unavailable path actions, and closes the menu if the target is replaced', async () => {
+    const w = mountStrip({ tabs: [twoDocs[0], { ...twoDocs[1], path: '/outside/notes.md' }] },
+      { global: { stubs: { Teleport: true } } })
+    const labels = () => w.findAll('[role=menuitem]').map(item => item.get('span').text())
+    await fileTabs(w)[0].trigger('contextmenu')
+    expect(labels()).toEqual(['Close', 'Close Others', 'Close All'])
+    await fileTabs(w)[1].trigger('contextmenu')
+    expect(labels()).toEqual(['Copy Path', 'Reveal in Finder', 'Close', 'Close Others', 'Close All'])
+    await w.setProps({ tabs: [twoDocs[0], { id: 'replacement', name: 'other.md' }] })
+    expect(w.find('[role=menu]').exists()).toBe(false)
+    w.unmount()
+  })
 
-    await fileTabs(w)[0].trigger('contextmenu', { clientX: 10, clientY: 10 })
-    expect(w.get('[data-tab-menu-action="discard"]').text()).toBe('Discard draft…')
-
-    await w.setProps({ tabs: [{ id: 'draft-tab', name: 'Untitled.md', dirty: true }] })
-    await fileTabs(w)[0].trigger('contextmenu', { clientX: 10, clientY: 10 })
-    expect(w.find('[data-tab-menu-action="discard"]').exists()).toBe(false)
+  it('shows only group actions, with a single keyboard anchor and a mark on each selected tab', async () => {
+    const w = mountStrip({ activeTab: 1, selectedTabIds: new Set(twoDocs.map(tab => tab.id)) },
+      { global: { stubs: { Teleport: true } } })
+    expect(w.get('[role=tablist]').attributes('aria-multiselectable')).toBe('true')
+    expect(fileTabs(w).map(tab => tab.attributes('aria-selected'))).toEqual(['true', 'true'])
+    expect(fileTabs(w).map(tab => tab.attributes('tabindex'))).toEqual(['-1', '0'])
+    expect(w.findAll('.pane-tab.grouped .file-tab svg')).toHaveLength(2)
+    await fileTabs(w)[0].trigger('contextmenu')
+    const items = w.findAll('[role=menuitem]')
+    expect(items.map(item => item.get('span').text())).toEqual(['Close 2 Tabs', 'Close Others'])
+    expect(items[1].element.disabled).toBe(true)
+    await items[0].trigger('click')
+    expect(w.emitted('tab-action')).toEqual([[{ action: 'close', id: 'tab-1' }]])
     w.unmount()
   })
 

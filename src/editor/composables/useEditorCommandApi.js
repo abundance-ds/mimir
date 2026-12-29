@@ -31,8 +31,7 @@ export function useEditorCommandApi({
   restoreEditorFocus,
   activateDiff,
   saveCurrentFile,
-  dismissEditorSurface,
-  closeEditorTab,
+  closeActiveTab,
   openSettings,
   commentPrompt,
   onDocumentChanged,
@@ -391,11 +390,6 @@ export function useEditorCommandApi({
     return true
   }
 
-  async function mimirCloseActiveTab() {
-    if (await dismissEditorSurface()) return true
-    return closeEditorTab(displayActiveTab?.value ?? activeVisibleFileIndex.value)
-  }
-
   function mimirOpenSettings(section = 'appearance') {
     openSettings(section)
   }
@@ -409,7 +403,7 @@ export function useEditorCommandApi({
       return documents.propose(input, publish, signal)
     },
     mimirActive,
-    mimirCloseActiveTab,
+    mimirCloseActiveTab: closeActiveTab,
     mimirCommentAction,
     mimirComments,
     mimirCycleTab,

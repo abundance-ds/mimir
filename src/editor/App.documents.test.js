@@ -17,13 +17,13 @@ import { loadSession } from '../services/session.js'
 import { parseCommentTags, stripCommentTags } from '../services/comments/parser.js'
 import AppHeader from './components/shell/AppHeader.vue'
 import { openHtmlPreview } from '../services/htmlPreview.js'
-import { openHtmlInBrowser } from '../services/fileSystem.js'
+import { openHtmlInBrowser, revealFile } from '../services/fileSystem.js'
 import { installNativeEditorMenu } from './nativeMenu.js'
 import { renderWorkspaceAgentInstructions } from '../services/agentInstructions.js'
 
 const io = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn() }))
 vi.mock('../services/session.js', () => ({ loadSession: vi.fn(async () => null), saveSession: vi.fn(async () => {}) }))
-vi.mock('../services/fileSystem.js', () => ({ readFile: io.read, saveFile: io.save, openFileDialog: vi.fn(), saveFileDialog: vi.fn(), openHtmlInBrowser: vi.fn(), readBinaryFile: vi.fn() }))
+vi.mock('../services/fileSystem.js', () => ({ readFile: io.read, saveFile: io.save, openFileDialog: vi.fn(), saveFileDialog: vi.fn(), openHtmlInBrowser: vi.fn(), revealFile: vi.fn(), readBinaryFile: vi.fn() }))
 vi.mock('./nativeMenu.js', () => ({ installNativeEditorMenu: vi.fn(async () => true), shouldInstallNativeEditorMenu: () => false }))
 vi.mock('../services/agentInstructions.js', () => ({ renderWorkspaceAgentInstructions: vi.fn() }))
 vi.mock('../services/htmlPreview.js', () => ({
@@ -47,12 +47,12 @@ const InlineAIStub = defineComponent({
   template: '<div />',
 })
 
-async function setup({ embedded = true, attachTo, workspacePath = '/work', startupWorkspacePath = '' } = {}) {
+async function setup({ embedded = true, attachTo, workspacePath = '/work', startupWorkspacePath = '', realHeader = false } = {}) {
   const files = useFileStore()
   const wrapper = mount(App, {
     props: { embedded, workspacePath, startupWorkspacePath, workspacePaths: ['/work'] },
     attachTo,
-    global: { stubs: { AppHeader: true, AppFooter: true, SettingsDialog: true, NewTabPage: true, InlineAI: InlineAIStub, GitDiffView: true, Teleport: true, Transition: false } },
+    global: { stubs: { AppHeader: !realHeader, AppFooter: true, SettingsDialog: true, NewTabPage: true, InlineAI: InlineAIStub, GitDiffView: true, Teleport: true, Transition: false } },
   })
   await flushPromises()
   const surface = wrapper.findComponent(EditorSurface)
@@ -60,6 +60,158 @@ async function setup({ embedded = true, attachTo, workspacePath = '/work', start
   const type = text => surface.vm.getView().dispatch({ changes: { from: 0, insert: text }, userEvent: 'input.type' })
   return { files, wrapper, surface, open, type }
 }
+
+describe('Editor tab gestures and menus', () => {
+  beforeEach(() => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  async function setupTabs(options) {
+    const h = await setup({ attachTo: document.body, realHeader: true, ...options })
+    const { wrapper, open } = h
+    await open('/work/sub/a.md')
+    await open('/work/b.md')
+    await open('/work/c.md')
+    const tab = name => wrapper.get(`.file-tab[aria-label="${name}"]`)
+    const selected = () => wrapper.findAll('.file-tab[aria-selected="true"]').map(item => item.attributes('aria-label'))
+    const click = async (name, keys) => {
+      await tab(name).trigger('pointerdown', { button: 0, ...keys })
+      document.dispatchEvent(new PointerEvent('pointerup'))
+      await nextTick()
+    }
+    const menu = async (name, label) => {
+      await tab(name).trigger('contextmenu')
+      const item = wrapper.findAll('[role=menuitem]').find(el => el.get('span').text() === label)
+      expect(item, label).toBeDefined()
+      await item.trigger('click')
+      await flushPromises()
+    }
+    return { ...h, tab, click, menu, selected }
+  }
+
+  it('uses the clicked file for path and Finder commands without changing the open document', async () => {
+    const { files, menu } = await setupTabs()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    await menu('a.md', 'Copy Path')
+    await menu('a.md', 'Copy Relative Path')
+    expect(writeText.mock.calls).toEqual([['/work/sub/a.md'], ['sub/a.md']])
+    await menu('a.md', 'Reveal in Finder')
+    expect(revealFile).toHaveBeenCalledWith('/work/sub/a.md')
+    expect(files.currentFile.path).toBe('/work/c.md')
+  })
+
+  it('extends from the active tab, toggles individual tabs, and closes the selection with Command+W', async () => {
+    const { files, click, tab, selected } = await setupTabs({ embedded: false })
+    await click('a.md', { shiftKey: true })
+    expect(selected()).toEqual(['a.md', 'b.md', 'c.md'])
+    await click('b.md', { shiftKey: true })
+    expect(selected()).toEqual(['b.md', 'c.md'])
+    await click('a.md', { metaKey: true })
+    await click('b.md', { metaKey: true })
+    expect(selected()).toEqual(['a.md', 'c.md'])
+    expect(files.currentFile.path).toBe('/work/c.md')
+    await tab('b.md').trigger('keydown', { key: 'w', metaKey: true })
+    await flushPromises()
+    expect(files.openFiles.map(file => file.path).filter(Boolean)).toEqual(['/work/b.md'])
+    expect(selected()).toEqual(['b.md'])
+  })
+
+  it('can deselect the active tab, clear a group, and close only the right-clicked tab', async () => {
+    const { files, tab, click, menu, selected } = await setupTabs()
+    await click('a.md', { shiftKey: true })
+    await click('c.md', { metaKey: true })
+    expect(selected()).toEqual(['a.md', 'b.md'])
+    expect(files.currentFile.path).toBe('/work/sub/a.md')
+    await tab('c.md').trigger('keydown', { key: 'Escape' })
+    expect(selected()).toEqual(['a.md'])
+    await click('b.md', { metaKey: true })
+    await click('c.md')
+    expect(selected()).toEqual(['c.md'])
+    await click('b.md', { metaKey: true })
+    await menu('a.md', 'Close')
+    expect(files.openFiles.map(file => file.path)).not.toContain('/work/sub/a.md')
+    expect(selected()).toEqual(['c.md'])
+  })
+
+  it('keeps selected ids through Close Others and closes them via the embedded close command', async () => {
+    const { wrapper, files, click, menu, selected } = await setupTabs()
+    await click('a.md', { metaKey: true })
+    await menu('a.md', 'Close Others')
+    expect(files.openFiles.map(file => file.path)).toEqual(['/work/sub/a.md', '/work/c.md'])
+    expect(selected()).toEqual(['a.md', 'c.md'])
+    expect(await wrapper.vm.mimirCloseActiveTab()).toBe(true)
+    expect(files.openFiles).toHaveLength(0)
+    expect(wrapper.emitted('empty')).toHaveLength(1)
+  })
+
+  it('keeps a Git review visible when Close Others removes its last file tab', async () => {
+    const { wrapper, files, menu } = await setupTabs()
+    useGitReviewStore().workspacePath = '/work'
+    invoke.mockResolvedValueOnce({ path: 'b.md', status: 'modified', snapshot: 'review' })
+    await wrapper.vm.mimirReviewGit({ file: 'b.md' })
+    await menu('Changes · b.md', 'Close Others')
+    expect(files.visibleOpenFiles).toHaveLength(0)
+    expect(wrapper.vm.activeNavigationTab).toBe('__git_review__')
+    expect(wrapper.emitted('empty')).toBeUndefined()
+    await wrapper.vm.mimirCloseActiveTab()
+    expect(wrapper.emitted('empty')).toHaveLength(1)
+  })
+
+  it('stops at Cancel and keeps the remaining group open', async () => {
+    const { wrapper, files, click, menu, open, type } = await setupTabs()
+    await open('/work/sub/a.md')
+    type('Keep: ')
+    await click('c.md')
+    await click('a.md', { shiftKey: true })
+    await menu('b.md', 'Close 3 Tabs')
+    expect(wrapper.get('#close-confirm-description').text()).toContain('a.md')
+    await wrapper.get('.btn-cancel').trigger('click')
+    await flushPromises()
+    expect(files.openFiles.find(file => file.path === '/work/sub/a.md').dirty).toBe(true)
+    expect(files.openFiles.map(file => file.path).filter(Boolean)).toEqual(['/work/sub/a.md', '/work/b.md', '/work/c.md'])
+    expect(io.save).not.toHaveBeenCalled()
+  })
+
+  it('saves dirty tabs in sequence and stops on a failed save without closing a later tab', async () => {
+    const { wrapper, files, click, open, type } = await setupTabs()
+    await open('/work/sub/a.md')
+    type('First: ')
+    await open('/work/b.md')
+    type('Second: ')
+    await click('c.md')
+    await click('a.md', { shiftKey: true })
+    const closing = wrapper.vm.mimirCloseActiveTab()
+    await flushPromises()
+    expect(wrapper.get('#close-confirm-description').text()).toContain('a.md')
+    await wrapper.get('.btn-save').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#close-confirm-description').text()).toContain('b.md')
+    io.save.mockRejectedValueOnce(new Error('Disk full'))
+    await wrapper.get('.btn-save').trigger('click')
+    expect(await closing).toBe(false)
+    expect(io.save.mock.calls).toEqual([
+      ['/work/sub/a.md', 'First: Text of /work/sub/a.md\n'], ['/work/b.md', 'Second: Text of /work/b.md\n'],
+    ])
+    expect(files.openFiles.map(file => file.path).filter(Boolean)).toEqual(['/work/b.md', '/work/c.md'])
+    expect(files.openFiles.find(file => file.path === '/work/b.md').dirty).toBe(true)
+  })
+
+  it('clears selection on project switch and limits Close All to visible tabs, including rendered pages', async () => {
+    const { files, wrapper, click, menu, selected, open } = await setupTabs({ attachTo: undefined })
+    await click('a.md', { shiftKey: true })
+    await wrapper.setProps({ workspacePath: '/other', workspacePaths: ['/work', '/other'] })
+    expect(selected()).toHaveLength(1)
+    await open('/other/page.html')
+    wrapper.findComponent(AppHeader).vm.$emit('html-action')
+    await flushPromises()
+    await menu('page.html', 'Close All')
+    expect(files.visibleOpenFiles).toHaveLength(0)
+    expect(files.openFiles.map(file => file.path)).toEqual(['/work/sub/a.md', '/work/b.md', '/work/c.md'])
+    expect(wrapper.vm.mimirHasOpenTabs()).toBe(false)
+    expect(wrapper.emitted('empty')).toHaveLength(1)
+  })
+})
 
 describe('document lifecycle with the real editor', () => {
   it('accepts input in the saved project tab before the native workspace and other tabs are ready', async () => {
@@ -269,7 +421,7 @@ describe('document lifecycle with the real editor', () => {
     }
   })
 
-  it.each(['close', 'trash'])('selects the remaining rendered tab after %s removes the last source', async action => {
+  it.each(['close', 'close-others'])('selects the remaining rendered tab after %s removes the last source', async action => {
     const { wrapper, files, open } = await setup()
     await open('/work/index.html')
     for (const file of [...files.openFiles]) if (!file.path) files.closeFile(files.openFiles.indexOf(file))
@@ -282,11 +434,7 @@ describe('document lifecycle with the real editor', () => {
     await flushPromises()
     expect(wrapper.vm.mimirActive()).toMatchObject({ kind: 'text' })
     if (action === 'close') await wrapper.vm.mimirCloseActiveTab()
-    else {
-      header.vm.$emit('discard-tab', index)
-      await nextTick()
-      await wrapper.get('.btn-remove').trigger('click')
-    }
+    else header.vm.$emit('tab-action', { action, id: header.props('tabs').find(tab => tab.type === 'html-preview').id })
     await flushPromises()
     expect(files.visibleOpenFiles).toHaveLength(0)
     expect(wrapper.emitted('empty')).toBeUndefined()

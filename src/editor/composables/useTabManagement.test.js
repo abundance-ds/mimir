@@ -120,6 +120,44 @@ async function choose(manager, action) {
 }
 
 describe('useTabManagement close safety', () => {
+  it('resolves group targets by id after a reorder and ignores tabs opened during a prompt', async () => {
+    const h = setup({
+      files: [{ id: 1, path: '/first.md', dirty: true }, { id: 2, path: '/next.md' }, { id: 3, path: '/keep.md' }],
+      embedded: true, activeIndex: 2,
+    })
+    const closing = h.manager.onCloseTabs(new Set([1, 2]))
+    await nextTick()
+    expect(await h.manager.onCloseTabs(new Set([3]))).toBe(false)
+    h.fileManager.openFiles.splice(0, 0, { id: 4, path: '/new.md' })
+    h.fileManager.openFiles.reverse()
+    await choose(h.manager, 'discard')
+    expect(await closing).toBe(true)
+    expect(h.fileManager.openFiles.map(file => file.id)).toEqual([3, 4])
+    expect(h.flushSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('stops a group close on a project change even if the current prompt is for a global draft', async () => {
+    const h = setup({ files: [{ id: 1, path: null, dirty: true }, { id: 2, path: '/second.md' }], activeIndex: 1 })
+    h.fileManager.workspaceScope = '/one'
+    const closing = h.manager.onCloseTabs(new Set([1, 2]))
+    await nextTick()
+    h.fileManager.workspaceScope = '/two'
+    await choose(h.manager, 'discard')
+    expect(await closing).toBe(false)
+    expect(h.fileManager.closeFile).not.toHaveBeenCalled()
+    expect(h.resumeAutoSave).toHaveBeenCalledWith(h.fileManager.openFiles[0])
+  })
+
+  it('leaves the standalone window guard in charge of the final discarded snapshot', async () => {
+    const h = setup({ files: [{ id: 1, path: '/a.md' }, { id: 2, path: null, dirty: true }], activeIndex: 1 })
+    const closing = h.manager.onCloseTabs(new Set([1, 2]))
+    await vi.waitFor(() => expect(h.manager.closeConfirmFile.value?.id).toBe(2))
+    await choose(h.manager, 'discard')
+    expect(await closing).toBe(true)
+    expect(h.requestWindowClose).toHaveBeenCalledWith(expect.objectContaining({ discardedFiles: [h.fileManager.openFiles[0]] }))
+    expect(h.flushSession).not.toHaveBeenCalled()
+  })
+
   it.each(['close', 'discard'])('returns directly to the previous tab on %s without publishing the fallback', async action => {
     const h = setup({
       files: [{ id: 1, path: null }, { id: 2, path: '/b.md' }, { id: 3, path: '/c.md' }],
@@ -131,7 +169,7 @@ describe('useTabManagement close safety', () => {
     h.flushEditorContent.mockClear()
     if (action === 'close') await h.manager.onCloseTab(0)
     else {
-      h.manager.requestDiscardTab(0)
+      h.manager.requestDiscardFile(h.fileManager.openFiles[0])
       await h.manager.confirmDiscard()
     }
     expect(h.fileManager.openFiles[h.activeFileIndex.value].id).toBe(3)
@@ -295,7 +333,7 @@ describe('useTabManagement close safety', () => {
     const file = { id: 1, path: '/work/temp-note.md', dirty: true }
     const h = setup({ files: [file], embedded: true })
 
-    expect(h.manager.requestDiscardTab(0)).toBe(true)
+    expect(h.manager.requestDiscardFile(h.fileManager.openFiles[0])).toBe(true)
     expect(h.manager.discardConfirm.value).toEqual({ file, mode: 'trash' })
     await expect(h.manager.confirmDiscard()).resolves.toBe(true)
 
@@ -340,7 +378,7 @@ describe('useTabManagement close safety', () => {
   it('does not open a discard dialog when the file lifecycle is blocked', () => {
     const h = setup({ discardMode: () => '' })
 
-    expect(h.manager.requestDiscardTab(0)).toBe(false)
+    expect(h.manager.requestDiscardFile(h.fileManager.openFiles[0])).toBe(false)
     expect(h.manager.discardConfirm.value).toBeNull()
   })
 

@@ -30,10 +30,20 @@ export function useTabManagement({
   const discardPending = ref(false)
   const discardError = ref('')
   const arrivedTabIndex = ref(-1)
+  // Empty means that only the active tab is selected. Never persist a group.
+  const selectedTabIds = ref(new Set())
+  let closingTabs = false
+
+  const visibleIndexes = computed(() => new Map(displayTabs.value.map((tab, index) => [tab.id, index])))
+  watch([() => fileManager.workspaceScope, activeTabId, visibleIndexes], ([scope, id, indexes], [previousScope]) => {
+    const group = selectedTabIds.value
+    if (group.size && (scope !== previousScope || !group.has(id) || [...group].some(key => !indexes.has(key)))) {
+      clearTabSelection()
+    }
+  })
 
   // Record only the settled selection, not intermediate indexes during a move or close.
   const recentByWorkspace = new Map()
-  const visibleIndexes = computed(() => new Map(displayTabs.value.map((tab, index) => [tab.id, index])))
   watch([() => fileManager.workspaceScope, activeTabId], ([scope, id]) => {
     if (!id) {
       recentByWorkspace.delete(scope)
@@ -65,9 +75,36 @@ export function useTabManagement({
 
   const discardConfirmMode = computed(() => discardConfirm.value?.mode || '')
 
-  function onSelectTab(idx) {
+  function clearTabSelection() {
+    if (selectedTabIds.value.size) selectedTabIds.value = new Set()
+  }
+
+  function onSelectTab(idx, gesture) {
     const tab = displayTabs.value[idx]
     if (!tab) return
+    const anchor = visibleIndexes.value.get(activeTabId.value)
+    if (gesture === 'range' && anchor != null) {
+      const range = displayTabs.value.slice(Math.min(idx, anchor), Math.max(idx, anchor) + 1)
+      selectedTabIds.value = new Set(range.length > 1 ? range.map(item => item.id) : [])
+      return
+    }
+    if (gesture === 'toggle' && anchor != null) {
+      const group = new Set(selectedTabIds.value).add(activeTabId.value)
+      if (group.has(tab.id)) group.delete(tab.id)
+      else group.add(tab.id)
+      selectedTabIds.value = group.size > 1 ? group : new Set()
+      // Keep the document open and the range anchor fixed unless it was deselected.
+      if (group.size && !group.has(activeTabId.value)) {
+        selectDocument(displayTabs.value.findIndex(item => group.has(item.id)))
+      }
+      return
+    }
+    clearTabSelection()
+    selectDocument(idx)
+  }
+
+  function selectDocument(idx) {
+    const tab = displayTabs.value[idx]
     if (tab.type === 'file' || tab.type === 'html-preview') flushEditorContent({ bridge: 'flush' })
     activateTab(idx)
   }
@@ -121,34 +158,71 @@ export function useTabManagement({
     fileManager.setActiveTab(fileIndex)
   }
 
+  async function onCloseTabs(ids) {
+    if (closingTabs) return false
+    const scope = fileManager.workspaceScope
+    // Close views before their sources and the active document last. Snapshot ids,
+    // not positions: a save dialog, preview replacement or move can change the list.
+    const priority = tab => tab.type !== 'file' ? 0 : tab.id === activeTabId.value ? 2 : 1
+    const targets = displayTabs.value.filter(tab => ids.has(tab.id)).sort((a, b) => priority(a) - priority(b))
+    if (!targets.length) return false
+    closingTabs = true
+    let needsFlush = false
+    try {
+      for (const { id } of targets) {
+        if (scope !== fileManager.workspaceScope) return false
+        const index = visibleIndexes.value.get(id)
+        if (index == null) continue
+        if (!await onCloseTab(index)) return false
+        // The standalone window guard flushes its own final snapshot, excluding
+        // discarded drafts. Do not overwrite that snapshot with the last open file.
+        needsFlush = !visibleIndexes.value.has(id)
+      }
+      return true
+    } finally {
+      closingTabs = false
+      if (needsFlush) await flushSession()
+    }
+  }
+
   async function onCloseTab(idx) {
     const tab = displayTabs.value[idx]
     if (!tab) return false
-    if (tab.type === 'review') {
-      diffStore.deactivate()
-      reviewTabActive.value = false
-      return
-    }
-    if (tab.type === 'git-review') {
-      gitReviewStore?.deactivate?.()
-      gitReviewTabActive.value = false
-      return
+    if (tab.type !== 'file') {
+      const wasActive = activeTabId.value === tab.id
+      const neighbor = displayTabs.value[idx - 1] || displayTabs.value[idx + 1]
+      if (tab.type === 'html-preview') {
+        htmlPreviews.close(tab.id)
+      } else if (tab.type === 'review') {
+        diffStore.deactivate()
+        reviewTabActive.value = false
+      } else if (tab.type === 'git-review') {
+        gitReviewStore?.deactivate?.()
+        gitReviewTabActive.value = false
+      } else return false
+      if (wasActive) selectAfterClose(neighbor?.id)
+      if (!displayTabs.value.length) {
+        if (embedded) onEmpty?.()
+        else fileManager.newFile()
+      }
+      return true
     }
 
+    const scope = fileManager.workspaceScope
     const fileIndex = tabFileIndex(tab, idx)
-    if (fileIndex === activeFileIndex.value) flushEditorContent({ bridge: 'flush' })
-
     const file = fileManager.openFiles[fileIndex]
-    if (!file) return
+    if (!file) return false
+    if (fileIndex === activeFileIndex.value || file.meta?.scratchpad) flushEditorContent({ bridge: 'flush' })
+    if (file.meta?.scratchpad && file.dirty && !await saveCurrentFile({ file })) return false
+    if (scope !== fileManager.workspaceScope) return false
 
     const decision = await confirmFileClose(file)
     if (decision === 'cancel') return false
 
     const currentIndex = fileManager.openFiles.indexOf(file)
-    if (currentIndex < 0 || !visibleIndexes.value.has(file.id)) return false
+    if (currentIndex < 0 || scope !== fileManager.workspaceScope || !visibleIndexes.value.has(file.id)) return false
 
-    const visibleFileCount = displayTabs.value.filter(candidate => candidate.type === 'file' || candidate.type === 'html-preview').length
-    if (visibleFileCount === 1) {
+    if (displayTabs.value.length === 1) {
       if (!embedded && fileManager.openFiles.length === 1) {
         return await requestWindowClose?.({
           confirmedFiles: [file],
@@ -164,15 +238,18 @@ export function useTabManagement({
       }
     } else {
       const wasActive = activeTabId.value === file.id
-      fileManager.closeFile(currentIndex, { ensureOne: !htmlPreviews?.visibleEntries.value.length })
-      if (wasActive) selectAfterClose()
+      const fallback = displayTabs.value.find(item => item.id !== tab.id)
+      fileManager.closeFile(currentIndex, { ensureOne: displayTabs.value.every(item => item.type === 'file') })
+      if (wasActive) selectAfterClose(activeTabId.value || fallback?.id)
     }
     return true
   }
 
   async function confirmFileClose(file) {
     if (file?.reviewPending) return 'cancel'
+    const scope = fileManager.workspaceScope
     const wasVisible = visibleIndexes.value.has(file.id)
+    const lostTarget = () => wasVisible && (scope !== fileManager.workspaceScope || !visibleIndexes.value.has(file.id))
     const pausedSave = cancelAutoSave(file)
     const resume = () => {
       fileManager.resumeGraphSave?.(file)
@@ -181,9 +258,10 @@ export function useTabManagement({
     fileManager.pauseGraphSave?.(file)
     try { await fileManager.waitForFile?.(file) }
     catch { /* Keep the existing confirmation available after a failed save. */ }
+    if (lostTarget() || file.reviewPending) { resume(); return 'cancel' }
     if (!file?.dirty) { resume(); return 'clean' }
     const action = await showCloseConfirmation(file)
-    if (action === 'cancel' || (wasVisible && !visibleIndexes.value.has(file.id))) {
+    if (action === 'cancel' || lostTarget() || file.reviewPending) {
       resume()
       return 'cancel'
     }
@@ -217,13 +295,6 @@ export function useTabManagement({
       closeConfirmResolve(action)
       closeConfirmResolve = null
     }
-  }
-
-  function requestDiscardTab(idx) {
-    const tab = displayTabs.value[idx]
-    if (tab?.type !== 'file') return false
-    const file = fileManager.openFiles[tabFileIndex(tab, idx)]
-    return requestDiscardFile(file)
   }
 
   function requestDiscardFile(file) {
@@ -327,11 +398,12 @@ export function useTabManagement({
     discardError,
     discardPending,
     arrivedTabIndex,
+    selectedTabIds,
+    clearTabSelection,
     onSelectTab,
-    selectAfterClose,
+    onCloseTabs,
     onCloseTab,
     confirmFileClose,
-    requestDiscardTab,
     requestDiscardFile,
     cancelDiscard,
     confirmDiscard,

@@ -16,6 +16,12 @@ and cleanup. `src/stores/files.js` owns open files and save state.
   newer open, tab change, workspace change, or unmount cancels older requests.
 - Project tabs are hidden, not closed, when the workspace changes. Dirty state
   and reviews remain attached to their stable file id.
+- The active tab anchors an Editor selection. Shift-click selects a visible
+  range; Cmd/Ctrl-click toggles membership. A context menu targets the group
+  only if the clicked tab belongs to it. The close button targets one tab.
+- Group close snapshots visible ids, not indexes. `useTabManagement.js` checks
+  each target again after a prompt. Cancel, a failed save, or a project change
+  stops the sequence. A close never moves a file to Trash.
 - Closing the active tab selects the last viewed tab still visible in that
   project. `useTabManagement.js` keeps tab ids in memory only. Without a
   matching id, the normal position-based selection applies.

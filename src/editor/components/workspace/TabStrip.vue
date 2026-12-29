@@ -1,25 +1,26 @@
 <template>
-    <PaneTabStrip v-bind="$attrs" ref="stripEl" label="Open editor tabs" @wheel="hideTooltip()"
+    <PaneTabStrip v-bind="$attrs" ref="stripEl" label="Open editor tabs" multiple @wheel="hideTooltip()"
         :style="dragState.active ? { '--drag-tab-w': dragTabWidth + 'px' } : {}">
             <PaneTab
                 v-for="(tab, i) in tabs"
                 :key="tab.id"
                 class="file-tab-wrap" :selected="activeTab === i" :label="tab.name"
+                :grouped="selectedTabIds.has(tab.id)"
+                @contextmenu.prevent.stop="openTabMenu(tab, $event)"
                 :class="[
                     dragState.active && dragState.fromIndex === i ? 'tab-dragging' : '',
                     dragState.dropTarget === i ? 'tab-drop-gap' : '',
                 ]"
             >
               <PaneTabButton
-                class="file-tab" :selected="activeTab === i"
+                class="file-tab" :selected="activeTab === i || selectedTabIds.has(tab.id)"
                 :class="[
                     activeTab === i ? 'tab-active' : 'tab-inactive',
                     ['review', 'git-review'].includes(tab.type) ? 'tab-review' : '',
                     tab.preview ? 'italic' : '',
                 ]"
-                role="tab"
-                :aria-selected="activeTab === i"
                 :aria-label="tab.name"
+                aria-haspopup="menu"
                 :aria-describedby="tooltip.visible && tooltip.index === i ? 'editor-tab-tooltip' : undefined"
                 :tabindex="activeTab === i ? 0 : -1"
                 @mouseenter="scheduleTooltip(i, $event.currentTarget)"
@@ -27,7 +28,7 @@
                 @focus="showTooltip(i, $event.currentTarget)"
                 @blur="hideTooltip(i)"
                 @pointerdown="onPointerDown(i, $event)"
-                @contextmenu.prevent.stop="openTabMenu(i, $event)"
+                @keydown="onTabKeydown(tab, $event)"
                 @keydown.left.prevent.stop="selectKeyboardTab(i, -1)"
                 @keydown.right.prevent.stop="selectKeyboardTab(i, 1)"
                 @keydown.home.prevent.stop="selectKeyboardTab(i, -i)"
@@ -35,6 +36,7 @@
                 @keydown.enter.prevent.stop="selectKeyboardTab(i, 0)"
                 @keydown.space.prevent.stop="selectKeyboardTab(i, 0)"
               >
+                <IconCheck v-if="selectedTabIds.has(tab.id)" :size="12" class="shrink-0" aria-hidden="true" />
                 <span class="tab-name flex-1 min-w-0" aria-hidden="true">
                     <span class="tab-name-leading">{{ splitTabName(tab.name).leading }}</span>
                     <span v-if="splitTabName(tab.name).trailing" class="tab-name-trailing">{{ splitTabName(tab.name).trailing }}</span>
@@ -63,6 +65,9 @@
         >
             <IconPlus :size="15" :stroke-width="1.8" />
         </button>
+        <span class="hidden">
+            <WorkbenchMenu ref="tabMenu" label="Tab actions" compact :items="menuItems" @select="runTabAction" />
+        </span>
         </template>
     </PaneTabStrip>
 
@@ -81,55 +86,15 @@
             </div>
         </Transition>
     </Teleport>
-
-    <Teleport to="body">
-        <template v-if="tabMenu.visible">
-            <div
-                class="tab-menu-overlay"
-                @pointerdown="closeTabMenu"
-                @contextmenu.prevent="closeTabMenu"
-            ></div>
-            <div
-                ref="tabMenuEl"
-                class="tab-menu"
-                role="menu"
-                aria-label="Tab actions"
-                :style="{ left: `${tabMenu.left}px`, top: `${tabMenu.top}px` }"
-                @keydown="onTabMenuKeydown"
-            >
-                <button
-                    type="button"
-                    role="menuitem"
-                    class="tab-menu-item"
-                    data-tab-menu-action="close"
-                    @click="closeContextTab"
-                >
-                    <span>Close tab</span>
-                    <kbd>{{ closeShortcut }}</kbd>
-                </button>
-                <template v-if="contextTab?.lifecycleAction">
-                    <div class="tab-menu-divider"></div>
-                    <button
-                        type="button"
-                        role="menuitem"
-                        class="tab-menu-item tab-menu-danger"
-                        data-tab-menu-action="discard"
-                        @click="discardContextTab"
-                    >
-                        {{ contextTab.lifecycleAction === 'trash' ? 'Move to Trash…' : 'Discard draft…' }}
-                    </button>
-                </template>
-            </div>
-        </template>
-    </Teleport>
 </template>
 
 <script setup>
-import { IconPlus } from "@tabler/icons-vue";
+import { IconCheck, IconPlus } from "@tabler/icons-vue";
 import { computed, ref, reactive, watch, nextTick, onUnmounted } from "vue";
-import { platformKind } from "../../../shared/platform.js";
+import { platformKind, primaryModifierPressed } from "../../../shared/platform.js";
 import { dirname } from "../../../shared/utils/path.js";
 import { splitTabName } from "../../tabPresentation.js";
+import WorkbenchMenu from "../../../mimir/components/WorkbenchMenu.vue";
 
 import PaneTab from "../../../shared/ui/chrome/PaneTab.vue";
 import PaneTabButton from "../../../shared/ui/chrome/PaneTabButton.vue";
@@ -142,13 +107,15 @@ const DRAG_THRESHOLD = 5;
 const props = defineProps({
     tabs: { type: Array, required: true },
     activeTab: { type: Number, default: 0 },
+    selectedTabIds: { type: Set, default: () => new Set() },
     arrivedTabIndex: { type: Number, default: -1 },
 });
 
 const emit = defineEmits([
     "select-tab",
     "close-tab",
-    "discard-tab",
+    "clear-selection",
+    "tab-action",
     "add-tab",
     "reorder-tab",
 ]);
@@ -165,16 +132,30 @@ const tooltip = reactive({
     top: 0,
 });
 let tooltipTimer = null;
-let tabMenuReturnFocus = null;
-const tabMenuEl = ref(null);
-const tabMenu = reactive({
-    visible: false,
-    index: -1,
-    left: 0,
-    top: 0,
-});
-const contextTab = computed(() => props.tabs[tabMenu.index] || null);
+const tabMenu = ref(null);
+const contextId = ref(null);
+const contextTab = computed(() => props.tabs.find(tab => tab.id === contextId.value));
 const closeShortcut = platformKind() === "macos" ? "⌘W" : "Ctrl+W";
+const menuItems = computed(() => {
+    const tab = contextTab.value;
+    if (!tab) return [];
+    const count = props.selectedTabIds.has(tab.id) ? props.selectedTabIds.size : 1;
+    const items = [];
+    if (count === 1 && tab.path) {
+        items.push({ id: "copy-path", label: "Copy Path" });
+        if (tab.relativePath) items.push({ id: "copy-relative-path", label: "Copy Relative Path" });
+        items.push({ id: "reveal", label: "Reveal in Finder" });
+    }
+    items.push({
+        id: "close", label: count > 1 ? `Close ${count} Tabs` : "Close",
+        detail: closeShortcut, separatorBefore: items.length > 0,
+    });
+    if (props.tabs.length > 1) {
+        items.push({ id: "close-others", label: "Close Others", disabled: count === props.tabs.length });
+        if (count === 1) items.push({ id: "close-all", label: "Close All" });
+    }
+    return items;
+});
 
 const dragState = reactive({
     fromIndex: -1,
@@ -212,7 +193,10 @@ watch(
     },
 );
 
-watch(() => props.tabs.length, () => closeTabMenu({ restoreFocus: false }));
+watch([() => props.tabs.length, () => props.tabs[props.activeTab]?.id], () => {
+    tabMenu.value?.close();
+});
+watch(contextTab, tab => { if (!tab) tabMenu.value?.close(); });
 
 function getTabButtons() {
     if (!stripEl.value) return [];
@@ -271,72 +255,31 @@ function hideTooltip(index) {
     tooltip.index = -1;
 }
 
-function openTabMenu(index, event) {
-    if (!props.tabs[index]) return;
+function openTabMenu(tab, event) {
     hideTooltip();
     cancelDrag();
-    tabMenuReturnFocus = event.currentTarget;
-    tabMenu.index = index;
-    tabMenu.left = event.clientX;
-    tabMenu.top = event.clientY;
-    tabMenu.visible = true;
-    nextTick(() => {
-        const menu = tabMenuEl.value;
-        if (!menu) return;
-        const edge = 8;
-        const rect = menu.getBoundingClientRect();
-        tabMenu.left = Math.max(edge, Math.min(tabMenu.left, window.innerWidth - rect.width - edge));
-        tabMenu.top = Math.max(edge, Math.min(tabMenu.top, window.innerHeight - rect.height - edge));
-        menu.querySelector("button")?.focus();
-    });
+    if (props.selectedTabIds.size && !props.selectedTabIds.has(tab.id)) emit("clear-selection");
+    contextId.value = tab.id;
+    tabMenu.value?.show(event);
 }
 
-function closeTabMenu({ restoreFocus = true } = {}) {
-    const returnFocus = tabMenuReturnFocus;
-    tabMenu.visible = false;
-    tabMenu.index = -1;
-    tabMenuReturnFocus = null;
-    if (restoreFocus) {
-        nextTick(() => {
-            if (returnFocus?.isConnected) returnFocus.focus();
-        });
-    }
+function runTabAction(action) {
+    if (contextTab.value) emit("tab-action", { action, id: contextId.value });
 }
 
-function closeContextTab() {
-    const index = tabMenu.index;
-    closeTabMenu({ restoreFocus: false });
-    if (index >= 0) emit("close-tab", index);
-}
-
-function discardContextTab() {
-    const index = tabMenu.index;
-    closeTabMenu({ restoreFocus: false });
-    if (index >= 0) emit("discard-tab", index);
-}
-
-function onTabMenuKeydown(event) {
-    if (event.key === "Escape") {
+function onTabKeydown(tab, event) {
+    if (event.isComposing) return;
+    if (event.key === "Escape" && props.selectedTabIds.size) {
         event.preventDefault();
-        closeTabMenu();
-        return;
-    }
-    const items = Array.from(tabMenuEl.value?.querySelectorAll("button") || []);
-    if (!items.length) return;
-    if (event.key === "Tab") {
+        event.stopPropagation();
+        emit("clear-selection");
+        getTabButtons()[props.activeTab]?.focus();
+    } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
         event.preventDefault();
-        closeTabMenu();
-        return;
+        const currentTarget = event.currentTarget.closest(".pane-tab");
+        const { left, bottom } = currentTarget.getBoundingClientRect();
+        openTabMenu(tab, { currentTarget, clientX: left, clientY: bottom });
     }
-    const current = Math.max(0, items.indexOf(document.activeElement));
-    let next = null;
-    if (event.key === "ArrowDown") next = (current + 1) % items.length;
-    else if (event.key === "ArrowUp") next = (current - 1 + items.length) % items.length;
-    else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = items.length - 1;
-    if (next === null) return;
-    event.preventDefault();
-    items[next].focus();
 }
 
 /* ── Ghost ── */
@@ -388,13 +331,19 @@ function removeGhost() {
 
 
 function onPointerDown(index, e) {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (e.ctrlKey && platformKind() === "macos")) return;
     hideTooltip();
+    cancelDrag();
+    if (e.shiftKey || primaryModifierPressed(e)) {
+        e.preventDefault();
+        e.currentTarget.focus({ preventScroll: true });
+        emit("select-tab", index, e.shiftKey ? "range" : "toggle");
+        return;
+    }
     if (props.tabs[index]?.type && props.tabs[index].type !== "file") {
         emit("select-tab", index);
         return;
     }
-    cancelDrag();
 
     const tabEl = getTabButtons()[index];
     dragTabWidth.value = tabEl ? tabEl.closest('.pane-tab').offsetWidth : 92;
@@ -534,7 +483,6 @@ function resetDrag() {
 
 onUnmounted(() => {
     hideTooltip();
-    closeTabMenu({ restoreFocus: false });
     cancelDrag();
 });
 </script>
@@ -616,62 +564,6 @@ onUnmounted(() => {
 .tab-tooltip-leave-to {
     opacity: 0;
     transform: translate(-50%, -2px);
-}
-
-.tab-menu-overlay {
-    position: fixed;
-    inset: 0;
-    z-index: 209;
-}
-
-.tab-menu {
-    position: fixed;
-    z-index: 210;
-    min-width: 184px;
-    padding: 4px;
-    border: 1px solid var(--color-rule);
-    border-radius: 6px;
-    background: var(--color-surface);
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
-}
-
-.tab-menu-item {
-    display: flex;
-    width: 100%;
-    min-height: 28px;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 5px 8px;
-    border-radius: 4px;
-    color: var(--color-ink-2);
-    font-family: var(--font-sans);
-    font-size: 12px;
-    text-align: left;
-}
-
-.tab-menu-item:hover,
-.tab-menu-item:focus-visible {
-    background: var(--color-accent-soft);
-    color: var(--color-ink);
-    outline: none;
-}
-
-.tab-menu-item kbd {
-    color: var(--color-ink-3);
-    font-family: var(--font-mono);
-    font-size: 10px;
-}
-
-.tab-menu-divider {
-    height: 1px;
-    margin: 4px;
-    background: var(--color-rule-light);
-}
-
-.tab-menu-danger:hover,
-.tab-menu-danger:focus-visible {
-    color: var(--color-rem);
 }
 
 @media (prefers-reduced-motion: reduce) {

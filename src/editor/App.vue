@@ -11,6 +11,7 @@
       :hasSelection="!htmlPreviewVisible && !isGraphDetails && Boolean(selectionText)"
       :tabs="displayTabs"
       :activeTab="displayActiveTab"
+      :selected-tab-ids="selectedTabIds"
       :arrivedTabIndex="arrivedTabIndex"
       :hideSidebar="hideSidebar"
       :html-action="htmlPreviewVisible ? 'refresh' : canRenderHtml ? 'render' : ''"
@@ -32,7 +33,8 @@
       @rewrite-selection="onRewriteSelection"
       @select-tab="selectEditorTab"
       @close-tab="closeEditorTab"
-      @discard-tab="requestDiscardTab"
+      @clear-selection="clearTabSelection"
+      @tab-action="onTabAction"
       @add-tab="openNewTabPage"
       @reorder-tab="onReorderTab"
       @html-action="onHtmlAction"
@@ -384,7 +386,7 @@ import { isTauriRuntime, platformKind } from '../shared/platform.js'
 import { relativeTime } from '../shared/time.js'
 import { basename, parentPath } from '../shared/utils/path.js'
 import { renderWorkspaceAgentInstructions } from '../services/agentInstructions.js'
-import { readFile, openHtmlInBrowser } from '../services/fileSystem.js'
+import { readFile, openHtmlInBrowser, revealFile } from '../services/fileSystem.js'
 import { useHtmlPreviews, isHtmlPath } from './composables/useHtmlPreviews.js'
 import HtmlPreview from './components/workspace/HtmlPreview.vue'
 import { trashWorkspaceEntries } from '../services/workspaceFileOperations.js'
@@ -687,10 +689,15 @@ const editorTabs = computed(() => {
       showScratchpadProject: !props.embedded,
       untitledIndex: file.path ? 0 : ++untitledCount,
     }),
-    lifecycleAction: discardModeForFile(file),
+    relativePath: relativeTabPath(file.path, fileManager.workspaceScope || file.workspacePath),
     fileIndex: openFiles.value.indexOf(file),
   }))
 })
+
+function relativeTabPath(path, root) {
+  if (!pathIsInsideWorkspace(path, root)) return ''
+  return normalizeComparablePath(path).slice(normalizeComparablePath(root).length + 1)
+}
 
 const reviewTabActive = ref(false)
 const gitReviewTabActive = ref(false)
@@ -710,7 +717,9 @@ const gitReviewDirty = computed(() => {
 
 const displayTabs = computed(() => {
   const fileTabs = editorTabs.value.map(t => ({ ...t, type: 'file' }))
-  const remaining = [...htmlPreviews.tabs.value]
+  const remaining = htmlPreviews.tabs.value.map(tab => ({
+    ...tab, relativePath: relativeTabPath(tab.path, fileManager.workspaceScope),
+  }))
   const tabs = fileTabs.flatMap(tab => {
     const index = remaining.findIndex(preview => preview.sourceFileId === tab.id)
     return index < 0 ? [tab] : [tab, ...remaining.splice(index, 1)]
@@ -1128,14 +1137,14 @@ const {
   discardError,
   discardPending,
   arrivedTabIndex,
+  selectedTabIds,
+  clearTabSelection,
   onSelectTab,
-  selectAfterClose,
-  onCloseTab,
+  onCloseTabs,
   onCloseConfirm,
   onNewFile,
   onReorderTab,
   confirmFileClose,
-  requestDiscardTab,
   requestDiscardFile,
   cancelDiscard,
   confirmDiscard,
@@ -1165,38 +1174,50 @@ async function requestEditorWindowClose(options) {
   return true
 }
 
-async function closeEditorTab(index) {
-  editorNavigation.cancel()
+async function onTabAction({ action, id }) {
+  const index = displayTabs.value.findIndex(item => item.id === id)
   const tab = displayTabs.value[index]
   if (!tab) return false
-  if (tab.type === 'html-preview') {
-    const wasActive = htmlPreviews.activeId.value === tab.id
-    const neighbor = displayTabs.value[index - 1] || displayTabs.value[index + 1]
-    htmlPreviews.close(tab.id)
-    if (wasActive) selectAfterClose(neighbor?.id)
-    if (!visibleOpenFiles.value.length && !htmlPreviews.visibleEntries.value.length) fileManager.newFile()
-    restoreEditorFocus()
-    return true
+  const targets = selectedTabIds.value.has(id) ? selectedTabIds.value : new Set([id])
+  if (action === 'close') return targets.size > 1 ? closeEditorTabs(targets) : closeEditorTab(index)
+  if (action === 'close-others' || action === 'close-all') {
+    const ids = displayTabs.value.map(item => item.id)
+    return closeEditorTabs(new Set(action === 'close-all' ? ids : ids.filter(key => !targets.has(key))))
   }
-  const file = tab.type === 'file' ? openFiles.value[tab.fileIndex] : null
-  if (file?.meta?.scratchpad) {
-    flushEditorContent({ bridge: 'flush' })
-    if (file.dirty) {
-      try { if (!await saveCurrentFile({ file })) return false }
-      catch (cause) { showDiagnosticError(cause); return false }
-    }
-  }
-  if (await dismissEditorSurface(tab.id)) return false
-  const closed = await onCloseTab(displayTabs.value.findIndex(candidate => candidate.id === tab.id))
-  if (closed) {
-    await editorSession.flush().catch(reportSessionError)
-  }
-  if (visibleOpenFiles.value.length) restoreEditorFocus()
-  return closed
+  if (!tab.path) return
+  try {
+    if (action === 'reveal') return await revealFile(tab.path)
+    const path = { 'copy-relative-path': tab.relativePath, 'copy-path': tab.path }[action]
+    if (!path) return
+    if (!navigator.clipboard?.writeText) throw new Error('Clipboard access is unavailable.')
+    await navigator.clipboard.writeText(path)
+  } catch (cause) { showDiagnosticError(cause) }
 }
 
-function closeActiveEditorTab() {
-  return closeEditorTab(displayActiveTab.value)
+async function closeEditorTabs(ids) {
+  if (editorModalOpen.value) return false
+  editorNavigation.cancel()
+  const scope = fileManager.workspaceScope
+  try {
+    return await onCloseTabs(ids)
+  } catch (cause) {
+    showDiagnosticError(cause)
+    return false
+  } finally {
+    if (displayTabs.value.length && scope === fileManager.workspaceScope && !editorModalOpen.value) restoreEditorFocus()
+  }
+}
+
+function closeEditorTab(index) {
+  const tab = displayTabs.value[index]
+  if (!tab || dismissEditorSurface(tab.id)) return false
+  return closeEditorTabs(new Set([tab.id]))
+}
+
+async function closeActiveEditorTab() {
+  if (dismissEditorSurface()) return true
+  const group = selectedTabIds.value
+  return closeEditorTabs(group.size ? group : new Set([activeNavigationTab.value]))
 }
 
 function prepareWorkspaceSwitch() {
@@ -1240,11 +1261,11 @@ function restoreEditorFocus() {
   })
 }
 
-function selectEditorTab(index) {
+function selectEditorTab(index, gesture) {
   editorNavigation.cancel()
   const tab = displayTabs.value[index]
-  onSelectTab(index)
-  if (tab?.type === 'file' || tab?.type === 'html-preview') restoreEditorFocus()
+  onSelectTab(index, gesture)
+  if (!gesture && (tab?.type === 'file' || tab?.type === 'html-preview')) restoreEditorFocus()
 }
 
 function createBlankFile() {
@@ -1262,7 +1283,7 @@ function openNewTabPage() {
   fileManager.newTab()
 }
 
-async function dismissEditorSurface(tabId = activeNavigationTab.value) {
+function dismissEditorSurface(tabId = activeNavigationTab.value) {
   if (state.settingsOpen) {
     closeSettings()
     return true
@@ -1288,11 +1309,8 @@ async function dismissEditorSurface(tabId = activeNavigationTab.value) {
     restoreEditorFocus()
     return true
   }
-  if (tabId !== activeNavigationTab.value) return false
-  if (gitReviewVisible.value) {
-    closeGitReview()
-    return true
-  }
+  // Only an inline review needs dismissal. Separate review tabs close by id.
+  if (selectedTabIds.value.size || tabId !== activeNavigationTab.value || gitReviewVisible.value || reviewTabActive.value) return false
   if (visibleDiffActive.value) {
     if (diffStore.isBatch) {
       reviewTabActive.value = false
@@ -1305,7 +1323,7 @@ async function dismissEditorSurface(tabId = activeNavigationTab.value) {
 }
 
 async function requestEmbeddedClose() {
-  if (await dismissEditorSurface()) return true
+  if (dismissEditorSurface()) return true
   emit('closeRequest')
   return false
 }
@@ -1840,8 +1858,7 @@ const editorCommands = useEditorCommandApi({
   restoreEditorFocus,
   activateDiff: (...args) => activateDiffForCurrentFile(...args),
   saveCurrentFile,
-  dismissEditorSurface,
-  closeEditorTab,
+  closeActiveTab: closeActiveEditorTab,
   openSettings,
   commentPrompt,
   onDocumentChanged: file => {
@@ -2063,16 +2080,14 @@ function onGitReviewAskAgent(presetId) {
 }
 
 function closeGitReview() {
-  const wasActive = gitReviewVisible.value
-  gitReview.deactivate()
-  gitReviewTabActive.value = false
-  gitReviewManaged.value = false
-  if (wasActive) selectAfterClose()
-  restoreEditorFocus()
+  return closeEditorTabs(new Set(['__git_review__']))
 }
 
 watch(() => gitReview.active, (active) => {
-  if (!active) gitReviewTabActive.value = false
+  if (!active) {
+    gitReviewTabActive.value = false
+    gitReviewManaged.value = false
+  }
 })
 
 const navigationTabs = computed(() => displayTabs.value.map(tab => ({
@@ -2088,14 +2103,14 @@ function selectNavigationTab(id) {
   void nextTick(() => {
     const shell = editorShellRef.value
     if (!shell?.contains(document.activeElement)) {
-      shell?.querySelector('[data-editor-tabs-region] [role="tab"][aria-selected="true"]')?.focus()
+      shell?.querySelector('[data-editor-tabs-region] [role="tab"][tabindex="0"]')?.focus()
     }
   })
   return true
 }
 
 function focusEditorPane() {
-  editorShellRef.value?.querySelector('[data-editor-tabs-region] [role="tab"][aria-selected="true"]')?.focus()
+  editorShellRef.value?.querySelector('[data-editor-tabs-region] [role="tab"][tabindex="0"]')?.focus()
   restoreEditorFocus()
 }
 
@@ -2175,6 +2190,11 @@ useKeyboardShortcuts({
 
 function onEditorKeydown(event) {
   if (event.defaultPrevented || event.isComposing) return
+  if (event.key === 'Escape' && selectedTabIds.value.size && mimirOwnsFocus()) {
+    event.preventDefault()
+    clearTabSelection()
+    return
+  }
   if (event.key === 'Escape' && gitReviewVisible.value) {
     event.preventDefault()
     closeGitReview()

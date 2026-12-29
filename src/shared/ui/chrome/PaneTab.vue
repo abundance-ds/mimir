@@ -1,8 +1,8 @@
 <template>
-  <div class="pane-tab no-drag" :class="{ selected }" :style="{ '--tab-ideal-width': `${Math.max(100, Math.min(188, String(label).length * 7 + 56))}px` }"><slot /></div>
+  <div class="pane-tab no-drag" :class="{ selected, grouped }" :style="{ '--tab-ideal-width': `${Math.max(100, Math.min(188, String(label).length * 7 + 56))}px` }"><slot /></div>
 </template>
 <script setup>
-defineProps({ selected: Boolean, label: { type: String, default: '' } })
+defineProps({ selected: Boolean, grouped: Boolean, label: { type: String, default: '' } })
 </script>
 <style>
 .pane-tab {
@@ -24,6 +24,11 @@ defineProps({ selected: Boolean, label: { type: String, default: '' } })
 
 .pane-tab:not(.selected):hover {
   background: var(--color-chrome-mid);
+}
+
+.pane-tab.grouped:not(.selected):not(:hover) {
+  background: var(--color-accent-soft);
+  color: var(--color-ink);
 }
 
 .pane-tab::after {

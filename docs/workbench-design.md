@@ -74,8 +74,9 @@ must never replace or disturb the mounted Editor document and review state.
   session, including unsaved local state, selection, and scroll position.
   Reopening does not recreate its launch record. Tool-specific durable state
   remains with each tool; closing a tab is not a reset command.
-- Main tabs contain tools, agents, and terminals. Document tabs remain in the
-  Editor. Switching main tabs does not change the Editor document or review.
+- Main tabs contain tools, agents, and terminals. They keep single selection
+  and drag reordering. Switching main tabs does not change the Editor document
+  or review.
 - `showMainTabs` (default true) toggles between the tab strip and a
   title/status header with Open views, New Activity, and Close. The setting
   changes only navigation controls; tab order, surfaces, and pane layout
@@ -89,9 +90,10 @@ must never replace or disturb the mounted Editor document and review state.
   wraps. Changing display mode does not change saved tab order.
 - Session rename: Enter saves a trimmed nonempty name; Escape or blur cancels;
   IME confirmation does not submit. Unique tools retain their names.
-- Cmd/Ctrl+W closes the focused tab; with no tab in that pane, a remaining
-  Main or Editor tab; with no tabs, it requests window close through the close
-  guard. Closing the last main tab shows New Tab without collapsing the pane.
+- Cmd/Ctrl+W closes the focused tab or the [Editor selection](editor-system.md#files-and-tabs).
+  If the pane is empty, it closes a tab in the other pane. If both panes are
+  empty, it requests window close through the close guard. Closing the last
+  main tab shows New Tab without collapsing the pane.
   Live sessions use stop-and-archive lifecycle; tool tabs only close their view.
 - Cmd/Ctrl+T opens the Main New Tab picker. Cmd/Ctrl+N creates an Editor
   document from any panel.

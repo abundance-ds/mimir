@@ -76,7 +76,7 @@ describe('embedded editor header', () => {
     expect(wrapper.find('[data-editor-action="open-in-browser"]').exists()).toBe(false)
   })
 
-  it('forwards the tab discard action to the Editor owner', async () => {
+  it('forwards the clicked tab id and action to the Editor owner', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     const wrapper = mount(AppHeader, {
@@ -86,7 +86,7 @@ describe('embedded editor header', () => {
         tabs: [{
           id: 'temp-tab',
           name: 'temp-note.md',
-          lifecycleAction: 'trash',
+          path: '/work/temp-note.md',
         }],
       },
       global: {
@@ -96,9 +96,9 @@ describe('embedded editor header', () => {
     })
 
     await wrapper.get('button.file-tab').trigger('contextmenu', { clientX: 20, clientY: 20 })
-    await wrapper.get('[data-tab-menu-action="discard"]').trigger('click')
+    await wrapper.get('[role=menuitem]').trigger('click')
 
-    expect(wrapper.emitted('discard-tab')).toEqual([[0]])
+    expect(wrapper.emitted('tab-action')).toEqual([[{ id: 'temp-tab', action: 'copy-path' }]])
     wrapper.unmount()
   })
 

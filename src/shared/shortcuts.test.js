@@ -1,7 +1,23 @@
 import { describe, it, expect, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import ShortcutsSection from './ui/settings/ShortcutsSection.vue'
 import { SHORTCUTS, matchShortcut, shortcutForEvent, shortcutKeys, shortcutSequenceKeys } from './shortcuts.js'
 
 describe('shared shortcut registry', () => {
+  it.each([['MacIntel', '⇧', '⌘'], ['Win32', 'Shift', 'Ctrl']])('shows Editor tab gestures and group close in Settings on %s', (platform, shift, primary) => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+    const wrapper = mount(ShortcutsSection)
+    const keys = label => wrapper.findAll('.shortcut-row').find(row => row.text().includes(label))
+      .findAll('.kbd').map(key => key.text())
+    expect(keys('Select a range of tabs')).toEqual([shift, 'Click'])
+    expect(keys('Select or deselect a tab')).toEqual([primary, 'Click'])
+    expect(keys('Clear the tab selection')).toEqual(['Esc'])
+    expect(keys('Open the tab menu')).toEqual(['Right-click'])
+    expect(keys('Open the menu for the focused tab')).toEqual([shift, 'F10'])
+    expect(keys('Close tab or selected Editor tabs')).toEqual([primary, 'W'])
+    wrapper.unmount()
+    vi.restoreAllMocks()
+  })
   it('resolves each documented binding to exactly one action', () => {
     expect(new Set(SHORTCUTS.map(row => row.id)).size).toBe(SHORTCUTS.length)
     for (const row of SHORTCUTS) {

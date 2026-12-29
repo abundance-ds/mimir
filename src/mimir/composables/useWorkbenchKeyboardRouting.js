@@ -182,7 +182,7 @@ export function useWorkbenchKeyboardRouting({
     workbench.setPaneState?.(pane, 'expanded')
     lastFocus.value = { owner: pane, activityId: '' }
     await nextTick()
-    const target = document.querySelector(`[data-pane="${pane}"] [role="tab"][aria-selected="true"]`)
+    const target = document.querySelector(`[data-pane="${pane}"] [role="tab"][tabindex="0"]`)
       || document.querySelector(`[data-pane="${pane}"] button:not(:disabled), [data-pane="${pane}"] [tabindex="0"]`)
     target?.focus()
     if (pane === 'editor') editorRef.value?.mimirFocus?.()

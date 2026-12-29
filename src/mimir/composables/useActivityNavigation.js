@@ -87,17 +87,11 @@ export function useActivityNavigation(props, emit, {
           ...(canMoveActivityWorkspace(contextTab.value)
             ? [{ id: 'move-workspace', label: 'Move to workspace…', disabled: props.restoringIds.has(contextTab.value.id) }]
             : []),
-          { id: 'close', label: closeLabel(contextTab.value), detail: '⌘W' },
-          {
-            id: 'left',
-            label: axis === 'x' ? 'Move tab left' : 'Move up',
-            disabled: props.tabs[0]?.id === contextTab.value.id,
-          },
-          {
-            id: 'right',
-            label: axis === 'x' ? 'Move tab right' : 'Move down',
-            disabled: props.tabs.at(-1)?.id === contextTab.value.id,
-          },
+          { id: 'close', label: closeLabel(contextTab.value), detail: '⌘W', separatorBefore: axis === 'x' && !contextTab.value.unique },
+          ...(axis === 'y' ? [
+            { id: 'up', label: 'Move up', disabled: props.tabs[0]?.id === contextTab.value.id },
+            { id: 'down', label: 'Move down', disabled: props.tabs.at(-1)?.id === contextTab.value.id },
+          ] : []),
         ]
       : [],
   )
@@ -138,9 +132,10 @@ export function useActivityNavigation(props, emit, {
       emit('close', tab.id)
       return
     }
+    if (axis !== 'y' || !['up', 'down'].includes(action)) return
     const ids = props.tabs.map((t) => t.id),
       from = ids.indexOf(tab.id),
-      to = from + (action === 'left' ? -1 : 1)
+      to = from + (action === 'up' ? -1 : 1)
     if (to >= 0 && to < ids.length) {
       ;[ids[from], ids[to]] = [ids[to], ids[from]]
       emit('reorder', ids)

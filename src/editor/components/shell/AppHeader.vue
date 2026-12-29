@@ -23,10 +23,12 @@
             data-editor-tabs-region
             :tabs="tabs"
             :activeTab="activeTab"
+            :selected-tab-ids="selectedTabIds"
             :arrivedTabIndex="arrivedTabIndex"
-            @select-tab="$emit('select-tab', $event)"
+            @select-tab="(index, gesture) => $emit('select-tab', index, gesture)"
             @close-tab="$emit('close-tab', $event)"
-            @discard-tab="$emit('discard-tab', $event)"
+            @clear-selection="$emit('clear-selection')"
+            @tab-action="$emit('tab-action', $event)"
             @add-tab="$emit('add-tab')"
             @reorder-tab="(from, to) => $emit('reorder-tab', from, to)"
         />
@@ -139,7 +141,7 @@
                         @click="runFileAction('close-file')"
                     >
                         <IconX :size="14" />
-                        <span class="menu-label">Close Tab</span>
+                        <span class="menu-label">{{ selectedTabIds.size ? `Close ${selectedTabIds.size} Tabs` : 'Close Tab' }}</span>
                         <kbd>{{ shortcut("W") }}</kbd>
                     </button>
                 </div>
@@ -365,6 +367,7 @@ const props = defineProps({
     hasSelection: { type: Boolean, default: false },
     tabs: { type: Array, default: () => [] },
     activeTab: { type: Number, default: 0 },
+    selectedTabIds: { type: Set, default: () => new Set() },
     arrivedTabIndex: { type: Number, default: -1 },
     hideSidebar: { type: Boolean, default: false },
     htmlAction: { type: String, default: '' },
@@ -388,7 +391,8 @@ const emit = defineEmits([
     "rewrite-selection",
     "select-tab",
     "close-tab",
-    "discard-tab",
+    "clear-selection",
+    "tab-action",
     "add-tab",
     "reorder-tab",
     "html-action",

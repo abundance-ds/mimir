@@ -112,8 +112,7 @@ describe('Editor lifecycle controllers', () => {
       restoreEditorFocus: vi.fn(),
       activateDiff,
       saveCurrentFile: vi.fn(async () => true),
-      dismissEditorSurface: vi.fn(async () => false),
-      closeEditorTab: vi.fn(async () => true),
+      closeActiveTab: vi.fn(async () => true),
       openSettings: vi.fn(),
       commentPrompt: vi.fn(),
     })

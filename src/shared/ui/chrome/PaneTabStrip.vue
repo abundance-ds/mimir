@@ -1,13 +1,13 @@
 <template>
   <div class="pane-tab-strip no-drag">
     <slot name="leading" />
-    <div ref="scroll" role="tablist" :aria-label="label" class="pane-tab-scroll" @wheel="onWheel"><slot /></div>
+    <div ref="scroll" role="tablist" :aria-label="label" :aria-multiselectable="multiple || undefined" class="pane-tab-scroll" @wheel="onWheel"><slot /></div>
     <slot name="trailing" />
   </div>
 </template>
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
-defineProps({ label: { type: String, required: true } })
+defineProps({ label: { type: String, required: true }, multiple: Boolean })
 const emit = defineEmits(['wheel'])
 const scroll = ref(null)
 function onWheel(event) {

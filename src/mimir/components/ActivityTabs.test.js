@@ -169,6 +169,24 @@ describe('main tabs', () => {
     expect(w.emitted('close')).toEqual([['agent']])
   })
 
+  it('limits Main menus to the actions supported by each tab and keeps a single selection', async () => {
+    const w = render()
+    const labels = async id => {
+      await w.get(`[data-main-tab="${id}"]`).trigger('contextmenu')
+      await flushPromises()
+      return [...document.querySelectorAll('[role=menuitem]')].map(item => item.querySelector('span').textContent)
+    }
+    expect(await labels('graph')).toEqual(['Close'])
+    expect(await labels('terminal')).toEqual(['Rename…', 'Archive'])
+    expect(await labels('agent')).toEqual(['Rename…', 'Stop and archive'])
+    await w.setProps({ tabs: tabs.map(tab => tab.id === 'agent'
+      ? { ...tab, host: { type: 'pty', resumeStrategy: 'codex' } } : tab) })
+    expect(await labels('agent')).toEqual(['Rename…', 'Move to workspace…', 'Stop and archive'])
+    expect(w.get('[role=tablist]').attributes('aria-multiselectable')).toBeUndefined()
+    expect(w.findAll('[role=tab][aria-selected=true]')).toHaveLength(1)
+    expect(w.emitted('reorder')).toBeUndefined()
+  })
+
   it.each(['done', 'error'])('keeps the Stop action for a live CLI reporting %s', async status => {
     const w = render()
     const current = tabs.map(tab => tab.id === 'agent'

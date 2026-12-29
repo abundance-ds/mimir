@@ -5,7 +5,7 @@
       <div class="shortcuts-table">
         <div v-for="(binding, index) in group.items" :key="binding.id" class="shortcut-row" :class="{ last: index === group.items.length - 1 }">
           <span class="shortcut-action">{{ binding.label }}</span>
-          <span class="shortcut-keys"><span v-for="(key, i) in shortcutSequenceKeys(binding)" :key="i" class="kbd">{{ key }}</span></span>
+          <span class="shortcut-keys"><span v-for="(key, i) in binding.keys || shortcutSequenceKeys(binding)" :key="i" class="kbd">{{ key }}</span></span>
         </div>
       </div>
     </section>
@@ -13,13 +13,14 @@
   </div>
 </template>
 <script setup>
-import { SHORTCUTS, shortcutSequenceKeys } from '../../shortcuts.js'
+import { SHORTCUTS, editorTabGestures, shortcutSequenceKeys } from '../../shortcuts.js'
 const groups = [
   { scope: 'global', title: 'App-wide' },
   { scope: 'panel', title: 'Focused panel' },
+  { scope: 'editor-tabs', title: 'Editor tabs', items: editorTabGestures() },
   { scope: 'editor', title: 'Editor' },
   { scope: 'quick-open', title: 'Go to chords' },
-].map(group => ({ ...group, items: SHORTCUTS.filter(binding => binding.scope === group.scope) }))
+].map(group => ({ ...group, items: group.items || SHORTCUTS.filter(binding => binding.scope === group.scope) }))
 </script>
 
 <style scoped>
