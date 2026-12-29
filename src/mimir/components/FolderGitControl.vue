@@ -9,7 +9,11 @@
       <fieldset :disabled="busy || loading">
         <p class="break-all font-mono text-ink-2">{{ workspace }}</p>
         <p v-if="details?.branch">Branch <strong>{{ details.branch }}</strong></p>
-        <p v-if="details?.remoteUrl" class="break-all">Origin <strong>{{ details.remoteUrl }}</strong></p>
+        <p v-if="details?.remoteUrl" class="break-all">Origin
+          <a v-if="origin" :href="origin" target="_blank" rel="noopener noreferrer" title="Open repository in browser"
+            class="text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent focus-visible:ring-1 focus-visible:ring-accent">{{ details.remoteUrl }}</a>
+          <strong v-else>{{ details.remoteUrl }}</strong>
+        </p>
         <label>Git mode on this computer
           <GraphSelect v-model="choice" class="mt-1" aria-label="Git mode on this computer"
             :options="modeOptions" :disabled="busy || loading">
