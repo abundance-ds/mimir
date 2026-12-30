@@ -126,7 +126,7 @@
       <div class="report">
         <header class="period">
           <h2 data-tracker-range-label aria-live="polite">{{ rangeTitle }}</h2>
-          <div v-if="selectedTab !== 'all'" class="flex items-center gap-1">
+          <div v-if="selectedTab !== 'all'" class="flex w-[136px] shrink-0 items-center gap-1">
             <button type="button" aria-label="Previous range" class="pane-icon-button" @click="moveRange(-1)">
               <IconChevronLeft :size="17" />
             </button>
@@ -642,9 +642,18 @@ function message(cause) {
 .ranges button:last-child { margin-left: auto; }
 .ranges button:hover { background: var(--color-chrome-mid); color: var(--color-ink); }
 .ranges button[aria-current] { color: var(--color-ink); font-weight: 600; background: var(--color-accent-soft); border-bottom: 2px solid var(--color-accent); }
+[data-tracker-report] { scrollbar-gutter: stable; }
 .report { max-width: 1020px; margin-inline: auto; padding: clamp(16px, 5cqw, 44px); }
-.period { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
-.period h2 { font-size: clamp(18px, 3cqw, 22px); font-weight: 600; letter-spacing: -0.02em; }
+.period { display: flex; align-items: flex-start; gap: 12px; }
+.period h2 {
+  width: 16em;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  font-size: clamp(18px, 3cqw, 22px);
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
 .section-gap { margin-top: clamp(24px, 5cqw, 38px); }
 .session-details { padding: 14px 0 16px; }
 .breakdown { display: grid; align-items: start; gap: 28px; }

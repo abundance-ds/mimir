@@ -17,6 +17,16 @@ try {
   await page.waitForSelector('[data-tracker-projects] .project-row')
   assert.match(await page.$eval('[data-tracker-projects]',e=>e.textContent),/Field Atlas/)
   const fits = async () => assert.equal(await page.$eval('[data-tracker-report]', el => el.scrollWidth > el.clientWidth), false)
+  const rangePositions = () => page.$$eval('[aria-label="Previous range"], [aria-label="Next range"]', buttons =>
+    buttons.map(button => {
+      const { x, y } = button.getBoundingClientRect()
+      return [x, y]
+    }))
+  const stepRange = async direction => {
+    const before = await rangePositions()
+    await page.click(`[aria-label="${direction} range"]`)
+    assert.deepEqual(await rangePositions(), before)
+  }
   const timeline = '[data-tracker-view="timeline"]'
   const weekdays = '[data-tracker-view="weekdays"]'
   const checkWeekdays = async () => {
@@ -41,7 +51,7 @@ try {
   assert.ok(Math.abs(firstSlot[0] - 9 / 24) < 0.001 && Math.abs(firstSlot[1] - 1 / 24) < 0.001)
   assert.equal(await page.$eval('[data-tracker-bar][tabindex="0"] .value', el => el.textContent), '3h')
   await page.screenshot({ path: '/tmp/mimir-tracker-month.png' })
-  await page.click('[aria-label="Previous range"]')
+  await stepRange('Previous')
   await page.waitForSelector('[data-tracker-clock="month"]')
   await page.screenshot({ path: '/tmp/mimir-tracker-previous.png' })
   await page.setViewport({ width: 390, height: 800 })
@@ -78,7 +88,7 @@ try {
   await page.focus(timeline)
   await page.keyboard.press('ArrowRight')
   await checkWeekdays()
-  await page.click('[aria-label="Next range"]')
+  await stepRange('Next')
   await checkWeekdays()
   await page.click('[data-tracker-tab="week"]')
   await page.waitForSelector('[data-tracker-clock="week"]')
@@ -86,11 +96,11 @@ try {
   assert.deepEqual(await clockTimes(), expectedClock)
   const rangeLabel = () => page.$eval('[data-tracker-range-label]', el => el.textContent)
   const week = await rangeLabel()
-  await page.click('[aria-label="Previous range"]')
+  await stepRange('Previous')
   await page.waitForSelector('[data-tracker-clock="week"]')
   assert.notEqual(await rangeLabel(), week)
   assert.doesNotMatch(await page.$eval('[data-tracker-headline]', el => el.textContent), /Previous/)
-  await page.click('[aria-label="Next range"]')
+  await stepRange('Next')
   await page.waitForSelector('[data-tracker-clock="week"]')
   assert.equal(await rangeLabel(), week)
   await fits()
@@ -137,6 +147,8 @@ try {
   await page.waitForSelector('[data-tracker-journal] .session')
   assert.equal(await page.$$eval('[data-tracker-clock="day"] .segment', els => els.length), 4)
   await page.screenshot({ path: '/tmp/mimir-tracker-day.png' })
+  await stepRange('Previous')
+  await stepRange('Next')
   assert.match(await page.$eval('[data-tracker-journal]', el => el.textContent), /Field Atlas/)
   await page.click('.session')
   await page.waitForSelector('[data-tracker-block="1"]')
