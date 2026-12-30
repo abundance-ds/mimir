@@ -930,6 +930,19 @@ async fn figshare_collection(http: &mut Session, id: &str) -> Vec<(String, Optio
     files
 }
 
+// OSF uses a JSON:API link object for the file list of a registration,
+// storage provider or folder. Older entries can have a plain URL.
+fn osf_files_link(entry: &Value) -> Option<&str> {
+    [
+        entry.pointer("/relationships/files/links/related"),
+        entry.pointer("/links/related"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|link| link.as_str().or_else(|| link["href"].as_str()))
+    .find(|url| is_osf_listing_url(url))
+}
+
 async fn osf(http: &mut Session, id: &str) -> Vec<(String, Option<String>)> {
     if !valid_osf_id(id) {
         return Vec::new();
@@ -942,27 +955,18 @@ async fn osf(http: &mut Session, id: &str) -> Vec<(String, Option<String>)> {
         let Ok(metadata) = http.json("osf", &metadata_url).await else {
             continue;
         };
-        if let Some(files) = metadata
-            .pointer("/data/relationships/files/links/related")
-            .and_then(Value::as_str)
-            .filter(|value| is_osf_listing_url(value))
-        {
+        if let Some(files) = osf_files_link(&metadata["data"]) {
             queue.push_back(files.to_string());
-        }
-        if let Some(files) = metadata
-            .pointer("/data/links/related")
-            .and_then(Value::as_str)
-            .filter(|value| is_osf_listing_url(value))
-        {
-            queue.push_back(files.to_string());
-        }
-        if !queue.is_empty() {
             break;
         }
     }
-    queue.push_back(format!(
-        "https://api.osf.io/v2/nodes/{id}/files/osfstorage/"
-    ));
+    // A registration has its own file tree. Do not mix it with the live
+    // node's data. Keep the direct route for unavailable node metadata.
+    if queue.is_empty() || queue[0].starts_with("https://api.osf.io/v2/nodes/") {
+        queue.push_back(format!(
+            "https://api.osf.io/v2/nodes/{id}/files/osfstorage/"
+        ));
+    }
     let mut visited = HashSet::new();
     let mut result = Vec::new();
 
@@ -1002,13 +1006,18 @@ async fn osf(http: &mut Session, id: &str) -> Vec<(String, Option<String>)> {
                             .map(str::to_string),
                     ));
                 }
-            } else if let Some(next) = links
-                .and_then(|value| value.get("related"))
-                .and_then(Value::as_str)
-                .filter(|value| is_osf_listing_url(value))
-            {
-                queue.push_back(next.to_string());
+            } else if let Some(next) = osf_files_link(item) {
+                if queue.len() < MAX_OSF_FOLDERS && !visited.contains(next) {
+                    queue.push_back(next.to_owned());
+                }
             }
+        }
+        if let Some(next) = payload
+            .pointer("/links/next")
+            .and_then(Value::as_str)
+            .filter(|url| is_osf_listing_url(url))
+        {
+            queue.push_back(next.to_owned());
         }
     }
     result
@@ -1557,6 +1566,36 @@ mod tests {
         assert!(!file_url("https://example.test/data.zip"));
         assert!(file_url("https://zenodo.org/api/files/a/data.zip"));
         assert!(file_url("https://ndownloader.figshare.com/files/1"));
+    }
+
+    #[tokio::test]
+    async fn osf_walks_registration_providers_and_nested_folders_once() {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|url| {
+            assert_eq!(url.domain(), Some("api.osf.io"));
+            let body:&[u8]=match url.path() {
+                "/v2/guids/abcde/" => br#"{"data":{"relationships":{"files":{"links":{"related":{"href":"https://api.osf.io/v2/registrations/abcde/files/"}}}}}}"#,
+                "/v2/registrations/abcde/files/"=>br#"{"data":[{"relationships":{"files":{"links":{"related":{"href":"https://api.osf.io/v2/registrations/abcde/files/provider/"}}}}}]}"#,
+                "/v2/registrations/abcde/files/provider/"=>br#"{"data":[
+                    {"attributes":{"kind":"folder"},"relationships":{"files":{"links":{"related":{"href":"https://api.osf.io/v2/registrations/abcde/files/provider/sub/"}}}}},
+                    {"attributes":{"kind":"folder"},"relationships":{"files":{"links":{"related":{"href":"https://other.example/v2/files/"}}}}}
+                ]}"#,
+                "/v2/registrations/abcde/files/provider/sub/"=>br#"{"data":[
+                    {"attributes":{"kind":"folder"},"links":{"related":"https://api.osf.io/v2/registrations/abcde/files/provider/"}},
+                    {"attributes":{"kind":"file","name":"readings.csv"},"links":{"download":"https://osf.io/abcde/download/"}}
+                ]}"#,
+                _=>panic!("Unexpected OSF request: {url}"),
+            };
+            (200, "application/json", body)
+        });
+        assert_eq!(
+            osf(&mut http, "abcde").await,
+            vec![(
+                "https://osf.io/abcde/download/".to_owned(),
+                Some("readings.csv".to_owned())
+            )]
+        );
+        assert_eq!(http.attempts.len(), 4);
     }
 
     #[tokio::test]

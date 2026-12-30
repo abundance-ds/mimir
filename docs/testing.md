@@ -61,7 +61,7 @@ Compare behavior on the same inputs, not the number of source files.
 | Source | Check arXiv identifiers, versions, original TeX and tar files, gzip integrity, and PDF-only submissions. Check each retrieval mode. |
 | Public PDF | Check DOI ownership, preprint routes, DSpace ORIGINAL bundles, CORE hits, and Internet Archive redirects. |
 | Text | Compare the headings, table spans, notes, captions, and excluded bibliography in `src-tauri/crates/mimir-papers/tests/fixtures/article.xml` with the upstream Markdown conversion. |
-| Attachments | Check publisher ownership, PMC image names, Atypon listings, Wayback captures, deposit versions, file types, and limits. |
+| Attachments | Check publisher ownership, PMC image names, Atypon listings, Wayback fallback, Elsevier HTTP 300 listings, nested OSF folders, deposit versions, file types, and limits. |
 | Identity | Replay upstream front-page decisions from `tests/fixtures/fetchpdf-identity.json` in the crate. Mimir also rejects a supplement that matches the article title. Check conflicting DOIs, previews, covers, and scans. |
 | Institutional access | Test separate profiles, approval expiry, manual DOI binding, partial files, wrong PDFs, and sensitive filenames. The local test does not prove a real subscription works. |
 | Mimir additions | Check private caching, bounded part reads, citations, Crossref matches, PDF pages, and OCR separately. |

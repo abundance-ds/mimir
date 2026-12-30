@@ -80,9 +80,11 @@ pub(crate) async fn supplements(
     record: &Record,
     links: &[Candidate],
 ) -> Vec<Candidate> {
-    // This route is a last resort. A publisher or repository supplement is a
-    // better source and avoids an extra archive query.
-    if links.iter().any(|link| link.kind == Kind::Supplement) {
+    // PMC XML also supplies bare names, not usable download URLs.
+    if links.iter().any(|link| {
+        link.kind == Kind::Supplement
+            && Url::parse(&link.url).is_ok_and(|url| crate::http::check(&url).is_ok())
+    }) {
         return Vec::new();
     }
 
@@ -470,7 +472,8 @@ mod tests {
             doi: Some("10.1177/0956797614520714".into()),
             ..Record::default()
         };
-        let found = supplements(&mut http, &record, &[]).await;
+        let relative = Candidate::new(Kind::Supplement, "jats", "ds_1.pdf");
+        let found = supplements(&mut http, &record, &[relative]).await;
         assert_eq!(found.len(), 1);
         assert!(found[0].url.ends_with("id_/https://journals.sagepub.com/doi/suppl/10.1177/0956797614520714/suppl_file/ds_1.pdf"));
     }

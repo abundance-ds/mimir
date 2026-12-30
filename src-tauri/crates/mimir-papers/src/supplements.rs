@@ -322,7 +322,7 @@ async fn discover_elsevier(
     for url in routes.into_iter().take(2) {
         let Ok(response) = http
             .get(
-                "elsevier_objects",
+                "elsevier_listing",
                 &url,
                 "application/json",
                 4 * 1024 * 1024,
@@ -899,7 +899,7 @@ fn structured_error(bytes: &[u8], mime: &str) -> bool {
     }
     if mime.ends_with("json") || sample.trim_start().starts_with('{') {
         if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
-            return has_api_error(&value);
+            return has_api_error(&value) || value.get("attachment-metadata-response").is_some();
         }
     }
     false
@@ -1022,7 +1022,7 @@ mod tests {
         http.replay = Some(|url| {
             if url.host_str() == Some("api.elsevier.com") {
                 return (
-                    200,
+                    300,
                     "application/json",
                     br#"{"choices":{"choice":[{"@type":"IMAGE-DOWNSAMPLED","$":"https://api.elsevier.com/content/object/x/gr1.jpg"},{"@type":"APPLICATION","@ref":"mmc1","$":"https://api.elsevier.com/content/object/x/mmc1.xlsx"}]}}"#,
                 );
@@ -1049,7 +1049,10 @@ mod tests {
         );
         assert!(found
             .iter()
-            .any(|candidate| candidate.url.ends_with("mmc1.xlsx")));
+            .any(|c| c.kind == Kind::Supplement && c.url.ends_with("mmc1.xlsx")));
+        assert!(found
+            .iter()
+            .any(|c| c.kind == Kind::Figure && c.url.ends_with("gr1.jpg")));
     }
 
     #[test]
@@ -1122,6 +1125,10 @@ mod tests {
             "application/pdf"
         ));
         assert!(!acceptable(b"{\"service-error\":{}}", "application/json"));
+        assert!(!acceptable(
+            br#"{"attachment-metadata-response":{"coredata":{}}}"#,
+            "application/json"
+        ));
         assert!(!acceptable(
             b"<html>access denied</html>",
             "application/octet-stream"

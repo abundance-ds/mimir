@@ -306,15 +306,15 @@ impl Session {
             if let Some(replay) = self.replay {
                 let (status, mime, body) = replay(&url);
                 attempt.status = Some(status);
-                if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                if matches!(
+                    disposition(status, source, &url, follow)?,
+                    Disposition::Redirect
+                ) {
                     url = url.join(mime).map_err(|_| "Invalid redirect")?;
                     if !follow {
                         return redirect_target(url);
                     }
                     continue;
-                }
-                if status != 200 && (follow || status != 404) {
-                    return Err(format!("HTTP {status}"));
                 }
                 if body.len() > limit {
                     return Err("File too large".into());
@@ -342,19 +342,6 @@ impl Session {
                 })?;
             let status = response.status();
             attempt.status = Some(status.as_u16());
-            if status.is_redirection() {
-                attempt.outcome = "redirect".into();
-                url = response
-                    .headers()
-                    .get(LOCATION)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|location| url.join(location).ok())
-                    .ok_or("Invalid redirect")?;
-                if !follow {
-                    return redirect_target(url);
-                }
-                continue;
-            }
             if matches!(status.as_u16(), 429 | 502..=504) && retry.is_none() {
                 let seconds = response
                     .headers()
@@ -367,8 +354,21 @@ impl Session {
                 attempt.outcome = "retry".into();
                 continue;
             }
-            if status.as_u16() != 200 && (follow || status.as_u16() != 404) {
-                return Err(format!("HTTP {}", status.as_u16()));
+            if matches!(
+                disposition(status.as_u16(), source, &url, follow)?,
+                Disposition::Redirect
+            ) {
+                attempt.outcome = "redirect".into();
+                url = response
+                    .headers()
+                    .get(LOCATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|location| url.join(location).ok())
+                    .ok_or("Invalid redirect")?;
+                if !follow {
+                    return redirect_target(url);
+                }
+                continue;
             }
             let length = response.content_length();
             if length.is_some_and(|len| len > limit as u64) {
@@ -402,6 +402,28 @@ impl Session {
             });
         }
         Err("Redirect limit reached".into())
+    }
+}
+
+enum Disposition {
+    Body,
+    Redirect,
+}
+
+// Apply the same status policy to live requests and fixture replays.
+// Elsevier returns a JSON object inventory as HTTP 300, not a Location.
+fn disposition(status: u16, source: &str, url: &Url, follow: bool) -> Result<Disposition, String> {
+    match status {
+        301 | 302 | 303 | 307 | 308 => Ok(Disposition::Redirect),
+        200 => Ok(Disposition::Body),
+        404 if !follow => Ok(Disposition::Body),
+        300 if source == "elsevier_listing"
+            && url.host_str() == Some("api.elsevier.com")
+            && url.path().starts_with("/content/object/") =>
+        {
+            Ok(Disposition::Body)
+        }
+        _ => Err(format!("HTTP {status}")),
     }
 }
 
@@ -441,6 +463,31 @@ mod tests {
         assert!(
             !log.contains("contact") && !log.contains("email") && !log.contains("other.example")
         );
+    }
+
+    #[tokio::test]
+    async fn multiple_choices_is_not_a_general_success_or_redirect() {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|_| (300, "application/json", b"{}"));
+        for (source, url) in [
+            ("publisher", "https://api.elsevier.com/content/object/pii/X"),
+            // Individual file downloads must not save a listing as a supplement.
+            (
+                "elsevier_objects",
+                "https://api.elsevier.com/content/object/pii/X",
+            ),
+            (
+                "elsevier_listing",
+                "https://other.example/content/object/pii/X",
+            ),
+            (
+                "elsevier_listing",
+                "https://api.elsevier.com/content/article/doi/X",
+            ),
+        ] {
+            assert!(http.get(source, url, "application/json", 32).await.is_err());
+        }
+        assert_eq!(http.attempts.len(), 4);
     }
 
     #[test]
