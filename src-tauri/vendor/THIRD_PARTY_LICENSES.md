@@ -737,7 +737,7 @@ model assets remain in `THIRD_PARTY_NOTICES.md`.
 | cargo:yoke@0.8.2 | Unicode-3.0 | https://crates.io/api/v1/crates/yoke/0.8.2/download | abe8c5fda708d9ca3df187cae8bfb9ceda00dd96231bed36e445a1a48e66f9ca |
 | cargo:zbus_macros@5.19.2 | MIT | https://crates.io/api/v1/crates/zbus_macros/5.19.2/download | c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd |
 | cargo:zbus_names@4.3.5 | MIT | https://crates.io/api/v1/crates/zbus_names/4.3.5/download | 812a12be4ead7a59e18ea8f047d08add0066b73bc62fc1467066a2472ae088dd |
-| cargo:zbus@5.19.1 | MIT | https://crates.io/api/v1/crates/zbus/5.19.1/download | 2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b |
+| cargo:zbus@5.19.2 | MIT | https://crates.io/api/v1/crates/zbus/5.19.2/download | ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b |
 | cargo:zcheapstr@1.4.0 | MIT | https://crates.io/api/v1/crates/zcheapstr/1.4.0/download | 2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907 |
 | cargo:zerocopy-derive@0.8.48 | BSD-2-Clause OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/zerocopy-derive/0.8.48/download | 70e3cd084b1788766f53af483dd21f93881ff30d7320490ec3ef7526d203bad4 |
 | cargo:zerocopy@0.8.48 | BSD-2-Clause OR Apache-2.0 OR MIT | https://crates.io/api/v1/crates/zerocopy/0.8.48/download | eed437bf9d6692032087e337407a86f04cd8d6a16a37199ed57949d415bd68e9 |
