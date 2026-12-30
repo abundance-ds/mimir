@@ -1107,16 +1107,11 @@ pub(super) fn add_candidate(out: &mut Vec<Candidate>, mut candidate: Candidate) 
     ] {
         *value = value.as_deref().and_then(|s| bounded_text(s, MAX_METADATA));
     }
-    if let Some(previous) = out.iter_mut().find(|item| item.url == candidate.url) {
-        if previous.version.is_none() {
-            previous.version = candidate.version;
-        }
-        if previous.license.is_none() {
-            previous.license = candidate.license;
-        }
-        if previous.label.is_none() {
-            previous.label = candidate.label;
-        }
+    if let Some(previous) = out
+        .iter_mut()
+        .find(|item| item.kind == candidate.kind && item.url == candidate.url)
+    {
+        previous.merge_metadata(candidate);
     } else if out.len() < MAX_CANDIDATES {
         out.push(candidate);
     }
@@ -1130,13 +1125,7 @@ fn order_candidates(mut values: Vec<Candidate>) -> Vec<Candidate> {
             Kind::Pdf => 2,
             _ => 3,
         };
-        let version = match candidate.version.as_deref() {
-            Some("publishedVersion" | "vor") => 0,
-            Some("acceptedVersion" | "am") => 1,
-            Some("submittedVersion" | "sm") => 3,
-            _ => 2,
-        };
-        (format, version)
+        (format, candidate.stage())
     });
     values
 }

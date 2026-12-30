@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::{archives, arxiv, dspace, locations};
+use crate::{archives, arxiv, dspace, locations, Stage};
 use crate::{
     datasets, html,
     http::{public_url, Attempt, Response, MIB},
@@ -9,7 +9,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -134,7 +134,9 @@ struct Search {
     preprint: Option<crate::structured::Preprint>,
     pmc_version: Option<String>,
     structured: Option<(Download, Document)>,
-    pending_pdf: Option<(usize, Candidate, Response)>,
+    // Store each already-paid-for PDF until verification. The HTTP session
+    // charges these bytes against the same per-paper transfer budget.
+    pending_pdfs: HashMap<String, (usize, Response)>,
     pdf_mode: FetchMode,
 }
 
@@ -142,24 +144,58 @@ impl Search {
     fn offer(&mut self, links: Vec<Candidate>) {
         for mut link in links {
             arxiv::label_location(&mut link);
-            if self.candidates.len() >= 256 {
-                break;
-            }
-            if !self
+            if let Some(previous) = self
                 .candidates
-                .iter()
-                .any(|c| c.kind == link.kind && c.url == link.url)
+                .iter_mut()
+                .find(|c| c.kind == link.kind && c.url == link.url)
             {
+                previous.merge_metadata(link);
+            } else if self.candidates.len() < 256 {
                 self.candidates.push(link);
             }
         }
     }
 
-    fn next(&mut self, kind: Kind) -> Option<Candidate> {
+    // Links arrive after initial resolution, and a repository URL can
+    // correct a provider's version label. Rank only as we select a copy.
+    fn best(&self, kind: Kind, buffered_only: bool) -> Option<&Candidate> {
         self.candidates
             .iter()
-            .find(|c| c.kind == kind && self.tried.insert((kind, c.url.clone())))
-            .cloned()
+            .filter(|c| {
+                c.kind == kind
+                    && !self.tried.contains(&(kind, c.url.clone()))
+                    && (!buffered_only || self.pending_pdfs.contains_key(&c.url))
+            })
+            .min_by_key(|c| {
+                (
+                    c.priority(),
+                    kind == Kind::Pdf && !self.pending_pdfs.contains_key(&c.url),
+                )
+            })
+    }
+
+    fn next(&mut self, kind: Kind) -> Option<Candidate> {
+        let c = self.best(kind, false)?.clone();
+        self.tried.insert((kind, c.url.clone()));
+        Some(c)
+    }
+
+    // A redirect can select a different rendition. Use the exact
+    // destination's metadata together, not the landing page's license.
+    fn apply_destination(&self, link: &mut Candidate, url: &str) {
+        if let Some(target) = self
+            .candidates
+            .iter()
+            .find(|p| p.kind == link.kind && p.url == url)
+        {
+            // A redirect must not weaken identity checks on either route.
+            if !link.requires_verified_pdf() || target.requires_verified_pdf() {
+                link.source.clone_from(&target.source);
+            }
+            link.version.clone_from(&target.version);
+            link.license.clone_from(&target.license);
+            link.label.clone_from(&target.label);
+        }
     }
 
     fn has_xml(&self) -> bool {
@@ -178,11 +214,14 @@ impl Search {
                 break;
             }
             let Some(mut c) = self.next(Kind::Xml).or_else(|| {
-                if self.structured.is_none() {
-                    self.next(Kind::Html)
-                } else {
-                    None
+                // A redirect may have revealed a preprint, or the page
+                // itself may have supplied a better HTML rendition.
+                if let Some((saved, _)) = &self.structured {
+                    if self.best(Kind::Html, false)?.priority() >= saved.origin.priority() {
+                        return None;
+                    }
                 }
+                self.next(Kind::Html)
             }) else {
                 break;
             };
@@ -202,14 +241,22 @@ impl Search {
             if response.bytes.starts_with(b"%PDF-") {
                 // A repository landing link can point straight to a PDF. Do
                 // not let this pre-empt the remaining structured sources.
+                self.tried.insert((c.kind, base.clone()));
                 c.kind = Kind::Pdf;
                 if self.pdf_mode == FetchMode::Never {
                     http.outcome("Ignored PDF at a markup URL");
                 } else {
-                    self.tried.insert((Kind::Pdf, c.url.clone()));
-                    self.tried.insert((Kind::Pdf, base.clone()));
-                    self.pending_pdf
-                        .get_or_insert((http.attempts.len() - 1, c, response));
+                    if c.url != *base {
+                        self.tried.insert((Kind::Pdf, c.url.clone()));
+                    }
+                    self.apply_destination(&mut c, base);
+                    c.url = base.clone();
+                    // Use the ordinary candidate queue so later metadata
+                    // enriches this response rather than fetching it twice.
+                    self.offer(vec![c]);
+                    self.pending_pdfs
+                        .entry(base.clone())
+                        .or_insert((http.attempts.len() - 1, response));
                 }
                 continue;
             }
@@ -224,6 +271,7 @@ impl Search {
                     && !prefix.contains("<?xml"))
             {
                 c.kind = Kind::Html;
+                self.apply_destination(&mut c, base);
                 // A handle resolver can redirect to a repository item that
                 // exposes its original files only through the DSpace API.
                 if base != &c.url {
@@ -240,6 +288,7 @@ impl Search {
                 doc
             } else {
                 c.kind = Kind::Xml;
+                self.apply_destination(&mut c, base);
                 jats::parse(&response.bytes, &self.record, base)
             };
             match doc {
@@ -251,7 +300,9 @@ impl Search {
                     if let Some(license) = &doc.license {
                         c.license = Some(license.clone());
                     }
-                    if self.structured.is_none() || c.kind == Kind::Xml {
+                    if self.structured.as_ref().is_none_or(|(saved, _)| {
+                        c.kind == Kind::Xml || c.priority() < saved.origin.priority()
+                    }) {
                         self.structured = Some((Download::new(c, response, "full_text"), doc));
                     }
                 }
@@ -382,7 +433,7 @@ impl Search {
     }
 
     async fn public_pdf(&mut self, http: &mut Session, ocr: bool) -> Option<PreparedPdf> {
-        let mut fallback = None;
+        let mut fallback: Option<PreparedPdf> = None;
         // Exhaust the current candidates before querying the next provider.
         enum Tier {
             Known,
@@ -392,6 +443,7 @@ impl Search {
         }
         for tier in [Tier::Known, Tier::Secondary, Tier::Core, Tier::Archive] {
             match tier {
+                Tier::Core if fallback.as_ref().is_some_and(PreparedPdf::verified) => break,
                 Tier::Known => (),
                 Tier::Secondary if self.expanded => continue,
                 Tier::Secondary => self.more(http).await,
@@ -399,32 +451,43 @@ impl Search {
                 Tier::Archive => self.offer(archives::papers(http, &self.record).await),
             }
             for _ in 0..12 {
-                let (index, link, reply) = if let Some(found) = self.pending_pdf.take() {
-                    found
+                let Some(mut link) = self.best(Kind::Pdf, http.exhausted()).cloned() else {
+                    break;
+                };
+                if link.stage() == Stage::Submitted
+                    && fallback.as_ref().is_some_and(PreparedPdf::verified)
+                {
+                    break;
+                }
+                self.tried.insert((Kind::Pdf, link.url.clone()));
+                let (index, reply) = if let Some(downloaded) = self.pending_pdfs.remove(&link.url) {
+                    downloaded
                 } else {
-                    if http.exhausted() {
-                        break;
-                    }
-                    let Some(c) = self.next(Kind::Pdf) else {
-                        break;
-                    };
                     let Ok(response) = http
-                        .get(&c.source, &c.url, "application/pdf", 48 * MIB)
+                        .get(&link.source, &link.url, "application/pdf", 48 * MIB)
                         .await
                     else {
                         continue;
                     };
-                    (http.attempts.len() - 1, c, response)
+                    if response.url != link.url {
+                        self.apply_destination(&mut link, &response.url);
+                        self.tried.insert((Kind::Pdf, response.url.clone()));
+                    }
+                    (http.attempts.len() - 1, response)
                 };
-                let strict = matches!(
-                    link.source.as_str(),
-                    "core" | "ia_scholar" | "dspace_files" | "repository" | "osf" | "ssrn"
-                );
+                let strict = link.requires_verified_pdf();
                 let attempt = &mut http.attempts[index];
                 match prepare_pdf(link, reply, &self.record, ocr).await {
                     Ok(paper) if paper.verified() => {
                         attempt.outcome = "verified PDF".into();
-                        return Some(paper);
+                        // A redirect can reveal a preprint only after download.
+                        // Keep it while checking for a public journal copy.
+                        if paper.usable_public_copy() {
+                            return Some(paper);
+                        }
+                        if !fallback.as_ref().is_some_and(PreparedPdf::verified) {
+                            fallback = Some(paper);
+                        }
                     }
                     Ok(paper) => {
                         attempt.outcome = "PDF identity unverified".into();
@@ -520,7 +583,7 @@ where
         // Browser access is separate from the public crawler and opt-in per call.
         // Never hand the browser a link from provider metadata or a document.
         if let Some(route) =
-            route.filter(|_| paper.as_ref().is_none_or(|p| !p.published_or_accepted()))
+            route.filter(|_| paper.as_ref().is_none_or(|p| !p.usable_public_copy()))
         {
             let url = route
                 .pdf
@@ -662,22 +725,15 @@ impl PreparedPdf {
         self.file.verification == "verified"
     }
 
-    fn published_or_accepted(&self) -> bool {
-        self.verified()
-            && !matches!(
-                self.file.origin.version.as_deref(),
-                Some("submittedVersion" | "sm")
-            )
+    fn usable_public_copy(&self) -> bool {
+        self.verified() && self.file.origin.stage() != Stage::Submitted
     }
 
     fn publish(self, downloads: &mut Vec<Download>, warnings: &mut Vec<String>) {
         if self.file.verification == "unverified" {
             warnings.push("PDF identity unverified. Check the paper before citing it.".into());
         }
-        if matches!(
-            self.file.origin.version.as_deref(),
-            Some("submittedVersion" | "sm")
-        ) {
+        if self.file.origin.stage() == Stage::Submitted {
             warnings.push(
                 "The PDF is a submitted version. It can differ from the published article.".into(),
             );
@@ -708,15 +764,14 @@ async fn prepare_pdf(
     if !arxiv::check_redirect(&mut origin, &response.url, record) {
         return Err("Mismatched arXiv location".into());
     }
-    pdf::integrity(&response.bytes, record)?;
+    pdf::integrity(&response.bytes)?;
     let pages = crate::pages::read(&response.bytes, ocr).await;
-    // PDF content streams are often encoded or out of reading order. Prefer
-    // the actual first page. Never use OCR to confirm or reject an identity.
+    // A readable document is authoritative even when the front pages
+    // contain no text. Do not reclassify scans using unrelated PDF objects.
     let verified = match &pages {
         Ok(p) => pdf::check_pages(p, record)?,
-        Err(_) => false,
+        Err(_) => pdf::quick_identity(&response.bytes, record)?,
     };
-    let verified = verified || pdf::quick_identity(&response.bytes, record)?;
     let file = Download::new(
         origin,
         response,

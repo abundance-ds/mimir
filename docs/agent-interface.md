@@ -197,8 +197,10 @@ write to Graph.
 Without `part`, the result contains metadata and paths, not the paper text.
 Read `record`, `outline`, and `warnings` first. The order for `primaryPath`
 is Markdown, verified PDF, source, then unverified PDF. Check each file's
-version before citation.
-For example, the XML can be an accepted manuscript and the PDF a preprint.
+version before citation. Within a format, the tool checks known links in
+this order: published article, accepted manuscript, unknown version, preprint.
+For eLife, the publisher's current revision takes priority over older index links.
+The XML can still be an accepted manuscript and the PDF a preprint.
 For `unverified`, check the PDF identity. For `unavailable`, there is no full
 text, but there can be other files.
 
@@ -225,8 +227,8 @@ bibliography extraction, or data links.
 
 `referencesPath` points to a separate bibliography. The engine uses XML or
 HTML links to identify citation contexts. It reports explicit, inferred, and
-unresolved targets separately. It expands short ranges only when the labels
-and endpoints agree. It never uses Crossref order to identify a citation.
+unresolved targets separately. It expands a short range only between adjacent
+citation markers with matching labels and endpoints. It never uses Crossref order to identify a citation.
 A unique title and year match can supply a missing DOI. A conflict does not
 replace a source DOI. Confidence describes the extraction, not the research.
 Structured references have high confidence. HTML, metadata, and Crossref

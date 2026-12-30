@@ -210,6 +210,295 @@ async fn plos_mirrors_are_fallbacks_not_duplicate_transfers() {
     assert!(warnings.is_empty());
 }
 
+#[test]
+fn ranking_is_per_format_and_uses_late_metadata() {
+    for kind in [Kind::Html, Kind::Pdf] {
+        let mut search = Search::default();
+        let mut preprint = Candidate::new(kind, "openalex", "https://arxiv.org/abs/1706.03762");
+        preprint.version = Some("publishedVersion".into()); // the URL overrides this
+        let mut accepted = Candidate::new(kind, "repository", "https://example.org/am");
+        accepted.version = Some("am".into());
+        let published = Candidate::new(kind, "publisher", "https://example.org/paper");
+        search.offer(vec![preprint, accepted, published.clone()]);
+        let mut enriched = published;
+        enriched.version = Some("vor".into());
+        enriched.license = Some("cc-by".into());
+        search.offer(vec![enriched]);
+        let first = search.next(kind).unwrap();
+        assert_eq!(first.source, "publisher");
+        assert_eq!(first.license.as_deref(), Some("cc-by"));
+        assert_eq!(search.next(kind).unwrap().source, "repository");
+        assert_eq!(
+            search.next(kind).unwrap().version.as_deref(),
+            Some("submittedVersion")
+        );
+        assert!(search.next(kind).is_none());
+    }
+}
+
+#[tokio::test]
+async fn publisher_pdf_precedes_queued_and_already_downloaded_preprints() {
+    for pending in [false, true] {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|_| (200, "application/pdf", PDF));
+        let mut search = Search {
+            record: crate::parse_identifier("10.1234/traffic").unwrap(),
+            ..Default::default()
+        };
+        let mut first = Candidate::new(
+            if pending { Kind::Html } else { Kind::Pdf },
+            "openalex",
+            "https://arxiv.org/pdf/1706.03762",
+        );
+        first.version = Some("publishedVersion".into());
+        search.offer(vec![first]);
+        search.markup(&mut http).await;
+        assert_eq!(!search.pending_pdfs.is_empty(), pending);
+        search.offer(vec![Candidate::new(
+            Kind::Pdf,
+            "publisher",
+            "https://example.org/article.pdf",
+        )]);
+        let paper = search.public_pdf(&mut http, false).await.unwrap();
+        assert!(paper.usable_public_copy());
+        assert_eq!(paper.file.origin.source, "publisher");
+        assert_eq!(http.attempts.len(), 1 + usize::from(pending));
+    }
+}
+
+#[tokio::test]
+async fn redirect_to_arxiv_does_not_hide_a_second_public_copy() {
+    static PAGE: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let paragraphs="<p>We compared the journey times on multiple survey dates and used the same reporting protocol for both routes.</p>".repeat(12);
+        format!("<html><article><h2>Methods</h2>{paragraphs}<h2>Results</h2>{paragraphs}</article></html>")
+    });
+    let mut http = Session::new().unwrap();
+    http.replay = Some(|url| match url.path() {
+        "/landing" => (302, "https://arxiv.org/html/1706.03762", b""),
+        "/download" => (302, "https://arxiv.org/pdf/1706.03762", b""),
+        "/pdf/1706.03762" | "/copy.pdf" => (200, "application/pdf", PDF),
+        _ => (200, "text/html", PAGE.as_bytes()),
+    });
+    let mut search = Search {
+        record: crate::parse_identifier("10.1234/traffic").unwrap(),
+        ..Default::default()
+    };
+    for (kind, first, copy) in [
+        (Kind::Html, "landing", "article"),
+        (Kind::Pdf, "download", "copy.pdf"),
+    ] {
+        search.offer(vec![
+            Candidate::new(kind, "index", format!("https://example.org/{first}")),
+            Candidate::new(kind, "publisher", format!("https://example.org/{copy}")),
+        ]);
+    }
+    search.markup(&mut http).await;
+    assert_eq!(
+        search.structured.as_ref().unwrap().0.origin.source,
+        "publisher"
+    );
+    let pdf = search.public_pdf(&mut http, false).await.unwrap();
+    assert_eq!(pdf.file.origin.source, "publisher");
+    assert_eq!(http.attempts.len(), 6);
+}
+
+#[tokio::test]
+async fn metadata_discovered_after_a_pdf_redirect_reuses_the_bytes() {
+    let mut http = Session::new().unwrap();
+    http.replay = Some(|url| match url.path() {
+        "/landing" => (302, "https://publisher.example/paper.pdf", b""),
+        "/paper.pdf" => (200, "application/pdf", PDF),
+        _ => panic!("Unexpected link: {url}"),
+    });
+    let mut search = Search {
+        record: crate::parse_identifier("10.1234/traffic").unwrap(),
+        ..Default::default()
+    };
+    search.offer(vec![Candidate::new(
+        Kind::Html,
+        "doi",
+        "https://publisher.example/landing",
+    )]);
+    search.markup(&mut http).await;
+    let mut published =
+        Candidate::new(Kind::Pdf, "openalex", "https://publisher.example/paper.pdf");
+    published.version = Some("vor".into());
+    published.license = Some("cc-by".into());
+    search.offer(vec![published]);
+    let paper = search.public_pdf(&mut http, false).await.unwrap();
+    assert_eq!(paper.file.origin.stage(), Stage::Published);
+    assert_eq!(paper.file.origin.license.as_deref(), Some("cc-by"));
+    assert_eq!(http.attempts.len(), 2);
+}
+
+#[tokio::test]
+async fn late_submission_metadata_demotes_an_already_received_pdf() {
+    let mut http = Session::new().unwrap();
+    http.replay = Some(|_| (200, "application/pdf", PDF));
+    let mut search = Search {
+        record: crate::parse_identifier("10.1234/traffic").unwrap(),
+        ..Default::default()
+    };
+    let url = "https://repository.example/article";
+    let mut landing = Candidate::new(Kind::Html, "index", url);
+    landing.license = Some("unconfirmed".into());
+    search.offer(vec![landing]);
+    search.markup(&mut http).await;
+    let mut preprint = Candidate::new(Kind::Pdf, "openalex", url);
+    preprint.version = Some("submittedVersion".into());
+    preprint.license = Some("cc-by-nc".into());
+    search.offer(vec![
+        preprint,
+        Candidate::new(Kind::Pdf, "publisher", "https://publisher.example/paper"),
+    ]);
+    let paper = search.public_pdf(&mut http, false).await.unwrap();
+    assert_eq!(paper.file.origin.source, "publisher");
+    assert_eq!(http.attempts.len(), 2);
+    let remaining = search.best(Kind::Pdf, true).unwrap();
+    assert_eq!(remaining.stage(), Stage::Submitted);
+    assert_eq!(remaining.license.as_deref(), Some("cc-by-nc"));
+}
+
+#[tokio::test]
+async fn rejected_preview_does_not_displace_a_buffered_submission() {
+    let mut http = Session::new().unwrap();
+    http.replay = Some(|url| match url.path() {
+        "/landing" => (302, "https://arxiv.org/pdf/1706.03762", b""),
+        "/pdf/1706.03762" => (200, "application/pdf", PDF),
+        "/preview" => (200, "application/pdf", b"%PDF-1.7\nincomplete preview"),
+        _ => panic!("Unexpected link: {url}"),
+    });
+    let mut search = Search {
+        expanded: true,
+        record: crate::parse_identifier("10.1234/traffic").unwrap(),
+        ..Default::default()
+    };
+    search.offer(vec![
+        Candidate::new(Kind::Html, "openalex", "https://example.org/landing"),
+        Candidate::new(Kind::Html, "publisher", "https://example.org/preview"),
+    ]);
+    search.markup(&mut http).await;
+    assert_eq!(search.pending_pdfs.len(), 2);
+    let paper = search.public_pdf(&mut http, false).await.unwrap();
+    assert!(paper.verified());
+    assert_eq!(paper.file.origin.stage(), Stage::Submitted);
+    assert_eq!(http.attempts.len(), 3);
+    assert!(http.attempts.last().unwrap().outcome.contains("trailer"));
+}
+
+#[tokio::test]
+async fn redirect_uses_the_destinations_version_and_license_together() {
+    for kind in [Kind::Html, Kind::Pdf] {
+        let mut http = Session::new().unwrap();
+        http.replay = Some(|url| match url.domain() {
+            Some("example.org") => (
+                302,
+                "https://www.biorxiv.org/content/10.1101/123456v1.full.pdf",
+                b"",
+            ),
+            Some("www.biorxiv.org") => (200, "application/pdf", PDF),
+            _ => panic!("Unexpected link: {url}"),
+        });
+        let mut search = Search {
+            expanded: true,
+            record: crate::parse_identifier("10.1234/traffic").unwrap(),
+            ..Default::default()
+        };
+        let mut original = Candidate::new(kind, "openalex", "https://example.org/alias");
+        original.version = Some("publishedVersion".into());
+        original.license = Some("publisher".into());
+        let mut target = Candidate::new(
+            Kind::Pdf,
+            "repository",
+            "https://www.biorxiv.org/content/10.1101/123456v1.full.pdf",
+        );
+        target.version = Some("submittedVersion".into());
+        target.label = Some("bioRxiv v1".into());
+        target.license = Some("cc-by-nc".into());
+        search.offer(vec![original, target]);
+        search.markup(&mut http).await;
+        let paper = search.public_pdf(&mut http, false).await.unwrap();
+        assert_eq!(paper.file.origin.stage(), Stage::Submitted);
+        assert_eq!(paper.file.origin.license.as_deref(), Some("cc-by-nc"));
+        assert_eq!(paper.file.origin.label.as_deref(), Some("bioRxiv v1"));
+        assert_eq!(paper.file.origin.source, "repository");
+        assert_eq!(http.attempts.len(), 2);
+    }
+}
+
+#[test]
+fn late_elife_revision_selection_survives_duplicate_urls() {
+    for version in [None, Some("vor")] {
+        let mut search = Search::default();
+        let link = |source, rev| {
+            Candidate::new(
+                Kind::Pdf,
+                source,
+                format!("https://cdn.elifesciences.org/articles/32822/elife-32822-v{rev}.pdf"),
+            )
+        };
+        let mut old = link("crossref", 1);
+        old.version = Some("vor".into());
+        old.license = Some("old-license".into());
+        let mut indexed = link("openalex", 3);
+        indexed.version = version.map(str::to_owned);
+        search.offer(vec![old, indexed]);
+        search.offer(vec![link("elife-api", 3)]);
+        let first = search.next(Kind::Pdf).unwrap();
+        assert_eq!(first.source, "elife-api");
+        assert!(first.url.ends_with("-v3.pdf"));
+        assert_eq!(first.version.as_deref(), version);
+        assert!(first.license.is_none());
+    }
+}
+
+#[tokio::test]
+async fn repository_identity_checks_apply_after_redirects() {
+    let mut http = Session::new().unwrap();
+    http.replay = Some(|url| match url.path() {
+        "/alias" => (302, "https://repository.example/scan.pdf", b""),
+        "/scan.pdf" => (
+            200,
+            "application/pdf",
+            include_bytes!("../../tests/fixtures/scan.pdf"),
+        ),
+        _ => (404, "text/plain", b""),
+    });
+    let mut search = Search {
+        expanded: true,
+        ..Default::default()
+    };
+    let mut submitted = Candidate::new(
+        Kind::Pdf,
+        "repository",
+        "https://repository.example/scan.pdf",
+    );
+    submitted.version = Some("submittedVersion".into());
+    search.offer(vec![
+        Candidate::new(Kind::Pdf, "openalex", "https://example.org/alias"),
+        submitted,
+    ]);
+    assert!(search.public_pdf(&mut http, false).await.is_none());
+    assert_eq!(http.attempts[1].outcome, "PDF identity unverified");
+}
+
+#[tokio::test]
+async fn scan_metadata_cannot_override_missing_page_text() {
+    let url = "https://example.org/scan.pdf";
+    let origin = Candidate::new(Kind::Pdf, "publisher", url);
+    let response = Response {
+        bytes: include_bytes!("../../tests/fixtures/scan.pdf").to_vec(),
+        url: url.into(),
+        content_type: "application/pdf".into(),
+    };
+    let record = Record {
+        title: Some("Early studies of enzyme kinetics".into()),
+        ..Default::default()
+    };
+    let paper = prepare_pdf(origin, response, &record, false).await.unwrap();
+    assert_eq!(paper.file.verification, "unverified");
+}
+
 #[tokio::test]
 async fn source_is_below_structured_text_and_above_pdf_and_can_be_disabled() {
     const TEX: &[u8] = br"\documentclass{article}\begin{document}Title\end{document}";

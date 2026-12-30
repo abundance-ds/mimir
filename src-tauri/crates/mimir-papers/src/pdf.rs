@@ -11,22 +11,22 @@ const MAX_DECODED: usize = 1024 * 1024;
 const MAX_TEXT: usize = 16 * 1024;
 const TRAILER_TAIL: usize = 4096;
 
-pub(crate) fn integrity(bytes: &[u8], record: &Record) -> Result<(), String> {
+pub(crate) fn integrity(bytes: &[u8]) -> Result<(), String> {
     if !bytes.starts_with(b"%PDF-") {
         return Err("Response is not a PDF".into());
     }
     if bytes.len() < 512 || !has_trailer(bytes) {
         return Err("Truncated or corrupt PDF trailer".into());
     }
-    let input = &bytes[..bytes.len().min(MAX_FRONT)];
-    if let Some(total) = physical_page_count(input) {
-        check_page_count(total, record)?;
-    }
     Ok(())
 }
 
 pub(crate) fn quick_identity(bytes: &[u8], record: &Record) -> Result<bool, String> {
-    let (front, title) = extract_front(&bytes[..bytes.len().min(MAX_FRONT)]);
+    let input = &bytes[..bytes.len().min(MAX_FRONT)];
+    if let Some(total) = physical_page_count(input) {
+        check_page_count(total, record)?;
+    }
+    let (front, title) = extract_front(input);
     check_front(&front, &title, record)
 }
 
@@ -99,13 +99,30 @@ fn check_front(front: &str, embedded_title: &str, record: &Record) -> Result<boo
         return Err("PDF is supplementary material, not the article".into());
     }
 
-    // Never use a DOI from a list of cited papers as an identity signal.
-    let end = ["references", "bibliography", "literature cited"]
-        .iter()
-        .filter_map(|word| lower.find(word))
-        .min()
-        .unwrap_or(lower.len());
-    let text = &lower[..end];
+    // Only a bibliography heading ends the front matter. "Preferences"
+    // and ordinary mentions of references can occur in the title.
+    static BIBLIOGRAPHY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?m)^[ \t]*(?:[0-9]+[.)]?[ \t]+)?",
+            r"(?:references|bibliography|literature[ \t]+cited)[ \t]*(?::|\.?[ \t]*\r?$)"
+        ))
+        .unwrap()
+    });
+    // "References: a guide" may itself be the recorded title. Only
+    // exempt a literal match, never a title cited *after* the heading.
+    let known_title = record.title.as_deref().map(|s| s.trim().to_lowercase());
+    let text = BIBLIOGRAPHY
+        .find_iter(&lower)
+        .find(|heading| {
+            let marker = heading.as_str().trim_start();
+            !(marker.ends_with(':')
+                && known_title.as_ref().is_some_and(|title| {
+                    title.len() > marker.len()
+                        && title.starts_with(marker)
+                        && lower[heading.start()..].trim_start().starts_with(title)
+                }))
+        })
+        .map_or(lower.as_str(), |m| &lower[..m.start()]);
     if crate::arxiv::check_stamp(text, record)? {
         return Ok(true);
     }
@@ -347,34 +364,25 @@ fn expected_page_count(value: &str) -> Option<usize> {
     (1..=400).contains(&span).then_some(span)
 }
 
+// Fallback only when native page extraction failed. Inspect complete,
+// simple dictionaries. A child /Pages count covers only that subtree;
+// the root may be much later in the file than our bounded input.
 fn physical_page_count(input: &[u8]) -> Option<usize> {
-    let mut best = None;
-    for position in input
-        .windows(12)
-        .enumerate()
-        .filter_map(|(i, w)| (w == b"/Type /Pages").then_some(i))
-    {
-        let end = (position + 1024).min(input.len());
-        let part = &input[position..end];
-        if part.windows(6).any(|w| w == b"/Parent") {
-            continue;
-        }
-        let Some(count) = part.windows(6).position(|w| w == b"/Count") else {
-            continue;
-        };
-        let number = &part[count + 6..];
-        let number = number
-            .iter()
-            .position(|byte| !byte.is_ascii_whitespace())
-            .map(|offset| &number[offset..])?;
-        let digits = number.iter().take_while(|b| b.is_ascii_digit()).count();
-        if digits == 0 || digits > 6 {
-            continue;
-        }
-        let value = std::str::from_utf8(&number[..digits]).ok()?.parse().ok()?;
-        best = Some(best.unwrap_or(0usize).max(value));
-    }
-    best
+    use regex::bytes::Regex;
+    static DICT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?-u)<<[^<>]*>>").unwrap());
+    static PAGES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?-u)/Type\s*/Pages\b").unwrap());
+    static COUNT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?-u)/Count\s+([0-9]{1,6})\s*(?:/|>>)").unwrap());
+    DICT.find_iter(input)
+        .filter_map(|m| {
+            let dict = m.as_bytes();
+            if !PAGES.is_match(dict) || dict.windows(b"/Parent".len()).any(|w| w == b"/Parent") {
+                return None;
+            }
+            let count = COUNT.captures(dict)?.get(1)?.as_bytes();
+            std::str::from_utf8(count).ok()?.parse().ok()
+        })
+        .max()
 }
 
 fn extract_front(mut input: &[u8]) -> (String, String) {
@@ -390,7 +398,8 @@ fn extract_front(mut input: &[u8]) -> (String, String) {
             .position(|w| w == b"stream")
             .unwrap_or(input.len());
         let header = &input[..at];
-        strings(header, &mut front, &mut title);
+        // Document properties (timestamps, producer, URIs) are not page text.
+        strings(header, &mut title, true);
         if at == input.len() {
             break;
         }
@@ -411,10 +420,10 @@ fn extract_front(mut input: &[u8]) -> (String, String) {
                     .read_to_end(&mut decoded);
                 budget -= decoded.len();
                 if result.is_ok() {
-                    strings(&decoded, &mut front, &mut title);
+                    strings(&decoded, &mut front, false);
                 }
             } else {
-                strings(stream, &mut front, &mut title);
+                strings(stream, &mut front, false);
             }
         }
         input = &input[end + 9..];
@@ -422,7 +431,7 @@ fn extract_front(mut input: &[u8]) -> (String, String) {
     (front, title)
 }
 
-fn strings(bytes: &[u8], front: &mut String, title: &mut String) {
+fn strings(bytes: &[u8], front: &mut String, title_only: bool) {
     let mut i = 0;
     while i < bytes.len() && front.len() < MAX_TEXT {
         if bytes[i] != b'(' {
@@ -463,13 +472,12 @@ fn strings(bytes: &[u8], front: &mut String, title: &mut String) {
             }
             raw.push(ch);
         }
-        let decoded = decode_pdf_string(&raw);
-        let start = front.len();
-        append_text(front, &decoded);
-        if is_title {
-            *title = front[start..].to_string();
+        if !title_only || is_title {
+            // Preserve run boundaries so a standalone References heading
+            // cannot be flattened into the surrounding prose.
+            append_text(front, &decode_pdf_string(&raw));
+            front.push('\n');
         }
-        front.push(' ');
     }
 }
 
@@ -508,7 +516,7 @@ mod tests {
     use super::*;
 
     fn verify(bytes: &[u8], record: &Record) -> Result<bool, String> {
-        integrity(bytes, record)?;
+        integrity(bytes)?;
         quick_identity(bytes, record)
     }
 
@@ -573,6 +581,90 @@ mod tests {
         pages.pages[0].text = "Completely unrelated article with sufficient text".into();
         pages.pages[2].ocr = false;
         assert!(check_pages(&pages, &record).is_err());
+    }
+
+    #[test]
+    fn only_a_bibliography_heading_ends_article_identity_checks() {
+        for title in [
+            "Patient preferences for primary care delivery",
+            "References in clinical education",
+            "References: a guide",
+        ] {
+            let record = Record {
+                doi: Some("10.1234/prefs.2025".into()),
+                title: Some(title.into()),
+                ..Default::default()
+            };
+            let front=format!("Journal of General Internal Medicine (2025) 40:100-110\n{title}\ndoi:10.1234/prefs.2025");
+            assert_eq!(check_front(&front, "", &record), Ok(true));
+            for heading in [
+                "References:",
+                "5. REFERENCES",
+                "Bibliography",
+                "Literature cited",
+            ] {
+                assert_eq!(
+                    check_front(&format!("{heading}\n{front}"), "", &record),
+                    Ok(false)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn separate_pdf_strings_cannot_verify_a_cited_paper() {
+        let rec = Record {
+            doi: Some("10.1234/prefs.2025".into()),
+            title: Some("Patient preferences for primary care delivery".into()),
+            ..Default::default()
+        };
+        let citing=pdf("Note) (doi:10.1234/other) (References) (1. Patient preferences for primary care delivery doi:10.1234/prefs.2025");
+        assert!(quick_identity(&citing, &rec).is_err());
+        let own = pdf("Patient preferences for primary care delivery) (doi:10.1234/prefs.2025");
+        assert_eq!(quick_identity(&own, &rec), Ok(true));
+    }
+
+    #[test]
+    fn metadata_is_not_a_page_text_layer() {
+        let meta = b"<< /Producer (Adobe Acrobat Distiller 9) /CreationDate (D:20100101120000Z) /URI (https://doi.org/10.1234/different) >>";
+        let record = Record {
+            title: Some("Early studies of enzyme kinetics".into()),
+            doi: Some("10.1234/main".into()),
+            ..Default::default()
+        };
+        assert_eq!(quick_identity(meta, &record), Ok(false));
+        assert_eq!(
+            extract_front(b"<< /Title (A document) /Creator (Program) >>")
+                .1
+                .trim(),
+            "A document"
+        );
+    }
+
+    #[test]
+    fn page_count_ignores_child_dictionaries_and_incomplete_roots() {
+        let mut bytes =
+            b"<< /Type /Pages /Parent 99 0 R /Count 4 >><< /Parent 99 0 R /Count 3 /Type /Pages >>"
+                .to_vec();
+        bytes.resize(MAX_FRONT, b' ');
+        bytes.extend_from_slice(b"<< /Count 20 /Type /Pages >>");
+        assert_eq!(physical_page_count(&bytes[..MAX_FRONT]), None);
+        assert_eq!(physical_page_count(&bytes), Some(20));
+        assert_eq!(physical_page_count(b"<< /Type /Pages /Count 2"), None);
+        assert_eq!(
+            physical_page_count(b"<< /Type /Pages /Count 2 0 R >>"),
+            None
+        );
+        assert_eq!(
+            quick_identity(
+                &bytes,
+                &Record {
+                    pages: Some("101-120".into()),
+                    ..Default::default()
+                }
+            ),
+            Ok(false)
+        );
     }
 
     #[test]

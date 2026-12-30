@@ -68,7 +68,74 @@ pub struct Candidate {
     pub label: Option<String>,
 }
 
+// Compare publication stages within a format, not across formats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Stage {
+    Published,
+    Accepted,
+    Unknown,
+    Submitted,
+}
+
 impl Candidate {
+    pub(crate) fn stage(&self) -> Stage {
+        match self.version.as_deref() {
+            Some("publishedVersion" | "vor") => Stage::Published,
+            Some("acceptedVersion" | "am" | "authorManuscript") => Stage::Accepted,
+            Some("submittedVersion" | "sm" | "preprint") => Stage::Submitted,
+            _ => Stage::Unknown,
+        }
+    }
+
+    // A publisher-declared current revision outranks older indexed links.
+    // This says nothing about its publication stage or license.
+    pub(crate) fn priority(&self) -> (bool, Stage) {
+        let stage = self.stage();
+        (
+            self.source != "elife-api" || stage == Stage::Submitted,
+            stage,
+        )
+    }
+
+    pub(crate) fn requires_verified_pdf(&self) -> bool {
+        matches!(
+            self.source.as_str(),
+            "core" | "ia_scholar" | "dspace_files" | "repository" | "osf" | "ssrn"
+        )
+    }
+
+    pub(crate) fn merge_metadata(&mut self, mut other: Self) {
+        // Keep a repository's stricter verification policy when coalescing
+        // links. Otherwise preserve the publisher's revision selection.
+        if self.requires_verified_pdf() {
+            other.source.clone_from(&self.source);
+        } else if other.requires_verified_pdf() || other.source == "elife-api" {
+            self.source.clone_from(&other.source);
+        }
+        // Do not mix a preprint label with publication rights or vice versa.
+        let (current, incoming) = (self.stage(), other.stage());
+        if current != incoming {
+            if incoming == Stage::Submitted {
+                *self = other;
+                return;
+            }
+            if current == Stage::Submitted
+                || (current != Stage::Unknown && incoming != Stage::Unknown)
+            {
+                return;
+            }
+        }
+        if self.version.is_none() {
+            self.version = other.version;
+        }
+        if self.license.is_none() {
+            self.license = other.license;
+        }
+        if self.label.is_none() {
+            self.label = other.label;
+        }
+    }
+
     pub fn new(kind: Kind, source: &str, url: impl Into<String>) -> Self {
         Self {
             kind,

@@ -154,7 +154,7 @@ impl Cache {
     fn new(root: &Path, request: &Request) -> Result<Self, String> {
         let key = format!(
             "{:x}",
-            Sha256::digest(serde_json::to_vec(&(4, request)).map_err(|e| e.to_string())?)
+            Sha256::digest(serde_json::to_vec(&(5, request)).map_err(|e| e.to_string())?)
         );
         Ok(Self {
             root: root.into(),

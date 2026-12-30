@@ -32,7 +32,7 @@ struct Xref {
     label: String,
     context: String,
     section: Option<String>,
-    range_separator: bool,
+    range_end: Option<u32>,
 }
 
 /// Extract bibliography records and in-text bibliography links from one source.
@@ -325,10 +325,12 @@ fn xml_xrefs(root: Node<'_, '_>, refs: &[RefItem]) -> Vec<Xref> {
                 label: trim_limit(text_of(node).trim(), 64),
                 context: context(node),
                 section: section(node),
-                range_separator: node.next_sibling_element().is_some_and(|next| {
-                    matches!(local(next), "xref" | "ref" | "cross-ref")
-                        && range_separator(node, next)
-                }),
+                // The next *retained* citation may not be the adjacent
+                // element. Bind the range to that exact XML sibling.
+                range_end: node
+                    .next_sibling_element()
+                    .filter(|next| range_separator(node, *next))
+                    .map(|next| next.id().get()),
             })
         })
         .take(MAX_CITATIONS)
@@ -425,7 +427,7 @@ fn parse_html(bytes: &[u8]) -> Option<(Vec<RefItem>, Vec<Xref>, String)> {
             label: trim_limit(node.text().trim(), 64),
             context: html_context(node),
             section: html_section(node),
-            range_separator: false,
+            range_end: None,
         });
     }
     Some((refs, xrefs, "html".into()))
@@ -536,12 +538,16 @@ fn make_citations(xrefs: Vec<Xref>, ids: &HashMap<String, String>, refs: &[RefIt
             skip = false;
             continue;
         }
-        let mut explicit_targets = xref.targets.clone();
-        let mut resolved = xref
-            .targets
-            .iter()
-            .filter_map(|target| ids.get(target).cloned())
-            .collect::<Vec<_>>();
+        let mut unresolved = Vec::new();
+        let mut explicit = Vec::new();
+        for target in &xref.targets {
+            if let Some(id) = ids.get(target) {
+                explicit.push(id.clone());
+            } else {
+                unresolved.push(target.clone());
+            }
+        }
+        let mut resolved = explicit.clone();
         let mut inferred = Vec::new();
         if let Some(next) = xrefs.get(index + 1) {
             if let Some((start, end)) = range(xref, next) {
@@ -558,7 +564,7 @@ fn make_citations(xrefs: Vec<Xref>, ids: &HashMap<String, String>, refs: &[RefIt
                         inferred = middle;
                         resolved.extend(inferred.iter().cloned());
                         resolved.push(ids[&next.targets[0]].clone());
-                        explicit_targets.push(next.targets[0].clone());
+                        explicit.push(ids[&next.targets[0]].clone());
                         skip = true;
                     }
                 }
@@ -566,16 +572,11 @@ fn make_citations(xrefs: Vec<Xref>, ids: &HashMap<String, String>, refs: &[RefIt
         }
         let mut seen = HashSet::new();
         resolved.retain(|id| seen.insert(id.clone()));
-        let unresolved = explicit_targets
-            .iter()
-            .filter(|target| !ids.contains_key(*target))
-            .cloned()
-            .collect::<Vec<_>>();
         out.push(json!({
             "targets": resolved,
             "context": xref.context,
             "section": xref.section,
-            "explicit": explicit_targets,
+            "explicit": explicit,
             "inferred": inferred,
             "unresolved": unresolved,
             "unresolved_source": "in_text_xref",
@@ -585,8 +586,7 @@ fn make_citations(xrefs: Vec<Xref>, ids: &HashMap<String, String>, refs: &[RefIt
 }
 
 fn range(first: &Xref, second: &Xref) -> Option<(u32, u32)> {
-    if !first.range_separator
-        || first.node_id == second.node_id
+    if first.range_end != Some(second.node_id)
         || first.targets.len() != 1
         || second.targets.len() != 1
     {
@@ -1076,10 +1076,36 @@ mod tests {
     }
 
     #[test]
+    fn a_skipped_xref_cannot_join_citations_across_sections() {
+        for skipped in [
+            r#"<xref ref-type="fig" rid="f1">Fig 1</xref>"#,
+            r#"<xref ref-type="bibr">2</xref>"#,
+        ] {
+            let xml = format!(
+                r#"<article><body>
+                <sec><title>Intro</title><p>Prior work <xref ref-type="bibr" rid="r1">1</xref>–{skipped}.</p></sec>
+                <sec><title>Methods</title><p>Protocol <xref ref-type="bibr" rid="r4">4</xref>.</p></sec>
+                </body><back><ref-list>
+                <ref id="r1"><label>1</label></ref><ref id="r2"><label>2</label></ref>
+                <ref id="r3"><label>3</label></ref><ref id="r4"><label>4</label></ref>
+                </ref-list></back></article>"#
+            );
+            let output = build(&record(), Some((Kind::Xml, xml.as_bytes())), None).unwrap();
+            let citations = output["citations"].as_array().unwrap();
+            assert_eq!(citations.len(), 2, "{skipped}");
+            assert_eq!(citations[0]["targets"], json!(["r1"]));
+            assert_eq!(citations[0]["inferred"], json!([]));
+            assert_eq!(citations[1]["section"], "Methods");
+            assert_eq!(citations[1]["targets"], json!(["r4"]));
+        }
+    }
+
+    #[test]
     fn extracts_xml_and_expands_range() {
         let xml = r#"<article><body><p>See <xref rid="R2">2</xref>–<xref rid="R5">5</xref>.</p></body><back><ref-list><ref id="R2"><label>2</label><mixed-citation>Smith. First study. 2020. doi:10.1/a</mixed-citation></ref><ref id="R3"><label>3</label><mixed-citation>Second study. 2020.</mixed-citation></ref><ref id="R4"><label>4</label><mixed-citation>Third study. 2021.</mixed-citation></ref><ref id="R5"><label>5</label><element-citation><article-title>Fourth study</article-title><year>2022</year></element-citation></ref></ref-list></back></article>"#;
         let output = build(&record(), Some((Kind::Xml, xml.as_bytes())), None).unwrap();
         assert_eq!(output["references"].as_array().unwrap().len(), 4);
+        assert_eq!(output["citations"][0]["explicit"], json!(["R2", "R5"]));
         assert_eq!(
             output["citations"][0]["targets"].as_array().unwrap().len(),
             4
@@ -1159,5 +1185,7 @@ mod tests {
         let output = build(&record(), Some((Kind::Xml, xml)), None).unwrap();
         assert_eq!(output["references"][0]["id"], "ref-1");
         assert_eq!(output["citations"][0]["unresolved"][0], "missing");
+        assert_eq!(output["citations"][0]["explicit"], json!([]));
+        assert_eq!(output["citations"][0]["targets"], json!([]));
     }
 }

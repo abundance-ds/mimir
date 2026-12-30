@@ -42,6 +42,7 @@ pub(crate) async fn elife(http: &mut Session, record: &Record, links: &mut Vec<C
                 for (kind, ext) in [(Kind::Pdf, "pdf"), (Kind::Xml, "xml")] {
                     let mut link = file(rev, kind, ext);
                     if item[ext] == link.url {
+                        link.source = "elife-api".into();
                         if let Some(i) = links
                             .iter()
                             .position(|c| c.kind == kind && c.url == link.url)
@@ -195,7 +196,25 @@ mod tests {
             "crossref",
             "https://cdn.elifesciences.org/articles/32822/elife-32822-v1.xml",
         )];
+        links.push(Candidate::new(
+            Kind::Pdf,
+            "crossref",
+            "https://cdn.elifesciences.org/articles/32822/elife-32822-v1.pdf",
+        ));
+        for old in &mut links {
+            old.version = Some("vor".into());
+            old.license = Some("old-license".into());
+        }
         elife(&mut http, &record, &mut links).await;
+        for kind in [Kind::Xml, Kind::Pdf] {
+            let best = links
+                .iter()
+                .filter(|l| l.kind == kind)
+                .min_by_key(|l| l.priority())
+                .unwrap();
+            assert!(best.url.contains("-v3."));
+            assert!(best.license.is_none() && best.version.is_none());
+        }
         assert!(links[0].url.ends_with("-v3.xml"));
         assert!(links[1].url.ends_with("-v3.pdf"));
         links[0].license = Some("cc-by".into());
