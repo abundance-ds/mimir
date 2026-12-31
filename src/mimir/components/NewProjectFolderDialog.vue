@@ -1,7 +1,7 @@
 <template>
   <ProjectGitDialog title="New project" :busy="busy" @close="close">
-    <form @submit.prevent="submit">
-      <fieldset :disabled="busy">
+    <form class="relative" @submit.prevent="submit">
+      <fieldset :disabled="busy" :class="{ invisible: setupLabel }">
         <div v-if="resuming" class="flex items-center justify-between"><span>Unfinished project setup</span>
           <button type="button" @click="startAnother">Start another project</button>
         </div>
@@ -27,12 +27,16 @@
         </template>
         <p v-else class="text-ink-3">Mimir will commit changes on this computer.</p>
         <p v-if="error" role="alert" class="break-words text-rem">{{ error }}</p>
-        <p v-if="busy" role="status">{{ progress }}</p>
+        <p v-if="signingIn" role="status">{{ githubSignInHint }}</p>
       </fieldset>
-      <footer>
+      <footer :class="{ invisible: setupLabel }">
         <button type="button" :disabled="busy" @click="close">{{ prepared ? 'Close' : 'Cancel' }}</button>
         <button type="submit" :disabled="busy || !title || !path || (sync && !repository)">{{ prepared ? 'Finish setup' : sync ? 'Create and sync' : 'Create project' }}</button>
       </footer>
+      <div v-if="setupLabel" role="status" class="absolute inset-0 flex flex-col items-center justify-center gap-6 px-6 text-center">
+        <WorkingIndicator class="scale-200" aria-hidden="true" />
+        <span class="max-w-full truncate text-[13px] font-medium">{{ showDetail ? step : setupLabel }}</span>
+      </div>
     </form>
   </ProjectGitDialog>
 </template>
@@ -47,6 +51,7 @@ import { connectGithub, githubConnectionStatus, githubSignInHint, teamRepository
 import { githubRepository } from '../../services/projectRepositories.js'
 import { createProjectFolder } from '../../services/createProjectFolder.js'
 import ProjectGitDialog from './ProjectGitDialog.vue'
+import WorkingIndicator from './WorkingIndicator.vue'
 
 const props = defineProps({ team: Boolean, workspace: String, activate: { type: Function, required: true } })
 const emit = defineEmits(['close'])
@@ -68,7 +73,15 @@ const prepared = ref(Boolean(saved.prepared)), published = ref(Boolean(saved.pub
 const parent = ref((props.workspace || '').replace(/[/\\][^/\\]+[/\\]?$/, ''))
 const customPath = ref(saved.path ?? null), customRepo = ref(saved.repository ?? null)
 const teamOwner = ref(''), connection = ref(null)
-const busy = ref(false), error = ref(''), progress = ref('')
+const signingIn = ref(false), error = ref('')
+const setupLabel = ref(''), step = ref(''), showDetail = ref(false)
+const busy = computed(() => signingIn.value || Boolean(setupLabel.value))
+watch(setupLabel, (label, _, onCleanup) => {
+  showDetail.value = false
+  if (!label) return
+  const timer = setTimeout(() => { showDetail.value = true }, 10_000)
+  onCleanup(() => clearTimeout(timer))
+})
 const folder = computed(() => title.value.replace(/[/\\:\x00-\x1f]/g, '-').replace(/^\.+|[. ]+$/g, ''))
 const path = computed({
   get: () => customPath.value ?? (parent.value && folder.value ? parent.value.replace(/[/\\]+$/, '') + '/' + folder.value : ''),
@@ -115,12 +128,11 @@ watch(sync, async enabled => {
   if (github.status === 'fulfilled') connection.value = github.value
 }, { immediate: true })
 async function signIn() {
-  busy.value = true
-  progress.value = githubSignInHint
+  signingIn.value = true
   error.value = ''
   try { connection.value = await connectGithub() }
   catch (cause) { error.value = String(cause?.message || cause) }
-  finally { busy.value = false }
+  finally { signingIn.value = false }
 }
 async function browse() {
   try {
@@ -135,9 +147,7 @@ function close() {
 }
 async function submit() {
   if (busy.value) return
-  busy.value = true
-  error.value = ''
-  progress.value = sync.value ? 'Setting up the folder and GitHub repository…' : 'Creating the local project…'
+  setupLabel.value = prepared.value ? `Finishing setup for ${title.value}…` : `Creating ${title.value}…`
   const draft = {
     id: id.value, title: title.value, scopeId: scopeId.value, sync: sync.value,
     path: path.value.trim(), repository: repository.value.trim(),
@@ -151,11 +161,12 @@ async function submit() {
   }
   try {
     checkpoint({})
-    const project = await createProjectFolder(draft, checkpoint)
+    const project = await createProjectFolder(draft, checkpoint, message => { step.value = message })
+    step.value = 'Opening the project…'
     await props.activate(draft.path, project)
     localStorage.removeItem(key)
     emit('close')
   } catch (cause) { error.value = String(cause?.message || cause) }
-  finally { busy.value = false }
+  finally { setupLabel.value = '' }
 }
 </script>

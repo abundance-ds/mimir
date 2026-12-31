@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { invoke } from '@tauri-apps/api/core'
 import { beforeEach, it, expect, vi } from 'vitest'
+import { githubSignInHint } from '../../services/managedRepositories.js'
 import NewProjectFolderDialog from './NewProjectFolderDialog.vue'
 
 vi.mock('@tauri-apps/api/path', () => ({ homeDir: vi.fn(async () => '/home/me') }))
@@ -33,6 +34,53 @@ function render(team = true) {
     global: { stubs: { teleport: true } } })
 }
 const calls = cmd => invoke.mock.calls.filter(([name]) => name === cmd)
+it('shows one loading message and only names the current step after ten seconds', async () => {
+  const view = render()
+  try {
+    await flushPromises()
+    const sync = Promise.withResolvers()
+    const original = invoke.getMockImplementation()
+    invoke.mockImplementation((cmd, args) => cmd === 'managed_project_sync' ? sync.promise : original(cmd, args))
+    await view.get('input[autofocus]').setValue('Acme')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await view.get('form').trigger('submit')
+    await flushPromises()
+    expect(view.get('fieldset').classes()).toContain('invisible')
+    expect(view.get('footer').classes()).toContain('invisible')
+    expect(view.get('[role=status] .working-indicator').attributes('aria-hidden')).toBe('true')
+    expect(view.get('[role=status]').text()).toBe('Creating Acme…')
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(view.get('[role=status]').text()).toBe('Creating Acme…')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(view.get('[role=status]').text()).toBe('Syncing files with GitHub…')
+    expect(activate).not.toHaveBeenCalled()
+    sync.resolve()
+    await flushPromises()
+    expect(activate).toHaveBeenCalledOnce()
+    expect(view.emitted('close')).toHaveLength(1)
+  } finally { view.unmount(); vi.useRealTimers() }
+})
+
+it('keeps the sign-in instructions visible instead of showing project creation', async () => {
+  const signIn = Promise.withResolvers()
+  const original = invoke.getMockImplementation()
+  invoke.mockImplementation((cmd, args) => {
+    if (cmd === 'github_connection_status') return { connected: false }
+    if (cmd === 'github_connect') return signIn.promise
+    return original(cmd, args)
+  })
+  const view = render()
+  try {
+    await flushPromises()
+    await view.get('fieldset > button').trigger('click')
+    expect(view.get('[role=status]').text()).toBe(githubSignInHint)
+    expect(view.find('.working-indicator').exists()).toBe(false)
+    signIn.resolve({ connected: true, login: 'alice' })
+    await flushPromises()
+    expect(view.find('[role=status]').exists()).toBe(false)
+  } finally { view.unmount() }
+})
+
 it('switches defaults with scope and creates a private local folder without contacting GitHub for publication', async () => {
   const view = render()
   try {
@@ -63,6 +111,9 @@ it('can resume a published project after a failed push and preserves its graph a
     await view.get('form').trigger('submit')
     await flushPromises()
     expect(view.get('[role=alert]').text()).toContain('Offline')
+    expect(view.find('[role=status]').exists()).toBe(false)
+    expect(view.get('fieldset').classes()).not.toContain('invisible')
+    expect(view.get('footer').classes()).not.toContain('invisible')
     expect(activate).not.toHaveBeenCalled()
     const originalId = project.id
     view.unmount()
