@@ -4,6 +4,8 @@
 //! batches those edits, keeps one unpublished commit while offline, pulls
 //! before it pushes, and retains recovery refs before it rewrites local work.
 
+pub(crate) mod github_login;
+
 use crate::{ai_models::app_config_dir, persistence};
 use git2::{
     build::CheckoutBuilder, DiffOptions, Index, IndexEntry, IndexTime, Oid, Repository,
@@ -1373,11 +1375,11 @@ pub async fn github_connection_status() -> Result<GithubConnectionStatus, String
 static GITHUB_LOGIN_CHANGE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tauri::command]
-pub async fn github_connect() -> Result<GithubConnectionStatus, String> {
+pub async fn github_connect(app: AppHandle) -> Result<GithubConnectionStatus, String> {
     let _guard = GITHUB_LOGIN_CHANGE
         .try_lock()
         .map_err(|_| "A GitHub login change is in progress.".to_string())?;
-    connect_github_cli().await
+    connect_github_cli(&app).await
 }
 
 #[tauri::command]
@@ -1411,7 +1413,7 @@ fn github_command() -> Result<Command, String> {
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1");
         // Even querying Apple's git shim can show the Xcode installer on a new Mac.
-        // gh accesses Keychain by absolute path. Mimir handles the clipboard below.
+        // gh accesses Keychain by absolute path. Mimir displays the device code.
         #[cfg(target_os = "macos")]
         command.env("PATH", "/var/empty");
         Ok(command)
@@ -1470,23 +1472,9 @@ fn github_login_from_status(bytes: &[u8]) -> Option<String> {
         .map(str::to_string)
 }
 
-async fn connect_github_cli() -> Result<GithubConnectionStatus, String> {
+async fn connect_github_cli(app: &AppHandle) -> Result<GithubConnectionStatus, String> {
     if !github_connection_status().await?.connected {
-        let mut command = tokio::process::Command::from(github_command()?);
-        command.args([
-            "auth",
-            "login",
-            "--hostname",
-            "github.com",
-            "--git-protocol",
-            "https",
-            "--web",
-            "--scopes",
-            "repo",
-        ]);
-        #[cfg(not(target_os = "macos"))]
-        command.arg("--clipboard");
-        run_github_login(command).await?;
+        github_login::sign_in(app).await?;
     }
 
     let status = github_connection_status().await?;
@@ -1494,94 +1482,6 @@ async fn connect_github_cli() -> Result<GithubConnectionStatus, String> {
         Ok(status)
     } else {
         Err("GitHub sign-in did not complete. Try again.".into())
-    }
-}
-
-const GITHUB_DEVICE_URL: &str = "https://github.com/login/device";
-
-async fn run_github_login(command: tokio::process::Command) -> Result<(), String> {
-    run_github_login_with(command, |_code| {
-        #[cfg(target_os = "macos")]
-        {
-            use std::io::Write;
-            let code = _code.ok_or("GitHub did not supply a sign-in code.")?;
-            let mut clipboard = Command::new("/usr/bin/pbcopy")
-                .stdin(std::process::Stdio::piped())
-                .spawn()
-                .map_err(|e| format!("Could not open the clipboard: {e}"))?;
-            let mut input = clipboard
-                .stdin
-                .take()
-                .ok_or("Could not open the clipboard.")?;
-            let written = input.write_all(code.as_bytes());
-            drop(input);
-            let status = clipboard.wait().map_err(|e| e.to_string())?;
-            if written.is_err() || !status.success() {
-                return Err("Could not copy the GitHub sign-in code.".into());
-            }
-        }
-        tauri_plugin_opener::open_url(GITHUB_DEVICE_URL, None::<&str>)
-            .map_err(|error| format!("Could not open GitHub sign-in in your browser: {error}"))
-    })
-    .await
-}
-
-async fn run_github_login_with(
-    mut command: tokio::process::Command,
-    open_browser: impl FnOnce(Option<&str>) -> Result<(), String>,
-) -> Result<(), String> {
-    use std::process::Stdio;
-    use tokio::io::{AsyncBufReadExt, BufReader};
-    let mut child = command
-        .kill_on_drop(true)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .env("NO_COLOR", "1")
-        .spawn()
-        .map_err(|error| format!("Could not start GitHub sign-in: {error}"))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or("Could not read the GitHub sign-in prompt.")?;
-    let mut lines = BufReader::new(stderr).lines();
-    let mut open_browser = Some(open_browser);
-    let mut clipboard_failed = false;
-    let mut device_code = None;
-    while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
-        // gh prints the URL instead of opening a browser when it has no terminal.
-        // Its output can also contain the device code. Keep that out of logs and errors.
-        if let Some((_, code)) = line.split_once("First copy your one-time code: ") {
-            let code = code.trim();
-            if code.len() <= 32
-                && !code.is_empty()
-                && code.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-            {
-                device_code = Some(code.to_owned());
-            }
-        }
-        if line.contains("Failed to copy one-time code to clipboard") {
-            clipboard_failed = true;
-        }
-        if let Some(url) = line.strip_prefix("Open this URL to continue in your web browser: ") {
-            if clipboard_failed {
-                return Err(
-                    "Could not copy the GitHub code. Check clipboard access and sign in again."
-                        .into(),
-                );
-            }
-            if url.trim() != GITHUB_DEVICE_URL {
-                return Err("GitHub returned an unexpected sign-in address.".into());
-            }
-            if let Some(open) = open_browser.take() {
-                open(device_code.as_deref())?;
-            }
-        }
-    }
-    if child.wait().await.map_err(|e| e.to_string())?.success() {
-        Ok(())
-    } else {
-        Err("GitHub sign-in did not finish. Check your connection and try again.".into())
     }
 }
 
@@ -3781,49 +3681,6 @@ mod tests {
 mod login_process_tests {
     use super::*;
 
-    #[tokio::test]
-    async fn github_login_reports_success_and_failure() {
-        let mut success = tokio::process::Command::new("/bin/sh");
-        success.args(["-c", "exit 0"]);
-        run_github_login(success).await.unwrap();
-        let mut failure = tokio::process::Command::new("/bin/sh");
-        failure.args(["-c", "echo test-login-failure >&2; exit 1"]);
-        assert!(run_github_login(failure)
-            .await
-            .unwrap_err()
-            .contains("GitHub sign-in did not finish"));
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn desktop_login_opens_only_the_github_device_page() {
-        let prompt = "Open this URL to continue in your web browser: ";
-        let make_command = |url: &str| {
-            let mut command = tokio::process::Command::new("/bin/sh");
-            command.args([
-                "-c",
-                "echo '! First copy your one-time code: TEST-CODE' >&2; echo \"$1\" >&2",
-                "test-login",
-                &format!("{prompt}{url}"),
-            ]);
-            command
-        };
-        let mut opened = false;
-        run_github_login_with(make_command(GITHUB_DEVICE_URL), |code| {
-            assert_eq!(code, Some("TEST-CODE"));
-            opened = true;
-            Ok(())
-        })
-        .await
-        .unwrap();
-        assert!(opened);
-        let invalid = run_github_login_with(make_command("https://example.org/"), |_| {
-            panic!("unexpected URL")
-        })
-        .await;
-        assert!(invalid.is_err());
-    }
-
     #[test]
     #[ignore = "read-only check against a small public GitHub repository"]
     fn public_github_clone_and_fetch() {
@@ -3833,38 +3690,5 @@ mod login_process_tests {
         let repo = Repository::open(&root).unwrap();
         assert!(root.join("README").is_file());
         fetch_origin(&repo).unwrap();
-    }
-
-    #[tokio::test]
-    async fn cancelling_github_login_terminates_the_child() {
-        let directory = tempfile::tempdir().unwrap();
-        let pid_path = directory.path().join("pid");
-        let mut command = tokio::process::Command::new("/bin/sh");
-        command
-            .args(["-c", "echo $$ > \"$1\"; exec sleep 30", "test-login"])
-            .arg(&pid_path);
-        let task = tokio::spawn(run_github_login(command));
-        let pid: i32 = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Ok(value) = std::fs::read_to_string(&pid_path) {
-                    if let Ok(pid) = value.trim().parse() {
-                        break pid;
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("Test login did not start");
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
-        tokio::time::timeout(Duration::from_secs(5), async {
-            // kill(pid, 0) checks existence; it sends no signal.
-            while unsafe { libc::kill(pid, 0) } == 0 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("Cancelled login child is still running");
     }
 }

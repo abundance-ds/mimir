@@ -334,7 +334,13 @@ async fn perform(
                 .mutation
                 .try_lock()
                 .map_err(|_| "Another connection change is in progress.")?;
-            Ok(json!(crate::managed_git::github_connect().await?))
+            let app = manager
+                .app
+                .get()
+                .ok_or("Open Mimir to sign in to GitHub.")?;
+            Ok(json!(
+                crate::managed_git::github_connect(app.clone()).await?
+            ))
         }
         _ => Err("Unknown connection provider.".into()),
     }

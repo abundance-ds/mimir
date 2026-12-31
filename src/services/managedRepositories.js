@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 
-export const githubSignInHint = 'Paste the copied code when GitHub opens in your browser.'
+export const githubSignInHint = 'Waiting for GitHub sign-in…'
 
 export function teamRepositoryStatus() {
   return invoke('team_repository_status')

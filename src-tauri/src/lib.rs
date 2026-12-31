@@ -1131,6 +1131,7 @@ pub fn run() {
         .manage(tracker_runtime)
         .manage(ai_proxy::AiStreamState::default())
         .manage(business_graph::GraphRuntime::default())
+        .manage(managed_git::github_login::GithubSignIn::default())
         .manage(managed_git::ManagedGitRuntime::default())
         .manage(file_open::PendingFilePaths::default())
         .manage(file_index_commands::FileIndexState::default())
@@ -1356,6 +1357,8 @@ pub fn run() {
             managed_git::managed_repositories_sync,
             managed_git::github_connection_status,
             managed_git::github_connect,
+            managed_git::github_login::github_sign_in_prompt,
+            managed_git::github_login::github_cancel_sign_in,
             managed_git::github_disconnect,
             get_proposals_for_path,
             proposal_create,

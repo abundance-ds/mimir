@@ -46,7 +46,7 @@ const VALID_TAURI_COMMANDS = new Set([
   'team_repository_status', 'team_repository_setup', 'team_repository_move', 'team_repository_sync',
   'team_resource_import', 'team_resource_list', 'project_repository_origin', 'project_repository_clone', 'project_repository_publish', 'project_repository_check', 'project_folder_prepare', 'managed_project_status', 'managed_project_set_enabled', 'managed_project_set_mode',
   'managed_project_set_remote', 'managed_project_sync', 'managed_repositories_sync', 'github_connection_status',
-  'github_connect', 'github_disconnect',
+  'github_connect', 'github_disconnect', 'github_sign_in_prompt', 'github_cancel_sign_in',
   // IPC / window coordination (top-level)
   'proposal_create', 'proposal_list', 'proposal_register_editor', 'proposal_apply', 'proposal_reject',
   'proposal_respond', 'notify_file_updated', 'get_proposals_for_path',

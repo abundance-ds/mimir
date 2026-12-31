@@ -75,7 +75,9 @@ resolve to several local workspaces; absolute local paths never enter Team.
 ## Managed synchronization and history
 
 - Mimir includes Git and its GitHub sign-in helper. Sign in once in Settings →
-  Connections. Mimir can also use an existing GitHub CLI login.
+  Connections. Mimir can also use an existing GitHub CLI login. During
+  sign-in, the workbench shows the temporary device code and opens GitHub.
+  Copying is optional. The code is held in memory until the attempt ends.
 - Managed sync uses libgit2. For a GitHub SSH URL, a signed-in account uses
   HTTPS. Otherwise Mimir uses the SSH agent and known hosts. The checkout
   keeps its original remote URL.
